@@ -3,7 +3,7 @@ using Spotright.Core.Search;
 
 namespace Spotright.Core.Tests;
 
-/// <summary>Ported from Tinycast's FuzzTests so both platforms rank by the same pinned rules.</summary>
+/// <summary>Verifies fuzzy alignment, transliteration, sensitivity filtering, and ranking tie-breaks.</summary>
 public class FuzzTests
 {
     private static MatchOutcome? Match(string query, string title) =>
@@ -180,7 +180,7 @@ public class FuzzTests
     }
 }
 
-/// <summary>A launcher entry built from plain values, as Tinycast's suite builds them.</summary>
+/// <summary>A lightweight launcher entry fixture built from plain values for unit tests.</summary>
 public sealed class Entry(
     string name, string[]? alternates = null, string? subtitle = null, string[]? keywords = null,
     string? alias = null, double frecency = 1, string[]? terms = null, int priority = 0, string[]? boosts = null)

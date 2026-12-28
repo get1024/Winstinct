@@ -1,26 +1,25 @@
-using Microsoft.UI.Text;
-using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Templates;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Spotright.Launcher;
 using Spotright.Palette;
 using Spotright.Services;
-using Windows.Foundation;
 
 namespace Spotright.UI;
 
 /// <summary>
 /// Builds and recycles row views for the results list. Views are plain code, bound per row, so a
-/// keystroke rebinds a handful of realized rows rather than rebuilding a template tree.
+/// keystroke rebinds realized rows rather than rebuilding a template tree.
 /// </summary>
-public sealed partial class RowFactory : IElementFactory
+public sealed class RowFactory : IRecyclingDataTemplate
 {
-    private readonly Stack<HeaderView> _headers = new();
-    private readonly Stack<ItemView> _items = new();
-    private readonly Stack<MessageView> _messages = new();
-
-    public required Func<Theme> Theme { get; init; }
+    public required Func<PaletteTheme> Theme { get; init; }
     public required IconCache Icons { get; init; }
+    public required Func<double> RasterizationScale { get; init; }
     public required Func<Row, bool> IsSelected { get; init; }
     public required Action<Row> Activate { get; init; }
     public required Action<Row> Select { get; init; }
@@ -28,71 +27,70 @@ public sealed partial class RowFactory : IElementFactory
     /// <summary>File screens select on a click and open on a double click; the launcher opens on a click.</summary>
     public bool ClickSelects { get; set; }
 
-    public UIElement GetElement(ElementFactoryGetArgs args)
+    public bool Match(object? data) => data is Row;
+
+    public Control? Build(object? param) => Build(param, null);
+
+    public Control Build(object? data, Control? existing)
     {
-        var row = (Row)args.Data;
+        var row = (Row)data!;
         var theme = Theme();
         switch (row)
         {
             case HeaderRow header:
-                var headerView = _headers.Count > 0 ? _headers.Pop() : new HeaderView();
+                var headerView = existing as HeaderView ?? new HeaderView();
                 headerView.Bind(header, theme);
                 return headerView;
             case MessageRow message:
-                var messageView = _messages.Count > 0 ? _messages.Pop() : new MessageView(this);
+                var messageView = existing as MessageView ?? new MessageView(this);
                 messageView.Bind(message, IsSelected(message), theme);
                 return messageView;
             default:
-                var itemView = _items.Count > 0 ? _items.Pop() : new ItemView(this);
+                var itemView = existing as ItemView ?? new ItemView(this);
                 itemView.Bind(row, IsSelected(row), theme);
                 return itemView;
-        }
-    }
-
-    public void RecycleElement(ElementFactoryRecycleArgs args)
-    {
-        switch (args.Element)
-        {
-            case HeaderView header: _headers.Push(header); break;
-            case ItemView item: item.Unbind(); _items.Push(item); break;
-            case MessageView message: _messages.Push(message); break;
         }
     }
 }
 
 /// <summary>A section header: secondary ink, medium weight, with section rhythm above it.</summary>
-public sealed partial class HeaderView : Grid
+public sealed class HeaderView : Border
 {
     private readonly TextBlock _title = new()
     {
-        FontSize = Theme.Typography.SectionHeader,
-        FontWeight = FontWeights.SemiBold,
+        FontSize = PaletteTheme.Typography.SectionHeader,
+        FontWeight = FontWeight.SemiBold,
         TextTrimming = TextTrimming.CharacterEllipsis,
     };
 
     public HeaderView()
     {
-        Children.Add(_title);
+        Child = _title;
         IsHitTestVisible = false;
     }
 
-    public void Bind(HeaderRow row, Theme theme)
+    public void Bind(HeaderRow row, PaletteTheme theme)
     {
         _title.Text = row.Title;
         _title.Foreground = theme.TextSecondary;
-        Padding = new Thickness(Theme.Spacing.Md,
-            row.IsFirst ? Theme.Spacing.Xs : Theme.Spacing.SectionSpacing + Theme.Spacing.Xs,
-            Theme.Spacing.Md, Theme.Spacing.SectionHeaderBottom);
+        Padding = new Thickness(PaletteTheme.Spacing.Md,
+            row.IsFirst ? PaletteTheme.Spacing.Xs : PaletteTheme.Spacing.SectionSpacing + PaletteTheme.Spacing.Xs,
+            PaletteTheme.Spacing.Md, PaletteTheme.Spacing.SectionHeaderBottom);
     }
 }
 
 /// <summary>Selection beats hover; hover lights only while the pointer really moves over the row.</summary>
-public abstract partial class SelectableView : Grid
+public abstract class SelectableView : Grid
 {
     protected readonly RowFactory Factory;
-    protected readonly Border Fill = new() { CornerRadius = new CornerRadius(Theme.Radius.Row) };
+    protected readonly Border Fill = new()
+    {
+        CornerRadius = new CornerRadius(PaletteTheme.Radius.Row),
+        BorderThickness = new Thickness(1),
+        IsHitTestVisible = false,
+    };
     private bool _hovered;
-    private Theme _theme = Theme.Dark;
+    private PaletteTheme _theme = PaletteTheme.Dark;
 
     public Row? Row { get; private set; }
     public bool IsRowSelected { get; private set; }
@@ -101,33 +99,40 @@ public abstract partial class SelectableView : Grid
     {
         Factory = factory;
         Children.Add(Fill);
-        Background = Theme.Transparent;
-        PointerMoved += (_, _) => SetHovered(true);
+        Background = PaletteTheme.Transparent;
+        PointerEntered += (_, _) => SetHovered(true);
         PointerExited += (_, _) => SetHovered(false);
-        PointerCanceled += (_, _) => SetHovered(false);
-        Tapped += (_, e) =>
+        PointerPressed += (_, e) =>
         {
             if (Row is null) return;
-            e.Handled = true;
-            if (Factory.ClickSelects) Factory.Select(Row);
-            else Factory.Activate(Row);
-        };
-        DoubleTapped += (_, e) =>
-        {
-            if (Row is null || !Factory.ClickSelects) return;
-            e.Handled = true;
-            Factory.Activate(Row);
-        };
-        RightTapped += (_, e) =>
-        {
-            if (Row is null) return;
-            e.Handled = true;
-            Factory.Select(Row);
-            Factory.OpenActions(Row);
+            var props = e.GetCurrentPoint(this).Properties;
+            if (props.IsRightButtonPressed)
+            {
+                e.Handled = true;
+                Factory.Select(Row);
+                Factory.OpenActions(Row);
+                return;
+            }
+            if (props.IsLeftButtonPressed)
+            {
+                e.Handled = true;
+                if (e.ClickCount >= 2 && Factory.ClickSelects)
+                {
+                    Factory.Activate(Row);
+                }
+                else if (Factory.ClickSelects)
+                {
+                    Factory.Select(Row);
+                }
+                else
+                {
+                    Factory.Activate(Row);
+                }
+            }
         };
     }
 
-    protected void BindBase(Row row, bool selected, Theme theme)
+    protected void BindBase(Row row, bool selected, PaletteTheme theme)
     {
         Row = row;
         _theme = theme;
@@ -139,6 +144,7 @@ public abstract partial class SelectableView : Grid
     {
         IsRowSelected = selected;
         Fill.Background = selected ? _theme.Selection : _hovered ? _theme.RowHover : null;
+        Fill.BorderBrush = selected ? _theme.SelectionStroke : PaletteTheme.Transparent;
     }
 
     private void SetHovered(bool hovered)
@@ -150,41 +156,63 @@ public abstract partial class SelectableView : Grid
 }
 
 /// <summary>An app, command or file row: icon, name, dimmed detail and a trailing kind label.</summary>
-public sealed partial class ItemView : SelectableView
+public sealed class ItemView : SelectableView
 {
-    private readonly Grid _iconHost = new() { Width = Theme.Size.ResultRowIcon, Height = Theme.Size.ResultRowIcon };
-    private readonly Image _image = new() { Stretch = Stretch.Uniform };
+    private readonly Grid _iconHost = new()
+    {
+        Width = PaletteTheme.Size.ResultRowIcon,
+        Height = PaletteTheme.Size.ResultRowIcon,
+        UseLayoutRounding = true,
+    };
+    private readonly Image _image = new()
+    {
+        Width = PaletteTheme.Size.ResultRowIcon,
+        Height = PaletteTheme.Size.ResultRowIcon,
+        Stretch = Stretch.Uniform,
+        UseLayoutRounding = true,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
     private readonly IconTile _tile = new();
+    private readonly Border _swatch = new()
+    {
+        Width = PaletteTheme.Size.ResultRowIcon,
+        Height = PaletteTheme.Size.ResultRowIcon,
+        CornerRadius = new CornerRadius(PaletteTheme.Size.ResultRowIcon * 0.26),
+        BorderThickness = new Thickness(1),
+        IsVisible = false,
+    };
     private readonly TextBlock _title = new()
     {
-        FontSize = Theme.Typography.RowTitle,
+        FontSize = PaletteTheme.Typography.RowTitle,
         TextTrimming = TextTrimming.CharacterEllipsis,
         VerticalAlignment = VerticalAlignment.Center,
         MaxLines = 1,
     };
     private readonly TextBlock _detail = new()
     {
-        FontSize = Theme.Typography.RowTrailing,
+        FontSize = PaletteTheme.Typography.RowTrailing,
         TextTrimming = TextTrimming.CharacterEllipsis,
         VerticalAlignment = VerticalAlignment.Center,
-        Margin = new Thickness(Theme.Spacing.Md, 0, 0, 0),
+        Margin = new Thickness(PaletteTheme.Spacing.Md, 0, 0, 0),
         MaxLines = 1,
     };
     private readonly TextBlock _trailing = new()
     {
-        FontSize = Theme.Typography.RowTrailing,
+        FontSize = PaletteTheme.Typography.RowTrailing,
         VerticalAlignment = VerticalAlignment.Center,
-        Margin = new Thickness(Theme.Spacing.Lg, 0, 0, 0),
+        Margin = new Thickness(PaletteTheme.Spacing.Lg, 0, 0, 0),
     };
-    private readonly KeyCaps _slot = new() { Margin = new Thickness(Theme.Spacing.Lg, 0, 0, 0) };
+    private readonly KeyCaps _slot = new() { Margin = new Thickness(PaletteTheme.Spacing.Lg, 0, 0, 0) };
     private string? _iconKey;
 
     public ItemView(RowFactory factory) : base(factory)
     {
+        RenderOptions.SetBitmapInterpolationMode(_image, BitmapInterpolationMode.HighQuality);
+
         var content = new Grid
         {
-            Padding = new Thickness(Theme.Spacing.Md, Theme.Spacing.Sm, Theme.Spacing.Md, Theme.Spacing.Sm),
-            ColumnSpacing = 0,
+            Margin = new Thickness(PaletteTheme.Spacing.Md, PaletteTheme.Spacing.Sm, PaletteTheme.Spacing.Md, PaletteTheme.Spacing.Sm),
         };
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -192,7 +220,8 @@ public sealed partial class ItemView : SelectableView
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _iconHost.Children.Add(_image);
         _iconHost.Children.Add(_tile);
-        _iconHost.Margin = new Thickness(0, 0, Theme.Spacing.Lg, 0);
+        _iconHost.Children.Add(_swatch);
+        _iconHost.Margin = new Thickness(0, 0, PaletteTheme.Spacing.Lg, 0);
         Grid.SetColumn(_title, 1);
         Grid.SetColumn(_detail, 2);
         var trailing = new StackPanel { Orientation = Orientation.Horizontal };
@@ -206,7 +235,7 @@ public sealed partial class ItemView : SelectableView
         Children.Add(content);
     }
 
-    public void Bind(Row row, bool selected, Theme theme)
+    public void Bind(Row row, bool selected, PaletteTheme theme)
     {
         BindBase(row, selected, theme);
         _title.Foreground = theme.TextPrimary;
@@ -230,142 +259,172 @@ public sealed partial class ItemView : SelectableView
                 _slot.Bind(file.Slot is null ? null : ["Ctrl", file.Slot], theme);
                 ShowIcon(file.File.Path, transient: true);
                 break;
+            case CustomRow custom:
+                _title.Text = custom.Title;
+                _detail.Text = custom.Subtitle ?? "";
+                _trailing.Text = custom.Trailing ?? "";
+                _slot.Bind(custom.Slot is null ? null : ["Ctrl", custom.Slot], theme);
+                if (custom.ColorSwatchArgb is { } argb)
+                {
+                    ShowSwatch(argb, theme);
+                }
+                else if (!string.IsNullOrWhiteSpace(custom.ImagePath) && File.Exists(custom.ImagePath))
+                {
+                    ShowIcon(custom.ImagePath, transient: true);
+                }
+                else
+                {
+                    ShowTile(custom.Glyph, custom.Tint);
+                }
+                break;
         }
     }
 
-    public void Unbind() => _iconKey = null;
+    private void ShowSwatch(uint argb, PaletteTheme theme)
+    {
+        _iconKey = null;
+        _image.Source = null;
+        _image.IsVisible = false;
+        _tile.IsVisible = false;
+        _swatch.IsVisible = true;
+        var a = (byte)((argb >> 24) & 0xFF);
+        var r = (byte)((argb >> 16) & 0xFF);
+        var g = (byte)((argb >> 8) & 0xFF);
+        var b = (byte)(argb & 0xFF);
+        _swatch.Background = new SolidColorBrush(Color.FromArgb(a == 0 ? (byte)255 : a, r, g, b));
+        _swatch.BorderBrush = theme.CardStroke;
+    }
 
     private void ShowTile(string glyph, IconTint tint)
     {
         _iconKey = null;
         _image.Source = null;
-        _image.Visibility = Visibility.Collapsed;
-        _tile.Visibility = Visibility.Visible;
+        _image.IsVisible = false;
+        _swatch.IsVisible = false;
+        _tile.IsVisible = true;
         _tile.Bind(glyph, tint);
     }
 
     /// <summary>Paints a placeholder at once; the decode lands only if the row still shows the same item.</summary>
     private async void ShowIcon(string shellPath, bool transient)
     {
-        _tile.Visibility = Visibility.Collapsed;
-        _image.Visibility = Visibility.Visible;
-        var pixels = (int)Math.Ceiling(Theme.Size.ResultRowIcon * (XamlRoot?.RasterizationScale ?? 1.5)) switch
-        {
-            <= 32 => 32,
-            <= 48 => 48,
-            _ => 64,
-        };
-        _iconKey = shellPath;
+        _tile.IsVisible = false;
+        _swatch.IsVisible = false;
+        _image.IsVisible = true;
+        var scale = Factory.RasterizationScale();
+        var pixels = Math.Max(16, (int)Math.Round(PaletteTheme.Size.ResultRowIcon * scale, MidpointRounding.AwayFromZero));
+        var key = shellPath + "|" + pixels;
+        _iconKey = key;
         var cached = Factory.Icons.Cached(shellPath, pixels);
         _image.Source = cached;
         if (cached is not null) return;
         var image = await Factory.Icons.GetAsync(shellPath, pixels, transient);
-        if (_iconKey == shellPath) _image.Source = image;
+        if (_iconKey == key) _image.Source = image;
     }
 }
 
 /// <summary>A notice where results would be, such as Everything not running.</summary>
-public sealed partial class MessageView : SelectableView
+public sealed class MessageView : SelectableView
 {
-    private readonly TextBlock _text = new() { FontSize = Theme.Typography.RowTitle, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _text = new() { FontSize = PaletteTheme.Typography.RowTitle, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _action = new()
     {
-        FontSize = Theme.Typography.RowTrailing,
-        FontWeight = FontWeights.SemiBold,
-        Margin = new Thickness(0, Theme.Spacing.Xs, 0, 0),
+        FontSize = PaletteTheme.Typography.RowTrailing,
+        FontWeight = FontWeight.SemiBold,
+        Margin = new Thickness(0, PaletteTheme.Spacing.Xs, 0, 0),
     };
 
     public MessageView(RowFactory factory) : base(factory)
     {
-        var stack = new StackPanel { Padding = new Thickness(Theme.Spacing.Md, Theme.Spacing.Lg, Theme.Spacing.Md, Theme.Spacing.Lg) };
+        var stack = new StackPanel { Margin = new Thickness(PaletteTheme.Spacing.Md, PaletteTheme.Spacing.Lg, PaletteTheme.Spacing.Md, PaletteTheme.Spacing.Lg) };
         stack.Children.Add(_text);
         stack.Children.Add(_action);
         Children.Add(stack);
     }
 
-    public void Bind(MessageRow row, bool selected, Theme theme)
+    public void Bind(MessageRow row, bool selected, PaletteTheme theme)
     {
         BindBase(row, selected, theme);
         _text.Text = row.Text;
         _text.Foreground = theme.TextSecondary;
         _action.Text = row.ActionTitle is null ? "" : row.ActionTitle + "  ↵";
         _action.Foreground = theme.TextPrimary;
-        _action.Visibility = row.ActionTitle is null ? Visibility.Collapsed : Visibility.Visible;
+        _action.IsVisible = row.ActionTitle is not null;
     }
 }
 
 /// <summary>
 /// The icon pack's tile: a rounded square at 26% corner, a top-to-bottom gradient of the feature's
-/// tint and a white glyph at 60% of the side.
+/// tint and a white glyph at 56% of the side.
 /// </summary>
-public sealed partial class IconTile : Grid
+public sealed class IconTile : Border
 {
-    private readonly FontIcon _glyph = new()
+    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+
+    private readonly TextBlock _glyph = new()
     {
-        FontFamily = new FontFamily("Segoe Fluent Icons,Segoe MDL2 Assets"),
-        Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+        FontFamily = GlyphFont,
+        Foreground = Brushes.White,
         HorizontalAlignment = HorizontalAlignment.Center,
         VerticalAlignment = VerticalAlignment.Center,
     };
 
     public IconTile()
     {
-        Children.Add(_glyph);
-        SizeChanged += (_, e) =>
-        {
-            CornerRadius = new CornerRadius(e.NewSize.Width * 0.26);
-            _glyph.FontSize = e.NewSize.Width * 0.56;
-        };
+        Child = _glyph;
+        CornerRadius = new CornerRadius(PaletteTheme.Size.ResultRowIcon * 0.26);
+        _glyph.FontSize = PaletteTheme.Size.ResultRowIcon * 0.56;
     }
 
     public void Bind(string glyph, IconTint tint)
     {
-        var (top, bottom) = Theme.TileFill(tint);
+        var (top, bottom) = PaletteTheme.TileFill(tint);
         Background = new LinearGradientBrush
         {
-            StartPoint = new Point(0.5, 0),
-            EndPoint = new Point(0.5, 1),
+            StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
+            EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
             GradientStops = { new GradientStop { Color = top, Offset = 0 }, new GradientStop { Color = bottom, Offset = 1 } },
         };
-        _glyph.Glyph = glyph;
+        _glyph.Text = glyph;
     }
 }
 
 /// <summary>Keycap chips: outlined on rows, filled in the footer.</summary>
-public sealed partial class KeyCaps : StackPanel
+public sealed class KeyCaps : StackPanel
 {
     public bool Filled { get; init; }
 
     public KeyCaps()
     {
         Orientation = Orientation.Horizontal;
-        Spacing = Theme.Spacing.Xxs;
+        Spacing = PaletteTheme.Spacing.Xxs;
         VerticalAlignment = VerticalAlignment.Center;
     }
 
-    public void Bind(IReadOnlyList<string>? caps, Theme theme)
+    public void Bind(IReadOnlyList<string>? caps, PaletteTheme theme)
     {
         Children.Clear();
-        Visibility = caps is { Count: > 0 } ? Visibility.Visible : Visibility.Collapsed;
+        IsVisible = caps is { Count: > 0 };
         if (caps is null) return;
         foreach (var cap in caps)
         {
             Children.Add(new Border
             {
-                MinWidth = Theme.Size.KeyCap,
-                Height = Theme.Size.KeyCap + 2,
-                Padding = new Thickness(Theme.Spacing.Xs, 0, Theme.Spacing.Xs, 0),
-                CornerRadius = new CornerRadius(Theme.Radius.KeyCap),
-                Background = Filled ? theme.ControlSurface : null,
-                BorderBrush = Filled ? null : theme.Border,
-                BorderThickness = new Thickness(Filled ? 0 : 1),
+                MinWidth = PaletteTheme.Size.KeyCap,
+                Height = PaletteTheme.Size.KeyCap + 2,
+                Padding = new Thickness(PaletteTheme.Spacing.Xs + 1, 0, PaletteTheme.Spacing.Xs + 1, 0),
+                CornerRadius = new CornerRadius(PaletteTheme.Radius.KeyCap),
+                Background = Filled ? theme.KeyCapFill : null,
+                BorderBrush = Filled ? theme.KeyCapStroke : theme.Border,
+                BorderThickness = new Thickness(1),
                 Child = new TextBlock
                 {
                     Text = cap,
-                    FontSize = Theme.Typography.KeyCap,
+                    FontSize = cap == "↵" ? PaletteTheme.Typography.KeyCap + 1 : PaletteTheme.Typography.KeyCap,
                     Foreground = theme.TextSecondary,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
+                    Margin = cap == "↵" ? new Thickness(0, 1, 0, 0) : default,
                 },
             });
         }

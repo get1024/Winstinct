@@ -16,7 +16,7 @@ public static class AppLauncher
         if (app.TargetPath is { } target) Execute(target, "runas");
     }
 
-    public static void Open(string pathOrUri) => Execute(pathOrUri, verb: null);
+    public static void Open(string pathOrUri, string? arguments = null) => Execute(pathOrUri, verb: null, parameters: arguments);
 
     public static void OpenWith(string path) => Execute(path, "openas");
 

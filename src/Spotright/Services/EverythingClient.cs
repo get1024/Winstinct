@@ -11,7 +11,7 @@ public sealed record EverythingAnswer(EverythingStatus Status, IReadOnlyList<Fil
 
 /// <summary>
 /// File search through voidtools Everything's IPC, via its MIT-licensed SDK DLL. Everything keeps the
-/// NTFS index current from the USN journal, which is what Tinycast's own crawler and FSEvents do on macOS.
+/// NTFS index current in real time from the USN journal.
 /// The SDK keeps global state, so every call is serialized on one worker thread.
 /// </summary>
 public sealed class EverythingClient

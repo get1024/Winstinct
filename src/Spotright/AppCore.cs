@@ -1,37 +1,258 @@
 using System.Diagnostics;
-using Microsoft.UI.Dispatching;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Spotright.Core.AI;
+using Spotright.Core.Calculator;
+using Spotright.Core.Calendar;
+using Spotright.Core.Clipboard;
+using Spotright.Core.CloudSync;
+using Spotright.Core.CustomCommands;
+using Spotright.Core.DeepLinks;
+using Spotright.Core.Dictation;
+using Spotright.Core.Dictionary;
+using Spotright.Core.Emoji;
+using Spotright.Core.Extensions;
 using Spotright.Core.Launcher;
+using Spotright.Core.MCP;
+using Spotright.Core.Notes;
+using Spotright.Core.QuickActions;
+using Spotright.Core.Quicklinks;
+using Spotright.Core.Settings;
+using Spotright.Core.Snippets;
+using Spotright.Core.SystemActions;
+using Spotright.Core.Updates;
+using Spotright.Core.Widgets;
+using Spotright.Core.WindowManagement;
+using Spotright.Features.AI;
+using Spotright.Features.Automations;
+using Spotright.Features.Backup;
+using Spotright.Features.Calculator;
+using Spotright.Features.Calendar;
+using Spotright.Features.Camera;
+using Spotright.Features.Clipboard;
+using Spotright.Features.CloudSync;
+using Spotright.Features.CustomCommands;
+using Spotright.Features.DeepLinks;
+using Spotright.Features.Dictation;
+using Spotright.Features.Dictionary;
+using Spotright.Features.Emoji;
+using Spotright.Features.Extensions;
+using Spotright.Features.HotKeys;
+using Spotright.Features.Hud;
+using Spotright.Features.MCP;
+using Spotright.Features.MenuSearch;
+using Spotright.Features.Notes;
+using Spotright.Features.Onboarding;
+using Spotright.Features.QuickActions;
+using Spotright.Features.Quicklinks;
+using Spotright.Features.Settings;
+using Spotright.Features.Snippets;
+using Spotright.Features.Support;
+using Spotright.Features.SystemActions;
+using Spotright.Features.Uninstall;
+using Spotright.Features.Updates;
+using Spotright.Features.Widgets;
+using Spotright.Features.WindowManagement;
 using Spotright.Launcher;
 using Spotright.Palette;
 using Spotright.Services;
+using Spotright.UI;
 
 namespace Spotright;
 
 /// <summary>
-/// The composition root: wires shared services once and gives each resource one owner, as Tinycast's
-/// AppCore does. Feature actions route through here so every caller gets the same policy.
+/// The composition root: wires shared services and Wave 1 core stores once and gives each resource
+/// a single owner. Feature modules register callbacks here so every caller gets the same policy.
 /// </summary>
 public sealed class AppCore
 {
+    private readonly List<IDisposable> _disposables = [];
     private string? _everythingPath;
+    private SpotrightSettings _lastSavedSnapshot;
 
-    public AppSettings Settings { get; }
+    public SpotrightSettings Settings { get; private set; }
     public LauncherRankingStore Ranking { get; }
     public FavoritesStore Favorites { get; }
+    public LauncherCustomizationStore Customization { get; }
+    public ClipboardStore Clipboard { get; }
+    public SequentialPasteQueue SequentialPaste { get; } = new();
+    public SnippetStore Snippets { get; private set; }
+    public QuicklinkStore Quicklinks { get; }
+    public CalculatorHistoryStore CalculatorHistory { get; }
+    public EmojiUsageStore EmojiUsage { get; }
+    public CurrencyRateSnapshot CurrencyRates { get; set; } = CurrencyRateSnapshot.Fallback;
+
+    // Wave 2 Core Stores
+    public WindowActionMemory WindowMemory { get; } = new();
+    public WindowLayoutStore WindowLayouts { get; }
+    public RoomParkingLedger RoomParking { get; }
+    public NoteStore Notes { get; private set; }
+    public DictionaryEngine Dictionary { get; }
+    public CustomCommandStore CustomCommands { get; }
+    public DeepLinkConsentStore DeepLinkConsents { get; }
+    public OnboardingStore Onboarding { get; }
+
+    // Wave 3 Core Stores
+    public AIChatStore AIChats { get; }
+    public MCPTrustStore MCPTrust { get; }
+    public QuickActionStore QuickActions { get; }
+    public LocalCalendarStore Calendar { get; }
+    public WidgetLayoutStore WidgetLayouts { get; }
+    public DictationVolumeLedger DictationVolume { get; }
+    public ExtensionRegistryStore Extensions { get; private set; }
+    public SyncStateStore SyncState { get; }
+
     public AppIndex Index { get; }
     public IconCache Icons { get; }
     public EverythingClient Everything { get; } = new();
     public FileSearchService Files { get; }
     public PaletteWindow Palette { get; private set; } = null!;
 
-    public AppCore(DispatcherQueue dispatcher)
+    public string SnippetsDirectory =>
+        string.IsNullOrWhiteSpace(Settings.Snippets.FolderPath) ? AppPaths.SnippetsDir : Settings.Snippets.FolderPath;
+
+    public string NotesDirectory =>
+        string.IsNullOrWhiteSpace(Settings.Notes.FolderPath) ? AppPaths.NotesDir : Settings.Notes.FolderPath;
+
+    public string AutomationsDirectory =>
+        string.IsNullOrWhiteSpace(Settings.CustomCommands.AutomationsFolderPath) ? AppPaths.AutomationsDir : Settings.CustomCommands.AutomationsFolderPath;
+
+    /// <summary>Raised whenever settings are applied from Settings UI or hot-reloaded from settings.json.</summary>
+    public event Action<SettingsDiff>? SettingsChanged;
+
+    /// <summary>Hook invoked to open the native Settings window (optionally selecting a tab id).</summary>
+    public Action<string?>? SettingsOpener { get; set; }
+
+    /// <summary>Hook invoked for feature commands (Wave 1 &amp; Wave 2).</summary>
+    public Func<CommandId, IPaletteHost, string, bool>? CommandHandler { get; set; }
+
+    /// <summary>Hook invoked to execute one of the 39 Window Management commands.</summary>
+    public Action<WindowCommandId, IPaletteHost?>? WindowCommandHandler { get; set; }
+
+    /// <summary>Hook invoked to execute one of the 32 System Actions.</summary>
+    public Action<SystemActionId, IPaletteHost?>? SystemActionHandler { get; set; }
+
+    /// <summary>Shared Liquid Glass status HUD (glyph, title, optional subtitle).</summary>
+    public Action<string, string, string?>? ShowHud { get; set; }
+
+    /// <summary>Shared Liquid Glass volume/mic HUD (level 0..1, isMuted, isMic).</summary>
+    public Action<double, bool, bool>? ShowVolumeHud { get; set; }
+
+    /// <summary>Runs a saved Custom Command by ID (with ConPTY output or toast).</summary>
+    public Action<string, IPaletteHost?>? RunCustomCommandById { get; set; }
+
+    /// <summary>Runs an ad-hoc shell command string in the ConPTY output window.</summary>
+    public Action<string, IPaletteHost?>? RunShellCommandHandler { get; set; }
+
+    /// <summary>Opens the App Uninstaller screen targeted at a specific application.</summary>
+    public Action<AppEntry, IPaletteHost>? UninstallAppHandler { get; set; }
+
+    /// <summary>Dispatches a spotright:// deep link URI (with consent policy enforcement).</summary>
+    public Func<string, IPaletteHost?, Task>? DeepLinkHandler { get; set; }
+
+    /// <summary>Opens or focuses the floating Markdown Quick Notes window.</summary>
+    public Action<string?>? OpenNoteWindow { get; set; }
+
+    /// <summary>Opens the 4-step Welcome Guide onboarding wizard.</summary>
+    public Action? OpenWelcomeWizard { get; set; }
+
+    /// <summary>Triggers an on-demand GitHub Releases update check.</summary>
+    public Func<bool, Task>? CheckForUpdatesHandler { get; set; }
+
+    // Wave 3 Feature Hooks
+    /// <summary>Provides the live 12-track Liquid Glass Widget Row / Join Meeting banner on empty root search.</summary>
+    public Func<PaletteTheme, IPaletteHost, Control?>? RootWidgetRowProvider { get; set; }
+
+    /// <summary>Opens or focuses the multi-session Liquid Glass AI Chat window.</summary>
+    public Action<string?>? OpenAIChatWindow { get; set; }
+
+    /// <summary>Runs a Quick Action by ID (reads selection or prompts, shows Diff/Replace panel).</summary>
+    public Action<string, IPaletteHost?>? RunQuickActionHandler { get; set; }
+
+    /// <summary>Opens the floating mirrored Liquid Glass Camera preview window.</summary>
+    public Action? OpenCameraWindow { get; set; }
+
+    /// <summary>Starts or stops Local Dictation with the 21-band audio HUD.</summary>
+    public Action? ToggleDictationHandler { get; set; }
+
+    /// <summary>Runs an on-demand E2EE Cloud Sync reconciliation cycle.</summary>
+    public Func<bool, Task>? SyncNowHandler { get; set; }
+
+    /// <summary>Opens the Support Spotright window.</summary>
+    public Action? OpenSupportWindow { get; set; }
+
+    /// <summary>Hook providing the live inline top banner (e.g. Calculator result) inside LauncherScreen.</summary>
+    public Func<string, PaletteTheme, IPaletteHost, Control?>? InlineBannerProvider { get; set; }
+
+    /// <summary>Hook invoked when Enter should activate the inline banner (returns true if handled).</summary>
+    public Func<string, IPaletteHost, bool>? InlineBannerActivator { get; set; }
+
+    /// <summary>Shared text injection hook: injects text into the previously active app, optionally backing up cursor.</summary>
+    public Action<string, int?>? InjectText { get; set; }
+
+    /// <summary>Shared clipboard paste hook: places text on clipboard and sends Ctrl+V to previously active app.</summary>
+    public Action<string>? PasteText { get; set; }
+
+    /// <summary>Notifies the clipboard monitor to ignore the next self-triggered clipboard write.</summary>
+    public Action? SuppressNextClipboardCapture { get; set; }
+
+    public AppCore()
     {
         Directory.CreateDirectory(AppPaths.Root);
+        Directory.CreateDirectory(AppPaths.ClipboardImagesDir);
+
         Settings = SettingsStore.Load();
+        _lastSavedSnapshot = Settings.Clone();
+        L.SetLanguage(Settings.Language);
+
         Ranking = new LauncherRankingStore(AppPaths.Ranking, () => DateTimeOffset.Now);
         Favorites = new FavoritesStore();
-        Index = new AppIndex(Ranking, Favorites, Settings);
-        Icons = new IconCache(dispatcher);
+        Customization = new LauncherCustomizationStore(AppPaths.Customization);
+        Clipboard = new ClipboardStore(AppPaths.ClipboardDb, () => DateTimeOffset.UtcNow);
+        Snippets = new SnippetStore(SnippetsDirectory, () => DateTimeOffset.UtcNow);
+
+        var quicklinksExisted = File.Exists(AppPaths.Quicklinks);
+        Quicklinks = new QuicklinkStore(AppPaths.Quicklinks, () => DateTimeOffset.UtcNow);
+        if (!quicklinksExisted && Quicklinks.IsAvailable)
+        {
+            Quicklinks.SeedDefaultsIfEmpty();
+        }
+
+        CalculatorHistory = new CalculatorHistoryStore(AppPaths.CalculatorHistory, () => DateTimeOffset.UtcNow);
+        EmojiUsage = new EmojiUsageStore(AppPaths.EmojiUsage, () => DateTimeOffset.UtcNow);
+        if (EmojiUsage.PreferredSkinTone != Settings.Emoji.SkinTone)
+        {
+            EmojiUsage.SetSkinTone(Settings.Emoji.SkinTone);
+        }
+
+        WindowLayouts = new WindowLayoutStore(AppPaths.WindowLayouts, () => DateTimeOffset.UtcNow);
+        RoomParking = new RoomParkingLedger(AppPaths.RoomParking, () => DateTimeOffset.UtcNow);
+        Notes = new NoteStore(NotesDirectory, () => DateTimeOffset.UtcNow);
+        Dictionary = new DictionaryEngine(AppPaths.DictionaryDir);
+
+        var cmdsExisted = File.Exists(AppPaths.CustomCommands);
+        CustomCommands = new CustomCommandStore(AppPaths.CustomCommands, () => DateTimeOffset.UtcNow);
+        if (!cmdsExisted && CustomCommands.IsAvailable)
+        {
+            CustomCommands.SeedExamplesIfEmpty();
+        }
+
+        DeepLinkConsents = new DeepLinkConsentStore(AppPaths.DeepLinkConsents, () => DateTimeOffset.UtcNow);
+        Onboarding = new OnboardingStore(AppPaths.Onboarding);
+
+        // Wave 3 Stores
+        Directory.CreateDirectory(AppPaths.ExtensionsDir);
+        AIChats = new AIChatStore(AppPaths.AIChatsDb, () => DateTimeOffset.UtcNow);
+        MCPTrust = new MCPTrustStore(AppPaths.MCPTrust, () => DateTimeOffset.UtcNow);
+        QuickActions = new QuickActionStore(AppPaths.QuickActions);
+        Calendar = new LocalCalendarStore(AppPaths.Calendar, () => DateTimeOffset.UtcNow);
+        WidgetLayouts = new WidgetLayoutStore(AppPaths.Widgets);
+        DictationVolume = new DictationVolumeLedger(AppPaths.DictationLedger, () => DateTimeOffset.UtcNow);
+        Extensions = new ExtensionRegistryStore(AppPaths.ExtensionsDir, AppPaths.ExtensionsState, Settings.Extensions.DevModeFolder);
+        SyncState = new SyncStateStore(AppPaths.CloudSyncState);
+
+        Index = new AppIndex(Ranking, Favorites, Settings, Customization);
+        Icons = new IconCache();
         Files = new FileSearchService(Everything);
     }
 
@@ -39,7 +260,251 @@ public sealed class AppCore
     {
         LoginItem.Apply(Settings.LaunchAtLogin);
         Palette = new PaletteWindow(this);
+
+        // Wave 1 modules
+        SettingsFeature.Attach(this);
+        ClipboardFeature.Attach(this);
+        SnippetsFeature.Attach(this);
+        CalculatorFeature.Attach(this);
+        var (multiHotKeys, _) = HotKeysFeature.Attach(this);
+        Index.Changed += () => multiHotKeys.Reload();
+
+        // Wave 2 modules
+        HudFeature.Attach(this);
+        WindowManagementFeature.Attach(this);
+        SystemActionsFeature.Attach(this);
+        NotesFeature.Attach(this);
+        CustomCommandsFeature.Attach(this);
+        UninstallFeature.Attach(this);
+        DeepLinksFeature.Attach(this);
+        UpdatesFeature.Attach(this);
+        OnboardingFeature.Attach(this);
+
+        // Wave 3 modules
+        WidgetsFeature.Attach(this);
+        AIFeature.Attach(this);
+        MCPFeature.Attach(this);
+        QuickActionsFeature.Attach(this);
+        CalendarFeature.Attach(this);
+        CameraFeature.Attach(this);
+        DictationFeature.Attach(this);
+        CloudSyncFeature.Attach(this);
+        SupportFeature.Attach(this);
+
+        CommandHandler = DispatchCommand;
+
         _ = Index.RefreshAsync();
+    }
+
+    private bool DispatchCommand(CommandId command, IPaletteHost host, string argument)
+    {
+        switch (command)
+        {
+            case CommandId.ClipboardHistory:
+                host.PushScreen(ClipboardFeature.CreateHistoryScreen(this, host), argument);
+                return true;
+            case CommandId.PasteSequentially:
+                host.PushScreen(ClipboardFeature.CreateSequentialPasteScreen(this, host), argument);
+                return true;
+            case CommandId.SearchSnippets:
+                host.PushScreen(SnippetsFeature.CreateSearchScreen(this, host), argument);
+                return true;
+            case CommandId.CreateSnippet:
+                host.PushScreen(SnippetsFeature.CreateEditorScreen(this, host));
+                return true;
+            case CommandId.SearchQuicklinks:
+                host.PushScreen(QuicklinksFeature.CreateSearchScreen(this, host), argument);
+                return true;
+            case CommandId.CreateQuicklink:
+                host.PushScreen(QuicklinksFeature.CreateEditorScreen(this, host));
+                return true;
+            case CommandId.SearchEmoji:
+                host.PushScreen(EmojiFeature.CreateScreen(this, host), argument);
+                return true;
+            case CommandId.CalculatorHistory:
+                host.PushScreen(CalculatorFeature.CreateHistoryScreen(this, host), argument);
+                return true;
+
+            // Wave 2 Power User Commands
+            case CommandId.SwitchWindows:
+                host.PushScreen(WindowManagementFeature.CreateSwitcherScreen(this, host, backwards: false), argument);
+                return true;
+            case CommandId.SwitchWindowsBackwards:
+                host.PushScreen(WindowManagementFeature.CreateSwitcherScreen(this, host, backwards: true), argument);
+                return true;
+            case CommandId.WindowLayouts:
+                host.PushScreen(WindowManagementFeature.CreateLayoutsScreen(this, host), argument);
+                return true;
+            case CommandId.WindowRooms:
+                host.PushScreen(WindowManagementFeature.CreateRoomsScreen(this, host), argument);
+                return true;
+            case CommandId.SearchMenuItems:
+                host.PushScreen(MenuSearchFeature.CreateScreen(this, host), argument);
+                return true;
+            case CommandId.ShowNotes:
+                NotesFeature.ShowOrFocus(this);
+                host.Dismiss();
+                return true;
+            case CommandId.CreateNote:
+                NotesFeature.ShowOrFocus(this, createNew: true);
+                host.Dismiss();
+                return true;
+            case CommandId.SearchNotes:
+                host.PushScreen(NotesFeature.CreateSearchScreen(this, host), argument);
+                return true;
+            case CommandId.DefineWord:
+                host.PushScreen(DictionaryFeature.CreateScreen(this, host, argument), argument);
+                return true;
+            case CommandId.SearchCustomCommands:
+                host.PushScreen(CustomCommandsFeature.CreateSearchScreen(this, host), argument);
+                return true;
+            case CommandId.CreateCustomCommand:
+                host.PushScreen(CustomCommandsFeature.CreateEditorScreen(this, host));
+                return true;
+            case CommandId.RunShellCommand:
+                if (string.IsNullOrWhiteSpace(argument))
+                {
+                    host.PushScreen(CustomCommandsFeature.CreateSearchScreen(this, host), "");
+                }
+                else
+                {
+                    RunShellCommandHandler?.Invoke(argument, host);
+                }
+                return true;
+            case CommandId.UninstallApplications:
+                host.PushScreen(UninstallFeature.CreateScreen(this, host), argument);
+                return true;
+            case CommandId.WindowsAutomations:
+                host.PushScreen(AutomationsFeature.CreateScreen(this, host), argument);
+                return true;
+            case CommandId.ExportBackup:
+                host.PushScreen(BackupFeature.CreateExportScreen(this, host));
+                return true;
+            case CommandId.ImportBackup:
+                host.PushScreen(BackupFeature.CreateImportScreen(this, host));
+                return true;
+            case CommandId.ImportRaycast:
+                host.PushScreen(BackupFeature.CreateRaycastImportScreen(this, host));
+                return true;
+            case CommandId.WelcomeGuide:
+                OpenWelcomeWizard?.Invoke();
+                host.Dismiss();
+                return true;
+            case CommandId.CheckForUpdates:
+                _ = CheckForUpdatesHandler?.Invoke(true);
+                host.ShowNotice(L.CheckForUpdates);
+                return true;
+
+            // Wave 3 AI, MCP, Calendar, Camera, Widgets, Dictation, Extensions & Sync Commands
+            case CommandId.QuickAI:
+                host.PushScreen(AIFeature.CreateQuickAIScreen(this, host, argument), argument);
+                return true;
+            case CommandId.AIChat:
+                AIFeature.ShowChatWindow(this);
+                host.Dismiss();
+                return true;
+            case CommandId.QuickActions:
+                host.PushScreen(QuickActionsFeature.CreateScreen(this, host), argument);
+                return true;
+            case CommandId.FixGrammar:
+                RunQuickActionHandler?.Invoke("builtin-fix-grammar", host);
+                return true;
+            case CommandId.RewriteText:
+                RunQuickActionHandler?.Invoke("builtin-rewrite", host);
+                return true;
+            case CommandId.TranslateText:
+                RunQuickActionHandler?.Invoke("builtin-translate", host);
+                return true;
+            case CommandId.SummarizeText:
+                RunQuickActionHandler?.Invoke("builtin-summarize", host);
+                return true;
+            case CommandId.McpServers:
+                host.PushScreen(MCPFeature.CreateServersScreen(this, host), argument);
+                return true;
+            case CommandId.MySchedule:
+                host.PushScreen(CalendarFeature.CreateScheduleScreen(this, host), argument);
+                return true;
+            case CommandId.JoinNextMeeting:
+                CalendarFeature.JoinNextMeeting(this, host);
+                return true;
+            case CommandId.CreateEvent:
+                host.PushScreen(CalendarFeature.CreateEventScreen(this, host));
+                return true;
+            case CommandId.OpenCamera:
+                OpenCameraWindow?.Invoke();
+                host.Dismiss();
+                return true;
+            case CommandId.ManageWidgets:
+                host.PushScreen(WidgetsFeature.CreateManageScreen(this, host));
+                return true;
+            case CommandId.StartDictation:
+                host.Dismiss();
+                ToggleDictationHandler?.Invoke();
+                return true;
+            case CommandId.SearchExtensions:
+                host.PushScreen(ExtensionsFeature.CreateScreen(this, host), argument);
+                return true;
+            case CommandId.SyncNow:
+                _ = SyncNowHandler?.Invoke(true);
+                host.ShowNotice(L.SyncNow);
+                return true;
+            case CommandId.SupportSpotright:
+                OpenSupportWindow?.Invoke();
+                host.Dismiss();
+                return true;
+
+            default:
+                return false;
+        }
+    }
+
+    public void RegisterDisposable(IDisposable disposable)
+    {
+        ArgumentNullException.ThrowIfNull(disposable);
+        _disposables.Add(disposable);
+    }
+
+    /// <summary>Applies a modified settings snapshot, saves atomically if requested, and notifies all listeners.</summary>
+    public SettingsDiff ApplySettings(SpotrightSettings updated, bool save = true)
+    {
+        ArgumentNullException.ThrowIfNull(updated);
+        var next = updated.Clone().Normalize();
+        var diff = SettingsDiff.Compute(_lastSavedSnapshot, next);
+        var languageChanged = !string.Equals(_lastSavedSnapshot.Language, next.Language, StringComparison.OrdinalIgnoreCase);
+        var snippetsPathChanged = !string.Equals(_lastSavedSnapshot.Snippets.FolderPath, next.Snippets.FolderPath, StringComparison.OrdinalIgnoreCase);
+        var notesPathChanged = !string.Equals(_lastSavedSnapshot.Notes.FolderPath, next.Notes.FolderPath, StringComparison.OrdinalIgnoreCase);
+        var extDevChanged = !string.Equals(_lastSavedSnapshot.Extensions.DevModeFolder, next.Extensions.DevModeFolder, StringComparison.OrdinalIgnoreCase);
+        var loginChanged = _lastSavedSnapshot.LaunchAtLogin != next.LaunchAtLogin;
+
+        Settings = next;
+        _lastSavedSnapshot = next.Clone();
+
+        if (save) SettingsStore.Save(Settings);
+        if (languageChanged) L.SetLanguage(Settings.Language);
+        if (loginChanged) LoginItem.Apply(Settings.LaunchAtLogin);
+        if (snippetsPathChanged) Snippets = new SnippetStore(SnippetsDirectory, () => DateTimeOffset.UtcNow);
+        if (notesPathChanged) Notes = new NoteStore(NotesDirectory, () => DateTimeOffset.UtcNow);
+        if (extDevChanged) Extensions = new ExtensionRegistryStore(AppPaths.ExtensionsDir, AppPaths.ExtensionsState, Settings.Extensions.DevModeFolder);
+        if (EmojiUsage.PreferredSkinTone != Settings.Emoji.SkinTone) EmojiUsage.SetSkinTone(Settings.Emoji.SkinTone);
+
+        Index.UpdateSettings(Settings, rebuildLocale: languageChanged);
+
+        if (diff.HasChanges)
+        {
+            SettingsChanged?.Invoke(diff);
+        }
+
+        return diff;
+    }
+
+    /// <summary>Saves the current in-memory <see cref="Settings"/> instance and broadcasts any changes.</summary>
+    public SettingsDiff SaveSettings() => ApplySettings(Settings, save: true);
+
+    /// <summary>Reloads settings.json from disk and applies any differences live.</summary>
+    public SettingsDiff ReloadSettingsFromDisk()
+    {
+        var fresh = SettingsStore.Load();
+        return ApplySettings(fresh, save: false);
     }
 
     /// <summary>The installed or running Everything.exe, found once.</summary>
@@ -73,6 +538,12 @@ public sealed class AppCore
         Process.Start(start);
     }
 
+    public void OpenSettings(string? tabId = null)
+    {
+        if (SettingsOpener is { } opener) opener(tabId);
+        else OpenSettingsFile();
+    }
+
     public void OpenSettingsFile()
     {
         SettingsStore.Save(Settings);
@@ -81,7 +552,26 @@ public sealed class AppCore
 
     public void Quit()
     {
+        for (var i = _disposables.Count - 1; i >= 0; i--)
+        {
+            try { _disposables[i].Dispose(); }
+            catch { /* shutting down */ }
+        }
+        _disposables.Clear();
+
+        try { Clipboard.Dispose(); }
+        catch { /* shutting down */ }
+
+        try { Dictionary.Dispose(); }
+        catch { /* shutting down */ }
+
+        try { AIChats.Dispose(); }
+        catch { /* shutting down */ }
+
         Palette.Shutdown();
-        Microsoft.UI.Xaml.Application.Current.Exit();
+        if (Avalonia.Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            desktop.Shutdown();
+        }
     }
 }

@@ -24,6 +24,22 @@ public sealed record EntryRow(AppEntry Entry, EntryRole Role, string? Slot = nul
 public sealed record FileRow(FileSearchResult File, bool ShowsLocation, string? Slot = null, bool IsFavorite = false)
     : Row((IsFavorite ? "favorite-" : "") + File.Id);
 
+/// <summary>
+/// A feature-owned row (Clipboard entry, Snippet, Quicklink, Calculator History, etc.) rendered
+/// natively with an IconTile, optional color swatch, or thumbnail image.
+/// </summary>
+public sealed record CustomRow(
+    string Id,
+    string Title,
+    string? Subtitle = null,
+    string? Trailing = null,
+    string Glyph = "\uE756",
+    IconTint Tint = IconTint.Gray,
+    string? Slot = null,
+    uint? ColorSwatchArgb = null,
+    string? ImagePath = null,
+    object? Tag = null) : Row(Id);
+
 /// <summary>A notice in place of results, optionally with the one action that resolves it.</summary>
 public sealed record MessageRow(string Text, string? ActionTitle, Action? Perform) : Row("message-" + Text)
 {
@@ -45,8 +61,14 @@ public readonly record struct Chord(VirtualKey Key, bool Control = false, bool S
             {
                 VirtualKey.Enter => "↵",
                 VirtualKey.Delete => "Del",
+                VirtualKey.Back => "⌫",
                 VirtualKey.Up => "↑",
                 VirtualKey.Down => "↓",
+                VirtualKey.Left => "←",
+                VirtualKey.Right => "→",
+                VirtualKey.Space => "Space",
+                VirtualKey.Tab => "Tab",
+                VirtualKey.Escape => "Esc",
                 _ => ((char)Key).ToString(),
             });
             return caps;

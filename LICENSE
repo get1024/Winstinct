@@ -1,5 +1,7 @@
-Tinycast
-Copyright (C) 2026 Abue Ammar
+Spotright
+Copyright (C) 2026 Spotright Contributors
+Portions adapted and ported from Tinycast (https://github.com/abue-ammar/tinycast),
+Copyright (C) 2026 Abue Ammar, modified for Windows (.NET / Avalonia) in 2026.
 
 This program is free software: you can redistribute it and/or modify
 it under the terms of the GNU Affero General Public License as published by

@@ -1,21 +1,38 @@
+using Avalonia.Controls;
+using Avalonia.Input;
+using Spotright.Core.CustomCommands;
+using Spotright.Core.DeepLinks;
 using Spotright.Core.Files;
 using Spotright.Core.Launcher;
+using Spotright.Core.Quicklinks;
+using Spotright.Core.Snippets;
+using Spotright.Features.Quicklinks;
+using Spotright.Features.Snippets;
 using Spotright.Launcher;
 using Spotright.Services;
+using Spotright.UI;
 
 namespace Spotright.Palette;
 
 /// <summary>What a screen asks of the palette that hosts it.</summary>
 public interface IPaletteHost
 {
+    PaletteTheme CurrentTheme { get; }
+    string Query { get; set; }
+
     /// <summary>Hides the palette; a launch leaves focus with what it opened.</summary>
     void Dismiss();
     void OpenFileSearch(string query);
+    void OpenSettings(string? tabId = null);
+    void PushScreen(IPaletteScreen screen, string query = "");
+    bool PopScreen();
     void ShowNotice(string text, bool isError = false);
     void Rerender();
+    void FocusSearchInput(bool selectAll = false);
+    void RequestCustomBodyRefresh();
 }
 
-/// <summary>One palette mode: its rows in visible order, its primary action and its Actions menu.</summary>
+/// <summary>One palette mode: its rows in visible order, optional custom body/banner/preview, and Actions menu.</summary>
 public interface IPaletteScreen
 {
     string Placeholder { get; }
@@ -28,6 +45,25 @@ public interface IPaletteScreen
     void Activate(Row row);
     IReadOnlyList<MenuItem> Actions(Row row);
     void Deactivate();
+
+    // Optional rich extensions (default-implemented so simple screens stay concise).
+    bool UsesSplitPane => false;
+    bool ClickSelects => UsesSplitPane;
+    bool ShowSearchBox => true;
+    string? EmptyMessage => null;
+    Control? CustomBody => null;
+    Control? TopBanner => null;
+    string? FilterButtonTitle => null;
+    IReadOnlyList<MenuItem>? FilterMenuItems() => null;
+    int ActiveFilterIndex => 0;
+    Control? BuildPreview(Row? selectedRow, PaletteTheme theme) => null;
+    bool HandleKeyDown(KeyEventArgs e) => false;
+    void OnThemeChanged(PaletteTheme theme) { }
+    string? TabHintText => null;
+    Action? TabHintAction => null;
+    string? CustomPrimaryTitle => null;
+    void ActivateCustomPrimary() { }
+    IReadOnlyList<MenuItem>? CustomActions() => null;
 }
 
 /// <summary>Activation and Actions menus for entries and files, shared by every screen that lists them.</summary>
@@ -36,6 +72,7 @@ public sealed class RowActions(AppCore core, IPaletteHost host)
     public string PrimaryTitle(Row row) => row switch
     {
         EntryRow { Entry.Kind: EntryKind.Application } => L.OpenApplication,
+        EntryRow { Entry.Kind: EntryKind.WindowsSetting } => L.OpenSetting,
         EntryRow { Entry.Command: CommandId.OpenInBrowser } => L.OpenInBrowser,
         EntryRow { Entry.Command: CommandId.SearchFiles } => L.SearchFiles,
         EntryRow => L.RunCommand,
@@ -76,7 +113,24 @@ public sealed class RowActions(AppCore core, IPaletteHost host)
             host.Dismiss();
             return;
         }
-        switch (entry.Command)
+        if (entry.WindowsSetting is { } winSetting)
+        {
+            AppLauncher.Open(winSetting.Target, winSetting.Arguments);
+            host.Dismiss();
+            return;
+        }
+        if (entry.WindowCommand is { } winCmd)
+        {
+            core.WindowCommandHandler?.Invoke(winCmd.Id, host);
+            return;
+        }
+        if (entry.SystemAction is { } sysAct)
+        {
+            core.SystemActionHandler?.Invoke(sysAct.Id, host);
+            return;
+        }
+        if (entry.Command is not { } command) return;
+        switch (command)
         {
             case CommandId.SearchFiles:
                 host.OpenFileSearch(entry.Argument ?? "");
@@ -94,11 +148,16 @@ public sealed class RowActions(AppCore core, IPaletteHost host)
                 host.ShowNotice(L.ReloadApplications);
                 break;
             case CommandId.Settings:
-                core.OpenSettingsFile();
-                host.Dismiss();
+                host.OpenSettings();
                 break;
             case CommandId.Quit:
                 core.Quit();
+                break;
+            default:
+                if (core.CommandHandler is not { } handler || !handler(command, host, entry.Argument ?? ""))
+                {
+                    host.ShowNotice(entry.Name);
+                }
                 break;
         }
     }
@@ -153,6 +212,20 @@ public sealed class RowActions(AppCore core, IPaletteHost host)
                 }))
                 { Shortcut = new Chord(Windows.System.VirtualKey.C, Control: true, Shift: true), StartsSection = true });
             }
+            if (core.UninstallAppHandler is { } uninstallHandler)
+            {
+                items.Add(new MenuItem(L.UninstallApplication, "\uE74D", () => uninstallHandler(entry, host))
+                { IsDestructive = true, StartsSection = true });
+            }
+        }
+        if (BuildDeeplinkForEntry(entry) is { } deeplink)
+        {
+            items.Add(new MenuItem(L.CopyDeeplink, "\uE71B", () => Guard(() =>
+            {
+                FileEffects.CopyText(deeplink);
+                host.ShowNotice(L.CopyDeeplink);
+            }))
+            { Shortcut = new Chord(Windows.System.VirtualKey.L, Control: true, Alt: true) });
         }
         items.AddRange(FavoriteItems(entry.PreferenceKey, row.Role == EntryRole.Favorite));
         if (core.Ranking.HasRanking(entry.PreferenceKey))
@@ -164,6 +237,14 @@ public sealed class RowActions(AppCore core, IPaletteHost host)
             }));
         }
         return items;
+    }
+
+    private static string? BuildDeeplinkForEntry(AppEntry entry)
+    {
+        if (entry.WindowCommand is { } wc) return DeepLinkParser.Build(DeepLinkTargetKind.WindowCommand, wc.Slug);
+        if (entry.SystemAction is { } sa) return DeepLinkParser.Build(DeepLinkTargetKind.SystemAction, sa.Slug);
+        if (entry.Command is { } cmd) return DeepLinkParser.Build(DeepLinkTargetKind.Command, cmd.ToString());
+        return null;
     }
 
     private List<MenuItem> FileActions(FileSearchResult file)
@@ -266,36 +347,127 @@ public sealed class RowActions(AppCore core, IPaletteHost host)
     }
 }
 
-/// <summary>Root search: favorites, suggestions and every entry, or ranked results, files and fallbacks.</summary>
+/// <summary>Root search: favorites, suggestions, apps, commands, Windows settings, live inline banner, files and fallbacks.</summary>
 public sealed class LauncherScreen(AppCore core, IPaletteHost host) : IPaletteScreen
 {
     private readonly RowActions _actions = new(core, host);
     private string _query = "";
     private IReadOnlyList<FileSearchResult> _files = [];
     private string _filesQuery = "";
+    private Control? _topBanner;
+
+    private sealed record QuicklinkHit(QuicklinkEntry Entry, string? InlineArg);
+    private sealed record SnippetHit(SnippetEntry Entry);
+    private sealed record CustomCommandHit(CustomCommandEntry Entry);
 
     public string Placeholder => L.SearchPlaceholder;
     public bool IsRoot => true;
     public IReadOnlyList<Row> Rows { get; private set; } = [];
+    public Control? TopBanner => _topBanner;
     public event Action? RowsChanged;
 
     public void Update(string query)
     {
         _query = query;
+        var trimmed = query.Trim();
+        _topBanner = trimmed.Length > 0
+            ? (core.Settings.Calculator.Enabled && core.Settings.ShowCalculatorInLauncher
+                ? core.InlineBannerProvider?.Invoke(trimmed, host.CurrentTheme, host)
+                : null)
+            : (core.Settings.Widgets.Enabled && core.Settings.Widgets.ShowInRoot
+                ? core.RootWidgetRowProvider?.Invoke(host.CurrentTheme, host)
+                : null);
         Rows = Build();
         RequestFiles();
     }
 
-    public string PrimaryTitle(Row row) => _actions.PrimaryTitle(row);
-    public void Activate(Row row) => _actions.Activate(row, _query);
-    public IReadOnlyList<MenuItem> Actions(Row row) => _actions.Actions(row, _query);
+    public void OnThemeChanged(PaletteTheme theme)
+    {
+        var trimmed = _query.Trim();
+        _topBanner = trimmed.Length > 0
+            ? (core.Settings.Calculator.Enabled && core.Settings.ShowCalculatorInLauncher
+                ? core.InlineBannerProvider?.Invoke(trimmed, theme, host)
+                : null)
+            : (core.Settings.Widgets.Enabled && core.Settings.Widgets.ShowInRoot
+                ? core.RootWidgetRowProvider?.Invoke(theme, host)
+                : null);
+    }
+
+    public string PrimaryTitle(Row row)
+    {
+        if (row is CustomRow { Tag: QuicklinkHit }) return L.OpenQuicklink;
+        if (row is CustomRow { Tag: CustomCommandHit }) return L.RunCommand;
+        if (row is CustomRow { Tag: SnippetHit }) return core.Settings.Snippets.DefaultAction == Core.Settings.SnippetDefaultAction.Paste ? L.Paste : L.Copy;
+        if (row is EntryRow { Role: EntryRole.Fallback } && _topBanner is not null) return L.Copy;
+        return _actions.PrimaryTitle(row);
+    }
+
+    public void Activate(Row row)
+    {
+        if (row is CustomRow { Tag: QuicklinkHit hit })
+        {
+            QuicklinksFeature.ExecuteQuicklink(core, host, hit.Entry, hit.InlineArg);
+            return;
+        }
+        if (row is CustomRow { Tag: CustomCommandHit cmdHit })
+        {
+            core.RunCustomCommandById?.Invoke(cmdHit.Entry.Id, host);
+            return;
+        }
+        if (row is CustomRow { Tag: SnippetHit snippetHit })
+        {
+            var all = core.Snippets.LoadAll();
+            var ctx = SnippetTemplateHelper.BuildContext(core, all);
+            var expanded = TemplateEngine.Expand(snippetHit.Entry.Content, ctx);
+            if (expanded.UnresolvedArguments.Count > 0)
+            {
+                host.PushScreen(SnippetsFeature.CreateSearchScreen(core, host), snippetHit.Entry.Name);
+                return;
+            }
+            SnippetTemplateHelper.ExecuteExpanded(core, host, expanded,
+                paste: core.Settings.Snippets.DefaultAction == Core.Settings.SnippetDefaultAction.Paste);
+            return;
+        }
+        if (row is EntryRow { Role: EntryRole.Fallback } && _topBanner is not null
+            && core.InlineBannerActivator?.Invoke(_query.Trim(), host) == true)
+        {
+            return;
+        }
+        _actions.Activate(row, _query);
+    }
+
+    public IReadOnlyList<MenuItem> Actions(Row row)
+    {
+        if (row is CustomRow { Tag: QuicklinkHit hit })
+        {
+            return
+            [
+                new(L.OpenQuicklink, "\uE71B", () => QuicklinksFeature.ExecuteQuicklink(core, host, hit.Entry, hit.InlineArg))
+                { Shortcut = new Chord(Windows.System.VirtualKey.Enter) },
+                new(L.Edit, "\uE70F", () => host.PushScreen(QuicklinksFeature.CreateEditorScreen(core, host, hit.Entry)))
+                { Shortcut = new Chord(Windows.System.VirtualKey.E, Control: true) },
+                new(L.Copy, "\uE8C8", () => { FileEffects.CopyText(hit.Entry.Link); host.ShowNotice(L.Copied); })
+                { Shortcut = new Chord(Windows.System.VirtualKey.C, Control: true) },
+            ];
+        }
+        if (row is CustomRow { Tag: SnippetHit snippetHit })
+        {
+            return
+            [
+                new(L.Paste, "\uE77F", () => Activate(row)) { Shortcut = new Chord(Windows.System.VirtualKey.Enter) },
+                new(L.Edit, "\uE70F", () => host.PushScreen(SnippetsFeature.CreateEditorScreen(core, host, snippetHit.Entry)))
+                { Shortcut = new Chord(Windows.System.VirtualKey.E, Control: true) },
+            ];
+        }
+        return _actions.Actions(row, _query);
+    }
     public void Deactivate() => core.Files.Cancel();
 
     /// <summary>Files join at three characters, between ranked results and the fallbacks.</summary>
     private async void RequestFiles()
     {
         var trimmed = _query.Trim();
-        if (!core.Settings.FileResultsInLauncher || trimmed.Length < FileSearchQuery.LauncherMinimumLength)
+        if (!core.Settings.FileResultsInLauncher || !core.Settings.FileSearch.Enabled || trimmed.Length < FileSearchQuery.LauncherMinimumLength)
         {
             _files = [];
             _filesQuery = "";
@@ -339,11 +511,18 @@ public sealed class LauncherScreen(AppCore core, IPaletteHost host) : IPaletteSc
         }
 
         var contextual = WebAddress.Detect(trimmed) is { } url ? CommandCatalog.OpenInBrowser(url) : null;
-        if (contextual is not null || results.Matches.Count > 0)
+        var quicklinkRows = MatchingQuicklinkRows(trimmed);
+        var customCmdRows = MatchingCustomCommandRows(trimmed);
+        var snippetRows = MatchingSnippetRows(trimmed);
+
+        if (contextual is not null || results.Matches.Count > 0 || quicklinkRows.Count > 0 || customCmdRows.Count > 0 || snippetRows.Count > 0)
         {
             Header(L.Results);
             if (contextual is not null) rows.Add(new EntryRow(contextual, EntryRole.Contextual));
             rows.AddRange(results.Matches.Select(e => new EntryRow(e, EntryRole.Result)));
+            rows.AddRange(quicklinkRows);
+            rows.AddRange(customCmdRows);
+            rows.AddRange(snippetRows);
         }
 
         var files = MatchingFileFavorites(trimmed)
@@ -358,12 +537,123 @@ public sealed class LauncherScreen(AppCore core, IPaletteHost host) : IPaletteSc
         }
 
         Header(L.UseWith(trimmed));
+        if (core.Settings.AI.Enabled)
+        {
+            rows.Add(new EntryRow(CommandCatalog.QuickAIFallback(trimmed), EntryRole.Fallback));
+        }
         rows.Add(new EntryRow(CommandCatalog.SearchFilesFallback(trimmed), EntryRole.Fallback));
         if (core.EverythingInstallation is not null)
         {
             rows.Add(new EntryRow(CommandCatalog.OpenInEverythingFallback(trimmed), EntryRole.Fallback));
         }
+        if (core.Settings.Dictionary.Enabled && core.Settings.Dictionary.ShowFallback
+            && trimmed.Length >= 2 && trimmed.Length <= 40 && !trimmed.Contains(' ') && trimmed.Any(char.IsLetter))
+        {
+            rows.Add(new EntryRow(CommandCatalog.DefineWordFallback(trimmed), EntryRole.Fallback));
+        }
+        if (core.Settings.CustomCommands.Enabled && core.Settings.CustomCommands.ShowShellFallback)
+        {
+            rows.Add(new EntryRow(CommandCatalog.RunShellFallback(trimmed), EntryRole.Fallback));
+        }
+        if (core.Settings.Quicklinks.Enabled)
+        {
+            foreach (var fallbackId in core.Settings.FallbackCommandIds)
+            {
+                if (core.Quicklinks.Find(fallbackId) is { IsEnabled: true } fallbackLink)
+                {
+                    rows.Add(new CustomRow(
+                        Id: "fallback-ql-" + fallbackLink.Id,
+                        Title: fallbackLink.Name,
+                        Subtitle: trimmed,
+                        Trailing: L.Quicklink,
+                        Glyph: QuicklinksFeature.ResolveGlyph(fallbackLink),
+                        Tint: QuicklinksFeature.ResolveTint(fallbackLink),
+                        Tag: new QuicklinkHit(fallbackLink, trimmed)));
+                }
+            }
+        }
         return rows;
+    }
+
+    private List<Row> MatchingQuicklinkRows(string trimmed)
+    {
+        if (!core.Settings.Quicklinks.Enabled || !core.Settings.ShowQuicklinksInLauncher || !core.Quicklinks.IsAvailable)
+            return [];
+
+        var list = new List<Row>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Support "<keyword> <arg>" inline quicklink activation (e.g., "g avalonia liquid glass").
+        var spaceIdx = trimmed.IndexOf(' ');
+        if (spaceIdx > 0)
+        {
+            var kw = trimmed[..spaceIdx];
+            var rest = trimmed[(spaceIdx + 1)..].Trim();
+            if (rest.Length > 0 && core.Quicklinks.FindByKeyword(kw) is { } kwEntry && seen.Add(kwEntry.Id))
+            {
+                list.Add(new CustomRow(
+                    Id: "ql-kw-" + kwEntry.Id,
+                    Title: kwEntry.Name,
+                    Subtitle: rest,
+                    Trailing: L.Quicklink,
+                    Glyph: QuicklinksFeature.ResolveGlyph(kwEntry),
+                    Tint: QuicklinksFeature.ResolveTint(kwEntry),
+                    Tag: new QuicklinkHit(kwEntry, rest)));
+            }
+        }
+
+        foreach (var entry in core.Quicklinks.Search(trimmed, core.Settings.SearchSensitivity, limit: 4))
+        {
+            if (!entry.IsEnabled || !seen.Add(entry.Id)) continue;
+            list.Add(new CustomRow(
+                Id: "ql-" + entry.Id,
+                Title: entry.Name,
+                Subtitle: entry.Link,
+                Trailing: L.Quicklink,
+                Glyph: QuicklinksFeature.ResolveGlyph(entry),
+                Tint: QuicklinksFeature.ResolveTint(entry),
+                Tag: new QuicklinkHit(entry, null)));
+        }
+        return list;
+    }
+
+    private List<Row> MatchingCustomCommandRows(string trimmed)
+    {
+        if (!core.Settings.CustomCommands.Enabled || !core.Settings.CustomCommands.ShowInLauncher || !core.CustomCommands.IsAvailable)
+            return [];
+
+        var list = new List<Row>();
+        foreach (var entry in core.CustomCommands.Search(trimmed, core.Settings.SearchSensitivity, limit: 3))
+        {
+            if (!entry.IsEnabled) continue;
+            list.Add(new CustomRow(
+                Id: "ccmd-" + entry.Id,
+                Title: entry.Name,
+                Subtitle: entry.Command,
+                Trailing: L.CustomCommand,
+                Glyph: string.IsNullOrWhiteSpace(entry.IconGlyph) ? "\uE756" : entry.IconGlyph,
+                Tint: IconTint.Orange,
+                Tag: new CustomCommandHit(entry)));
+        }
+        return list;
+    }
+
+    private List<Row> MatchingSnippetRows(string trimmed)
+    {
+        if (!core.Settings.ShowSnippetsInLauncher || trimmed.Length < 2) return [];
+        var list = new List<Row>();
+        foreach (var entry in core.Snippets.Search(trimmed, includeDisabled: false, sensitivity: core.Settings.SearchSensitivity, limit: 3))
+        {
+            list.Add(new CustomRow(
+                Id: "snip-" + entry.Id,
+                Title: entry.Name,
+                Subtitle: string.IsNullOrWhiteSpace(entry.Keyword) ? entry.Content.Replace('\n', ' ') : entry.Keyword,
+                Trailing: L.Snippet,
+                Glyph: "\uE8C1",
+                Tint: IconTint.Purple,
+                Tag: new SnippetHit(entry)));
+        }
+        return list;
     }
 
     /// <summary>Favorites keep their order and take the Ctrl+1…9 slots.</summary>
@@ -380,7 +670,7 @@ public sealed class LauncherScreen(AppCore core, IPaletteHost host) : IPaletteSc
                 if (!isFolder && !File.Exists(path)) continue;
                 yield return new FileRow(new FileSearchResult(path, isFolder, null, null), ShowsLocation: true, digit, IsFavorite: true);
             }
-            else if (core.Index.Find(key) is { } entry)
+            else if (core.Index.Find(key) is { } entry && !core.Customization.IsHidden(entry.PreferenceKey))
             {
                 yield return new EntryRow(entry, EntryRole.Favorite, digit);
             }
@@ -413,8 +703,42 @@ public sealed class FileSearchScreen(AppCore core, IPaletteHost host) : IPalette
     public FileSearchFilter Filter { get; set; } = FileSearchFilter.All;
     public string Placeholder => L.SearchFilesPlaceholder;
     public bool IsRoot { get; init; }
+    public bool UsesSplitPane => true;
+    public string? EmptyMessage => L.NoFilesFound;
+    public string? FilterButtonTitle => FilterTitle(Filter);
+    public int ActiveFilterIndex => (int)Filter;
     public IReadOnlyList<Row> Rows { get; private set; } = [];
     public event Action? RowsChanged;
+
+    public IReadOnlyList<MenuItem> FilterMenuItems() =>
+        Enum.GetValues<FileSearchFilter>().Select(filter => new MenuItem(FilterTitle(filter), FilterGlyph(filter), () =>
+        {
+            Filter = filter;
+            Update(_query);
+            host.Rerender();
+        })).ToList();
+
+    public static string FilterTitle(FileSearchFilter filter) => filter switch
+    {
+        FileSearchFilter.Folders => L.FilterFolders,
+        FileSearchFilter.Documents => L.FilterDocuments,
+        FileSearchFilter.Images => L.FilterImages,
+        FileSearchFilter.Audio => L.FilterAudio,
+        FileSearchFilter.Videos => L.FilterVideos,
+        FileSearchFilter.Archives => L.FilterArchives,
+        _ => L.FilterAll,
+    };
+
+    private static string FilterGlyph(FileSearchFilter filter) => filter switch
+    {
+        FileSearchFilter.Folders => "\uE8B7",
+        FileSearchFilter.Documents => "\uE8A5",
+        FileSearchFilter.Images => "\uEB9F",
+        FileSearchFilter.Audio => "\uE8D6",
+        FileSearchFilter.Videos => "\uE714",
+        FileSearchFilter.Archives => "\uE7B8",
+        _ => "\uE8FD",
+    };
 
     public void Update(string query)
     {

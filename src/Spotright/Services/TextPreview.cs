@@ -3,8 +3,8 @@ using System.Text;
 namespace Spotright.Services;
 
 /// <summary>
-/// Reads the opening lines of a plain-text file off the UI thread, as Tinycast's PlainTextSurface
-/// inspects the head of a file for NUL bytes and valid UTF-8 rather than trusting declared types alone.
+/// Reads the opening lines of a plain-text file off the UI thread, inspecting the head of a file
+/// for NUL bytes and valid UTF-8 rather than trusting file extensions alone.
 /// </summary>
 public static class TextPreview
 {

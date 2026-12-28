@@ -1,9 +1,20 @@
 <Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="ARM64" />
+  </Configurations>
   <Folder Name="/src/">
-    <Project Path="src/Spotright.Core/Spotright.Core.csproj" />
-    <Project Path="src/Spotright/Spotright.csproj" />
+    <Project Path="src/Spotright.Core/Spotright.Core.csproj">
+      <Platform Project="AnyCPU" />
+    </Project>
+    <Project Path="src/Spotright/Spotright.csproj">
+      <Platform Solution="*|ARM64" Project="ARM64" />
+      <Platform Solution="*|x64" Project="x64" />
+    </Project>
   </Folder>
   <Folder Name="/tests/">
-    <Project Path="tests/Spotright.Core.Tests/Spotright.Core.Tests.csproj" />
+    <Project Path="tests/Spotright.Core.Tests/Spotright.Core.Tests.csproj">
+      <Platform Project="AnyCPU" />
+    </Project>
   </Folder>
 </Solution>

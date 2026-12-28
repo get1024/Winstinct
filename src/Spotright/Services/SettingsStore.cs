@@ -1,28 +1,8 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Spotright.Core.Launcher;
-using Spotright.Core.Search;
+using Spotright.Core.Settings;
 
 namespace Spotright.Services;
-
-public enum WindowMode { Compact, Expanded }
-
-/// <summary>The user's preferences, mirrored to settings.json beside the app's other data.</summary>
-public sealed class AppSettings
-{
-    public string Hotkey { get; set; } = "Alt+Space";
-    public WindowMode WindowMode { get; set; } = WindowMode.Compact;
-    public SearchSensitivity SearchSensitivity { get; set; } = SearchSensitivity.Medium;
-    /// <summary>Adds the top Everything hits to root search once a query has three characters.</summary>
-    public bool FileResultsInLauncher { get; set; } = true;
-    public bool ShowSuggestions { get; set; } = true;
-    /// <summary>Opens on the display under the pointer rather than the primary one.</summary>
-    public bool FollowCursor { get; set; } = true;
-    /// <summary>Seconds a hidden palette keeps its query before returning to root search; 0 resets at once.</summary>
-    public int PopToRootSeconds { get; set; } = 90;
-    /// <summary>Starts Spotright in the background when you sign in to Windows.</summary>
-    public bool LaunchAtLogin { get; set; }
-}
 
 /// <summary>Where Spotright keeps its data. Debug builds use their own folder.</summary>
 public static class AppPaths
@@ -39,42 +19,54 @@ public static class AppPaths
     public static string Settings => Path.Combine(Root, "settings.json");
     public static string Ranking => Path.Combine(Root, "launcher-ranking.json");
     public static string Favorites => Path.Combine(Root, "favorites.json");
+    public static string Customization => Path.Combine(Root, "launcher-customization.json");
+    public static string ClipboardDb => Path.Combine(Root, "clipboard.db");
+    public static string ClipboardImagesDir => Path.Combine(Root, "clipboard-images");
+    public static string SnippetsDir => Path.Combine(Root, "snippets");
+    public static string Quicklinks => Path.Combine(Root, "quicklinks.json");
+    public static string CalculatorHistory => Path.Combine(Root, "calculator-history.json");
+    public static string EmojiUsage => Path.Combine(Root, "emoji-usage.json");
+    public static string CurrencyRates => Path.Combine(Root, "currency-rates.json");
+    public static string WindowLayouts => Path.Combine(Root, "window-layouts.json");
+    public static string RoomParking => Path.Combine(Root, "room-parking.json");
+    public static string NotesDir => Path.Combine(Root, "notes");
+    public static string DictionaryDir => Path.Combine(Root, "dictionary");
+    public static string CustomCommands => Path.Combine(Root, "custom-commands.json");
+    public static string AutomationsDir => Path.Combine(Root, "automations");
+    public static string DeepLinkConsents => Path.Combine(Root, "deeplink-consents.json");
+    public static string Onboarding => Path.Combine(Root, "onboarding.json");
+    public static string AIChatsDb => Path.Combine(Root, "ai-chats.db");
+    public static string MCPTrust => Path.Combine(Root, "mcp-trust.json");
+    public static string QuickActions => Path.Combine(Root, "quick-actions.json");
+    public static string Calendar => Path.Combine(Root, "calendar.json");
+    public static string Widgets => Path.Combine(Root, "widgets.json");
+    public static string DictationLedger => Path.Combine(Root, "dictation-volume.json");
+    public static string ExtensionsDir => Path.Combine(Root, "extensions");
+    public static string ExtensionsState => Path.Combine(Root, "extensions-state.json");
+    public static string CloudSyncState => Path.Combine(Root, "cloud-sync-state.json");
+    public static string UpdatesDir => Path.Combine(Root, "updates");
 }
 
 public static class SettingsStore
 {
-    private static readonly JsonSerializerOptions Options = new()
+    /// <summary>A missing or unreadable file yields the defaults; a missing file is seeded on disk.</summary>
+    public static SpotrightSettings Load()
     {
-        WriteIndented = true,
-        // settings.json is edited by hand: keep `Alt+Space` readable rather than `Alt\u002BSpace`.
-        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
-
-    /// <summary>A missing or unreadable file yields the defaults, and the defaults are written back.</summary>
-    public static AppSettings Load()
-    {
-        try
+        if (File.Exists(AppPaths.Settings))
         {
-            if (File.Exists(AppPaths.Settings))
-            {
-                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(AppPaths.Settings), Options) ?? new AppSettings();
-            }
+            var result = SettingsSerializer.LoadFromFile(AppPaths.Settings);
+            return result.Settings;
         }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
-        {
-            return new AppSettings();
-        }
-        var defaults = new AppSettings();
+        var defaults = new SpotrightSettings().Normalize();
         Save(defaults);
         return defaults;
     }
 
-    public static void Save(AppSettings settings) =>
-        AtomicFile.WriteAllText(AppPaths.Settings, JsonSerializer.Serialize(settings, Options));
+    public static SettingsLoadResult LoadWithDiagnostics() =>
+        SettingsSerializer.LoadFromFile(AppPaths.Settings);
+
+    public static void Save(SpotrightSettings settings) =>
+        SettingsSerializer.SaveToFile(AppPaths.Settings, settings, preserveUnknownFields: true);
 }
 
 /// <summary>The launcher's shared Favorites order: entry ids and file paths alike.</summary>

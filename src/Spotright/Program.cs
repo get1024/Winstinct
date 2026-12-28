@@ -1,10 +1,13 @@
-using Microsoft.UI.Dispatching;
-using Microsoft.UI.Xaml;
+using System.IO.Pipes;
+using System.Text;
+using Avalonia;
+using Avalonia.Controls;
 
 namespace Spotright;
 
 /// <summary>
-/// One Spotright per session: a second launch signals the first to show the palette and exits.
+/// One Spotright per session: a second launch signals the first to show the palette (or forwards a
+/// spotright:// deep link over a local named pipe) and exits cleanly.
 /// </summary>
 public static class Program
 {
@@ -15,16 +18,32 @@ public static class Program
 #endif
 
     public static event Action? ShowRequested;
+    public static event Action<string>? DeepLinkReceived;
+
+    /// <summary>A spotright:// URI passed on startup to the primary instance, if any.</summary>
+    public static string? StartupDeepLink { get; private set; }
 
     [STAThread]
-    private static void Main(string[] args)
+    public static void Main(string[] args)
     {
+        var deepLinkArg = args.FirstOrDefault(a => a.StartsWith("spotright://", StringComparison.OrdinalIgnoreCase));
+        StartupDeepLink = deepLinkArg;
+
 #if DEBUG
-        var verifyMode = args.Contains("--verify", StringComparer.OrdinalIgnoreCase);
+        var langIndex = Array.FindIndex(args, a => a.Equals("--lang", StringComparison.OrdinalIgnoreCase));
+        if (langIndex >= 0 && langIndex + 1 < args.Length)
+        {
+            var culture = new System.Globalization.CultureInfo(args[langIndex + 1]);
+            System.Globalization.CultureInfo.CurrentUICulture = culture;
+            System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = culture;
+        }
+        var verifyMode = args.Contains("--verify", StringComparer.OrdinalIgnoreCase)
+            || args.Contains("--showcase", StringComparer.OrdinalIgnoreCase);
         var instanceKey = verifyMode ? $"{InstanceName}.Verify" : InstanceName;
 #else
         const string instanceKey = InstanceName;
 #endif
+        var pipeName = $"{instanceKey}.Ipc";
         using var mutex = new Mutex(true, $@"Local\{instanceKey}.Instance", out var isFirst);
         using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\{instanceKey}.Show");
         using var showAck = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\{instanceKey}.Ack");
@@ -32,6 +51,11 @@ public static class Program
         {
             // Stay alive until the primary instance takes foreground, so Windows keeps the handoff valid.
             Native.Win32.AllowSetForegroundWindow(-1);
+            if (!string.IsNullOrWhiteSpace(deepLinkArg))
+            {
+                TrySendPipeMessage(pipeName, deepLinkArg);
+                return;
+            }
             showSignal.Set();
             showAck.WaitOne(250);
             return;
@@ -50,7 +74,10 @@ public static class Program
         { IsBackground = true, Name = "Spotright instance listener" };
         listener.Start();
 
-        WinRT.ComWrappersSupport.InitializeComWrappers();
+        var pipeListener = new Thread(() => RunPipeServer(pipeName))
+        { IsBackground = true, Name = "Spotright IPC pipe listener" };
+        pipeListener.Start();
+
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Services.Log.Write("fatal: " + e.ExceptionObject);
         TaskScheduler.UnobservedTaskException += (_, e) =>
         {
@@ -58,11 +85,72 @@ public static class Program
             e.SetObserved();
         };
         AppDomain.CurrentDomain.ProcessExit += (_, _) => Services.Log.Write("process exit");
-        Application.Start(callback =>
-        {
-            var context = new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread());
-            SynchronizationContext.SetSynchronizationContext(context);
-            _ = new App();
-        });
+
+        BuildAvaloniaApp().StartWithClassicDesktopLifetime(args, ShutdownMode.OnExplicitShutdown);
     }
+
+    private static void TrySendPipeMessage(string pipeName, string message)
+    {
+        try
+        {
+            using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.Out);
+            client.Connect(800);
+            var bytes = Encoding.UTF8.GetBytes(message);
+            client.Write(bytes, 0, Math.Min(bytes.Length, 65536));
+            client.Flush();
+        }
+        catch
+        {
+            // Ignore transient IPC failures on secondary launch.
+        }
+    }
+
+    private static void RunPipeServer(string pipeName)
+    {
+        var buffer = new byte[65536];
+        while (true)
+        {
+            try
+            {
+                using var server = new NamedPipeServerStream(pipeName, PipeDirection.In, 4);
+                server.WaitForConnection();
+                using var ms = new MemoryStream();
+                int read;
+                while ((read = server.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    ms.Write(buffer, 0, read);
+                    if (ms.Length >= 65536) break;
+                }
+                var uri = Encoding.UTF8.GetString(ms.ToArray()).Trim();
+                if (!string.IsNullOrWhiteSpace(uri))
+                {
+                    DeepLinkReceived?.Invoke(uri);
+                }
+            }
+            catch
+            {
+                Thread.Sleep(200);
+            }
+        }
+    }
+
+    public static AppBuilder BuildAvaloniaApp() =>
+        AppBuilder.Configure<App>()
+            .UsePlatformDetect()
+            .With(new Win32PlatformOptions
+            {
+                CompositionMode =
+                [
+                    Win32CompositionMode.WinUIComposition,
+                    Win32CompositionMode.DirectComposition,
+                    Win32CompositionMode.RedirectionSurface,
+                ],
+                RenderingMode =
+                [
+                    Win32RenderingMode.AngleEgl,
+                    Win32RenderingMode.Wgl,
+                    Win32RenderingMode.Software,
+                ],
+            })
+            .LogToTrace();
 }

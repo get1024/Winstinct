@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.0.0)'
+        description: 'Release tag (e.g. v1.1.0)'
         required: true
         type: string
 
@@ -16,8 +16,11 @@ permissions:
 
 jobs:
   test:
-    name: Core Tests
+    name: Core Tests & Signing Preflight
     runs-on: windows-latest
+    outputs:
+      signpath_enabled: ${{ steps.signpath-check.outputs.enabled }}
+      signpath_policy: ${{ steps.signpath-check.outputs.policy }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -30,8 +33,22 @@ jobs:
       - name: Run unit tests
         run: dotnet test --project tests/Spotright.Core.Tests -c Release
 
-  package:
-    name: Package (${{ matrix.rid }})
+      - name: Check SignPath configuration
+        id: signpath-check
+        shell: pwsh
+        env:
+          SP_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SP_ORG: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SP_POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY }}
+        run: |
+          $enabled = (-not [string]::IsNullOrWhiteSpace($env:SP_TOKEN)) -and (-not [string]::IsNullOrWhiteSpace($env:SP_ORG))
+          $policy = if ([string]::IsNullOrWhiteSpace($env:SP_POLICY)) { "release-signing" } else { $env:SP_POLICY }
+          "enabled=$($enabled.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "policy=$policy" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "SignPath signing enabled: $enabled (policy: $policy)"
+
+  build:
+    name: Build (${{ matrix.rid }})
     needs: test
     runs-on: windows-latest
     strategy:
@@ -80,28 +97,269 @@ jobs:
             -o $outDir
           Copy-Item LICENSE, NOTICE.md, README.md -Destination $outDir
 
-      - name: Archive package
+      - name: Upload full publish directory
+        uses: actions/upload-artifact@v4
+        with:
+          name: publish-${{ matrix.rid }}
+          path: dist/Spotright
+          retention-days: 1
+          if-no-files-found: error
+
+      # Stage ONLY Spotright's first-party binaries (excludes voidtools Everything*.dll & Microsoft runtime DLLs)
+      - name: Stage first-party binaries for SignPath
+        if: needs.test.outputs.signpath_enabled == 'true'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          $stage = "sign-stage/${{ matrix.rid }}"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "dist/Spotright/Spotright.exe", "dist/Spotright/Spotright.dll", "dist/Spotright/Spotright.Core.dll" -Destination $stage
+
+      - name: Upload staged binaries (${{ matrix.rid }})
+        if: needs.test.outputs.signpath_enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-binaries-${{ matrix.rid }}
+          path: sign-stage/${{ matrix.rid }}
+          retention-days: 1
+          if-no-files-found: error
+
+  sign-binaries:
+    name: Sign App Binaries (SignPath)
+    needs: [test, build]
+    if: needs.test.outputs.signpath_enabled == 'true'
+    runs-on: windows-latest
+    steps:
+      - name: Download x64 & ARM64 first-party binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: unsigned-binaries-*
+          path: unsigned-binaries
+
+      - name: Normalize staging layout (win-x64/ and win-arm64/)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path bundle/win-x64, bundle/win-arm64 | Out-Null
+          Copy-Item "unsigned-binaries/unsigned-binaries-win-x64/*" -Destination "bundle/win-x64/"
+          Copy-Item "unsigned-binaries/unsigned-binaries-win-arm64/*" -Destination "bundle/win-arm64/"
+
+      - name: Upload combined unsigned binaries for SignPath
+        id: upload-unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: spotright-unsigned-binaries
+          path: bundle
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Submit SignPath signing request (App Binaries)
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: spotright
+          signing-policy-slug: ${{ needs.test.outputs.signpath_policy }}
+          artifact-configuration-slug: spotright-binaries
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed-binaries
+
+      - name: Verify Authenticode signatures on app binaries
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Path signed-binaries -Recurse -File -Include *.exe,*.dll
+          if ($files.Count -ne 6) { throw "Expected 6 signed binaries, found $($files.Count)" }
+          foreach ($f in $files) {
+            $sig = Get-AuthenticodeSignature $f.FullName
+            Write-Host "$($f.FullName) => $($sig.Status) ($($sig.SignerCertificate.Subject))"
+            if ("${{ needs.test.outputs.signpath_policy }}" -eq "release-signing" -and $sig.Status -ne "Valid") {
+              throw "Invalid signature on $($f.FullName): $($sig.Status)"
+            }
+          }
+
+      - name: Upload signed app binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: spotright-signed-binaries
+          path: signed-binaries
+          retention-days: 1
+          if-no-files-found: error
+
+  package:
+    name: Package (${{ matrix.rid }})
+    needs: [test, build, sign-binaries]
+    if: ${{ always() && needs.test.result == 'success' && needs.build.result == 'success' && (needs.sign-binaries.result == 'success' || needs.sign-binaries.result == 'skipped') }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            arch_allowed: x64compatible
+            arch_64mode: x64compatible
+          - rid: win-arm64
+            arch_allowed: arm64
+            arch_64mode: arm64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: version
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          if (-not $tag.StartsWith("v")) { $tag = "v$tag" }
+          $semver = $tag.TrimStart("v")
+          $numeric = ($semver -split '-')[0]
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "semver=$semver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "numeric=$numeric" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Download published files
+        uses: actions/download-artifact@v4
+        with:
+          name: publish-${{ matrix.rid }}
+          path: dist/Spotright
+
+      - name: Download & overlay signed binaries
+        if: needs.sign-binaries.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: spotright-signed-binaries
+          path: signed-binaries
+
+      - name: Replace unsigned app binaries with signed binaries
+        if: needs.sign-binaries.result == 'success'
+        shell: pwsh
+        run: |
+          Copy-Item "signed-binaries/${{ matrix.rid }}/*" -Destination "dist/Spotright/" -Force
+
+      - name: Build Windows Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts/installers, artifacts/portable | Out-Null
+          $candidates = @(
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+          )
+          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            $cmd = Get-Command iscc -ErrorAction SilentlyContinue
+            if ($cmd) { $iscc = $cmd.Source }
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { throw "ISCC.exe not found" }
+
+          $verInfo = (Get-Item $iscc).VersionInfo.FileVersion
+          Write-Host "Using Inno Setup $verInfo at $iscc"
+          $archAllowed = "${{ matrix.arch_allowed }}"
+          $arch64Mode = "${{ matrix.arch_64mode }}"
+          if ([version]($verInfo -replace '[^\d.].*','') -lt [version]"6.3.0") {
+            if ($archAllowed -eq "x64compatible") { $archAllowed = "x64"; $arch64Mode = "x64" }
+          }
+
+          $setupBase = "Spotright-${{ steps.version.outputs.tag }}-${{ matrix.rid }}-Setup"
+          & $iscc `
+            "/DAppVersion=${{ steps.version.outputs.semver }}" `
+            "/DAppNumericVersion=${{ steps.version.outputs.numeric }}.0" `
+            "/DSourceDir=$(Resolve-Path dist/Spotright)" `
+            "/DOutputDir=$(Resolve-Path artifacts/installers)" `
+            "/DOutputBaseFilename=$setupBase" `
+            "/DArchAllowed=$archAllowed" `
+            "/DArch64Mode=$arch64Mode" `
+            "installer\Spotright.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Archive portable package
+        shell: pwsh
+        run: |
           $zipName = "Spotright-${{ steps.version.outputs.tag }}-${{ matrix.rid }}.zip"
-          $zipPath = Join-Path (Resolve-Path artifacts) $zipName
+          $zipPath = Join-Path (Resolve-Path artifacts/portable) $zipName
           if (Get-Command 7z -ErrorAction SilentlyContinue) {
             7z a -tzip -mx=9 $zipPath ".\dist\Spotright\*"
           } else {
             Compress-Archive -Path ".\dist\Spotright\*" -DestinationPath $zipPath -CompressionLevel Optimal
           }
 
-      - name: Upload package artifact
+      - name: Upload portable archive
         uses: actions/upload-artifact@v4
         with:
-          name: spotright-${{ matrix.rid }}
-          path: artifacts/Spotright-*.zip
+          name: spotright-portable-${{ matrix.rid }}
+          path: artifacts/portable/Spotright-*.zip
+          if-no-files-found: error
+
+      - name: Upload unsigned installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: spotright-unsigned-installer-${{ matrix.rid }}
+          path: artifacts/installers/Spotright-*-Setup.exe
+          retention-days: 1
+          if-no-files-found: error
+
+  sign-installers:
+    name: Sign Windows Installers (SignPath)
+    needs: [test, package]
+    if: needs.test.outputs.signpath_enabled == 'true'
+    runs-on: windows-latest
+    steps:
+      - name: Download unsigned installers (x64 & ARM64)
+        uses: actions/download-artifact@v4
+        with:
+          pattern: spotright-unsigned-installer-*
+          path: unsigned-installers
+          merge-multiple: true
+
+      - name: Upload combined unsigned installers for SignPath
+        id: upload-unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: spotright-unsigned-installers
+          path: unsigned-installers/Spotright-*-Setup.exe
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Submit SignPath signing request (Installers)
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: spotright
+          signing-policy-slug: ${{ needs.test.outputs.signpath_policy }}
+          artifact-configuration-slug: spotright-installers
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed-installers
+
+      - name: Verify Authenticode signatures on installers
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Path signed-installers -Filter "Spotright-*-Setup.exe"
+          if ($files.Count -ne 2) { throw "Expected 2 signed installers, found $($files.Count)" }
+          foreach ($f in $files) {
+            $sig = Get-AuthenticodeSignature $f.FullName
+            Write-Host "$($f.FullName) => $($sig.Status) ($($sig.SignerCertificate.Subject))"
+            if ("${{ needs.test.outputs.signpath_policy }}" -eq "release-signing" -and $sig.Status -ne "Valid") {
+              throw "Invalid signature on $($f.FullName): $($sig.Status)"
+            }
+          }
+
+      - name: Upload signed installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: spotright-signed-installers
+          path: signed-installers/Spotright-*-Setup.exe
           if-no-files-found: error
 
   release:
     name: Create GitHub Release
-    needs: package
+    needs: [test, package, sign-installers]
+    if: ${{ always() && needs.package.result == 'success' && (needs.sign-installers.result == 'success' || needs.sign-installers.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - name: Resolve tag
@@ -116,16 +374,32 @@ jobs:
             echo "prerelease=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Download release artifacts
+      - name: Download portable archives
         uses: actions/download-artifact@v4
         with:
+          pattern: spotright-portable-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Download signed installers
+        if: needs.sign-installers.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: spotright-signed-installers
+          path: release-assets
+
+      - name: Download unsigned installers (fallback when SignPath not configured)
+        if: needs.sign-installers.result != 'success'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: spotright-unsigned-installer-*
           path: release-assets
           merge-multiple: true
 
       - name: Generate SHA256 checksums
         working-directory: release-assets
         run: |
-          sha256sum Spotright-*.zip > SHA256SUMS.txt
+          sha256sum Spotright-*-Setup.exe Spotright-*.zip > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Publish GitHub Release
@@ -138,13 +412,14 @@ jobs:
           body: |
             ## Spotright ${{ steps.meta.outputs.tag }}
 
-            Self-contained portable builds for Windows 10 (1903+) and Windows 11 — no separate .NET or Windows App Runtime installation required.
+            Self-contained Windows installers and portable builds for Windows 10 (1903+) and Windows 11 — no separate .NET runtime installation required.
 
             ### Installation
-            1. Download the archive for your architecture (`win-x64` for most PCs, `win-arm64` for ARM devices).
-            2. Extract it to a folder of your choice and run `Spotright.exe`.
-            3. Press `Alt+Space` to summon the palette.
-            4. *(Optional)* Run [voidtools Everything](https://www.voidtools.com/) 1.4+ for instant file search.
+            - **Installer (Recommended)**: Download `Spotright-${{ steps.meta.outputs.tag }}-win-x64-Setup.exe` (or `win-arm64-Setup.exe` for ARM64 PCs) and run the setup wizard. Installs per-user without requiring administrator privileges, or optionally for all users.
+            - **Portable**: Download the `.zip` archive for your architecture, extract it anywhere, and run `Spotright.exe`.
+
+            Press `Alt+Space` to summon the palette. *(Optional)* Run [voidtools Everything](https://www.voidtools.com/) 1.4+ for instant file search.
           files: |
+            release-assets/Spotright-*-Setup.exe
             release-assets/Spotright-*.zip
             release-assets/SHA256SUMS.txt

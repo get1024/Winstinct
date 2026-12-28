@@ -1,16 +1,15 @@
-using Microsoft.UI;
-using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Media;
+using Avalonia;
+using Avalonia.Media;
+using Avalonia.Styling;
 using Spotright.Launcher;
-using Windows.UI;
 
 namespace Spotright.UI;
 
 /// <summary>
-/// The single design-token source, ported from Tinycast's Theme.swift. Dark is the design; Light
-/// is the same ramp with the ink inverted. Surfaces carry no grays: ink sits at fixed alpha stops.
+/// Central design tokens for Spotright's Liquid Glass palette in both Dark and Light appearances.
+/// Pairs exact 26px G2-continuous squircle geometry and optical glass refraction with clean alpha-ramped ink.
 /// </summary>
-public sealed class Theme
+public sealed class PaletteTheme
 {
     public static class Spacing
     {
@@ -20,12 +19,13 @@ public sealed class Theme
 
     public static class Radius
     {
-        public const double Row = 10, MenuPanel = 16, MenuRow = 10, BarControl = 8, KeyCap = 6, Menu = 6, Card = 10;
+        public const double Panel = 26, Row = 11, MenuPanel = 18, MenuRow = 10, BarControl = 9, KeyCap = 6, Menu = 6, Card = 12;
     }
 
     public static class Size
     {
         public const double PanelWidth = 750, PanelHeight = 475, HeaderHeight = 56, BottomBarHeight = 52;
+        public const double ShadowGutter = 28;
         public const double ResultRowIcon = 26, KeyCap = 18, MenuButton = 36, BarButtonHeight = 28;
         public const double ListColumnWidth = 290, MenuWidth = 306, MenuRowHeight = 34;
         /// <summary>The expanded panel's centre sits this fraction of the screen above centre.</summary>
@@ -39,52 +39,104 @@ public sealed class Theme
 
     public static class Fade
     {
-        /// <summary>Rows soften as they near a floating bar and floor here mid-scroll.</summary>
-        public const double TopFloor = 0.15, BottomFloor = 0.25;
-        public const double TopBand = Size.HeaderHeight + 32, BottomBand = Size.BottomBarHeight + 28;
+        /// <summary>Rows soften as they near a floating bar and ghost cleanly beneath the glass capsules.</summary>
+        public const double TopFloor = 0.22, BottomFloor = 0.28;
+        public const double TopBand = Size.HeaderHeight + 28, BottomBand = Size.BottomBarHeight + 26;
     }
 
     public bool IsDark { get; }
 
-    private Theme(bool isDark) => IsDark = isDark;
+    private PaletteTheme(bool isDark) => IsDark = isDark;
 
-    public static Theme Dark { get; } = new(true);
-    public static Theme Light { get; } = new(false);
-    public static Theme For(ElementTheme theme) => theme == ElementTheme.Light ? Light : Dark;
+    public static PaletteTheme Dark { get; } = new(true);
+    public static PaletteTheme Light { get; } = new(false);
+    public static PaletteTheme For(ThemeVariant? variant) => variant == ThemeVariant.Light ? Light : Dark;
 
-    private SolidColorBrush Ramp(double dark, double light) =>
+    private IBrush Ramp(double dark, double light) =>
         IsDark ? Ink(255, dark) : Ink(0, light);
 
     private static SolidColorBrush Ink(byte value, double alpha) =>
         new(Color.FromArgb((byte)Math.Round(alpha * 255), value, value, value));
 
-    public Color PanelScrim => IsDark ? Color.FromArgb(102, 0, 0, 0) : Color.FromArgb(140, 255, 255, 255);
-    public Brush Selection => Ramp(0.10, 0.09);
-    public Brush RowHover => Ramp(0.05, 0.045);
-    public Brush MenuHover => Ramp(0.10, 0.09);
-    public Brush Separator => Ramp(0.10, 0.12);
-    public Brush ControlSurface => Ramp(0.10, 0.08);
-    public Brush Border => Ramp(0.20, 0.18);
-    public Brush TextPrimary => Ramp(1.0, 1.0);
-    public Brush TextSecondary => Ramp(0.60, 0.60);
-    public Brush TextTertiary => Ramp(0.40, 0.42);
-    public Brush MenuSymbol => Ramp(0.70, 0.70);
-    public Brush IconPlaceholder => Ramp(0.06, 0.06);
-    public Brush CardFill => Ramp(0.05, 0.04);
-    public Brush CardStroke => Ramp(0.10, 0.10);
-    public Brush Destructive { get; } = new SolidColorBrush(Color.FromArgb(255, 255, 69, 58));
-    public static Brush Transparent { get; } = new SolidColorBrush(Colors.Transparent);
+    private static Color Rgba(byte r, byte g, byte b, double alpha) =>
+        Color.FromArgb((byte)Math.Round(alpha * 255), r, g, b);
 
-    /// <summary>Floating controls are glass: the in-app acrylic blurs the rows passing beneath.</summary>
-    public Brush Glass => new Microsoft.UI.Xaml.Media.AcrylicBrush
+    private static LinearGradientBrush Linear(Point start, Point end, params (double Offset, Color Color)[] stops)
     {
-        TintColor = IsDark ? Color.FromArgb(255, 40, 40, 40) : Color.FromArgb(255, 250, 250, 250),
-        TintOpacity = IsDark ? 0.55 : 0.6,
-        TintLuminosityOpacity = IsDark ? 0.35 : 0.85,
-        FallbackColor = IsDark ? Color.FromArgb(235, 40, 40, 40) : Color.FromArgb(240, 250, 250, 250),
-    };
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new RelativePoint(start, RelativeUnit.Relative),
+            EndPoint = new RelativePoint(end, RelativeUnit.Relative),
+        };
+        foreach (var (offset, color) in stops)
+        {
+            brush.GradientStops.Add(new GradientStop { Offset = offset, Color = color });
+        }
+        return brush;
+    }
 
-    /// <summary>The icon pack's tile grounds: fixed in both appearances, the white glyph carries contrast.</summary>
+    /// <summary>Selected row frosted lens fill.</summary>
+    public IBrush Selection => IsDark
+        ? Linear(new Point(0.5, 0), new Point(0.5, 1),
+            (0.0, Rgba(255, 255, 255, 0.15)),
+            (1.0, Rgba(255, 255, 255, 0.085)))
+        : Linear(new Point(0.5, 0), new Point(0.5, 1),
+            (0.0, Rgba(255, 255, 255, 0.72)),
+            (1.0, Rgba(255, 255, 255, 0.46)));
+
+    /// <summary>Delicate specular edge on the selected row lens.</summary>
+    public IBrush SelectionStroke => IsDark
+        ? Linear(new Point(0.1, 0), new Point(0.9, 1),
+            (0.0, Rgba(255, 255, 255, 0.28)),
+            (0.45, Rgba(255, 255, 255, 0.08)),
+            (1.0, Rgba(255, 255, 255, 0.16)))
+        : Linear(new Point(0.1, 0), new Point(0.9, 1),
+            (0.0, Rgba(255, 255, 255, 0.94)),
+            (0.55, Rgba(20, 32, 56, 0.08)),
+            (1.0, Rgba(255, 255, 255, 0.70)));
+
+    public IBrush RowHover => Ramp(0.065, 0.055);
+    public IBrush MenuHover => Selection;
+    public IBrush Separator => Ramp(0.11, 0.11);
+    public IBrush ControlSurface => IsDark ? new SolidColorBrush(Rgba(255, 255, 255, 0.10)) : new SolidColorBrush(Rgba(255, 255, 255, 0.56));
+    public IBrush Border => Ramp(0.24, 0.18);
+    public IBrush KeyCapFill => IsDark ? new SolidColorBrush(Rgba(255, 255, 255, 0.11)) : new SolidColorBrush(Rgba(255, 255, 255, 0.62));
+    public IBrush KeyCapStroke => IsDark
+        ? Linear(new Point(0.2, 0), new Point(0.8, 1),
+            (0.0, Rgba(255, 255, 255, 0.30)),
+            (1.0, Rgba(255, 255, 255, 0.10)))
+        : Linear(new Point(0.2, 0), new Point(0.8, 1),
+            (0.0, Rgba(255, 255, 255, 0.90)),
+            (1.0, Rgba(0, 0, 0, 0.12)));
+
+    public IBrush TextPrimary => Ramp(0.98, 0.94);
+    public IBrush TextSecondary => Ramp(0.65, 0.60);
+    public IBrush TextTertiary => Ramp(0.45, 0.44);
+    public IBrush MenuSymbol => Ramp(0.80, 0.74);
+    public IBrush IconPlaceholder => Ramp(0.07, 0.06);
+
+    public IBrush CardFill => IsDark
+        ? Linear(new Point(0.5, 0), new Point(0.5, 1),
+            (0.0, Rgba(255, 255, 255, 0.08)),
+            (1.0, Rgba(255, 255, 255, 0.035)))
+        : Linear(new Point(0.5, 0), new Point(0.5, 1),
+            (0.0, Rgba(255, 255, 255, 0.62)),
+            (1.0, Rgba(255, 255, 255, 0.38)));
+
+    public IBrush CardStroke => IsDark
+        ? Linear(new Point(0.1, 0), new Point(0.9, 1),
+            (0.0, Rgba(255, 255, 255, 0.24)),
+            (0.5, Rgba(255, 255, 255, 0.07)),
+            (1.0, Rgba(255, 255, 255, 0.14)))
+        : Linear(new Point(0.1, 0), new Point(0.9, 1),
+            (0.0, Rgba(255, 255, 255, 0.88)),
+            (0.5, Rgba(0, 0, 0, 0.08)),
+            (1.0, Rgba(255, 255, 255, 0.55)));
+
+    public IBrush Destructive { get; } = new SolidColorBrush(Color.FromArgb(255, 255, 69, 58));
+    public static IBrush Transparent { get; } = Brushes.Transparent;
+
+    /// <summary>Command tile grounds: fixed in both appearances, with white glyphs carrying contrast.</summary>
     public static (Color Top, Color Bottom) TileFill(IconTint tint) => tint switch
     {
         IconTint.Red => (Rgb(0xFF6A5F), Rgb(0xE5372C)),

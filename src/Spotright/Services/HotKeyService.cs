@@ -48,7 +48,7 @@ public readonly record struct HotKeyChord(uint Modifiers, uint VirtualKey, strin
 /// <summary>A global hotkey registered against the palette window, delivered as WM_HOTKEY.</summary>
 public sealed class HotKeyService(IntPtr hwnd)
 {
-    private const int PaletteHotKeyId = 0x7C01;
+    private const int PaletteHotKeyId = 0x5352;
     private bool _registered;
 
     public bool Register(HotKeyChord chord)

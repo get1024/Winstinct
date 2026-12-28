@@ -28,7 +28,7 @@ public static class FileEffects
         Clipboard.Flush();
     }
 
-    /// <summary>Undoable, so it asks nothing first, as Tinycast's Move to Trash does.</summary>
+    /// <summary>Sends the file to the Recycle Bin silently; undoable, so no confirmation prompt is shown.</summary>
     public static bool Recycle(string path)
     {
         var operation = new SHFILEOPSTRUCT

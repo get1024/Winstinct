@@ -4,7 +4,7 @@ using System.Text;
 namespace Spotright.Core.Search;
 
 /// <summary>What a name in another script gets typed as: <c>微信</c> reads <c>wei xin</c>.</summary>
-/// <remarks>Uses the ICU that ships with Windows 10 1903+, the same transforms Tinycast uses on macOS.</remarks>
+/// <remarks>Uses the system ICU (<c>icu.dll</c>) that ships with Windows 10 1903+.</remarks>
 public static class ScriptRomanization
 {
     public enum Script { Han, Japanese, Hangul, Cyrillic, Other }

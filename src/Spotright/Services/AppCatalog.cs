@@ -29,7 +29,7 @@ public static class AppCatalog
     /// <summary>
     /// English names for stock Windows packaged apps, so a non-English display language still finds
     /// Notepad (<c>记事本</c>), Terminal (<c>终端</c>), Settings (<c>设置</c>) and Calculator (<c>计算器</c>)
-    /// by their vendor names, just as Tinycast indexes bundle English names on macOS.
+    /// by their English names regardless of system locale.
     /// </summary>
     private static readonly (string Prefix, string[] Names)[] PackagedAliases =
     [

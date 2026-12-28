@@ -7,6 +7,9 @@ internal static partial class Win32
 {
     public const int WM_HOTKEY = 0x0312;
     public const int WM_GETMINMAXINFO = 0x0024;
+    public const int WM_IME_STARTCOMPOSITION = 0x010D;
+    public const int WM_IME_ENDCOMPOSITION = 0x010E;
+    public const int WM_IME_COMPOSITION = 0x010F;
     public const int WM_APP = 0x8000;
     public const int WM_TRAY = WM_APP + 1;
     public const int WM_LBUTTONUP = 0x0202;
@@ -16,6 +19,20 @@ internal static partial class Win32
     public const int WM_SETTINGCHANGE = 0x001A;
 
     public const uint MOD_ALT = 0x1, MOD_CONTROL = 0x2, MOD_SHIFT = 0x4, MOD_WIN = 0x8, MOD_NOREPEAT = 0x4000;
+
+    public const int SW_HIDE = 0;
+    public const int SW_SHOWNOACTIVATE = 4;
+    public const int SW_SHOW = 5;
+
+    public const uint SWP_NOSIZE = 0x0001;
+    public const uint SWP_NOMOVE = 0x0002;
+    public const uint SWP_NOZORDER = 0x0004;
+    public const uint SWP_NOACTIVATE = 0x0010;
+    public const uint SWP_SHOWWINDOW = 0x0040;
+    public static readonly IntPtr HWND_TOPMOST = new(-1);
+
+    public const uint SRCCOPY = 0x00CC0020;
+    public const uint CAPTUREBLT = 0x40000000;
 
     [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -39,6 +56,14 @@ internal static partial class Win32
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool GetCursorPos(out POINT point);
 
     [LibraryImport("user32.dll")]
@@ -46,6 +71,10 @@ internal static partial class Win32
 
     [LibraryImport("user32.dll")]
     public static partial IntPtr MonitorFromPoint(POINT pt, uint flags);
+
+    [LibraryImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
 
     [LibraryImport("shcore.dll")]
     public static partial int GetDpiForMonitor(IntPtr monitor, int dpiType, out uint dpiX, out uint dpiY);
@@ -101,9 +130,13 @@ internal static partial class Win32
 
     public const int SM_CXFRAME = 32;
     public const int SM_CXPADDEDBORDER = 92;
+    public const int DWMWA_NCRENDERING_POLICY = 2;
+    public const int DWMNCRP_DISABLED = 1;
     public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
     public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     public const int DWMWA_BORDER_COLOR = 34;
+    public const int DWMWA_COLOR_NONE = unchecked((int)0xFFFFFFFE);
+    public const int DWMWCP_DONOTROUND = 1;
     public const int DWMWCP_ROUND = 2;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -112,6 +145,15 @@ internal static partial class Win32
         public int Left, Top, Right, Bottom;
         public int Width => Right - Left;
         public int Height => Bottom - Top;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -195,7 +237,7 @@ internal static partial class Win32
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     public static extern bool Shell_NotifyIcon(uint message, ref NOTIFYICONDATA data);
 
-    // GDI, for turning a shell HBITMAP into pixels.
+    // GDI, for shell icon bitmaps and pre-show behind-window desktop capture.
 
     [StructLayout(LayoutKind.Sequential)]
     public struct BITMAP
@@ -233,6 +275,21 @@ internal static partial class Win32
 
     [DllImport("gdi32.dll")]
     public static extern bool DeleteObject(IntPtr handle);
+
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr CreateCompatibleBitmap(IntPtr hdc, int width, int height);
+
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr SelectObject(IntPtr hdc, IntPtr obj);
+
+    [DllImport("gdi32.dll")]
+    public static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, uint rop);
+
+    [DllImport("gdi32.dll")]
+    public static extern bool DeleteDC(IntPtr hdc);
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetDC(IntPtr hwnd);

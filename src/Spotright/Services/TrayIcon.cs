@@ -36,9 +36,21 @@ public sealed class TrayIcon : IDisposable
     /// <summary>Explorer restarts drop every icon; TaskbarCreated is the cue to add it back.</summary>
     public void Add()
     {
+        if (_hwnd == IntPtr.Zero || _added) return;
         _added = Win32.Shell_NotifyIcon(Win32.NIM_ADD, ref _data);
         _data.uVersion = 4;
         Win32.Shell_NotifyIcon(Win32.NIM_SETVERSION, ref _data);
+    }
+
+    public void SetVisible(bool visible)
+    {
+        if (_hwnd == IntPtr.Zero) return;
+        if (visible) Add();
+        else if (_added)
+        {
+            Win32.Shell_NotifyIcon(Win32.NIM_DELETE, ref _data);
+            _added = false;
+        }
     }
 
     /// <summary>A native popup menu; returns the chosen command id, or 0.</summary>

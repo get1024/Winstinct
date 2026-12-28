@@ -1,9 +1,19 @@
 # Third-party notices
 
-Spotright is licensed under the GNU Affero General Public License v3 (see
-[LICENSE](LICENSE)). It is a Windows port of [Tinycast](https://github.com/abue-ammar/tinycast)
-© 2026 Abue Ammar, AGPL-3.0, including its ranking rules and app icon. It also redistributes the
-material recorded below.
+Spotright is licensed under the GNU Affero General Public License v3 (see [LICENSE](LICENSE)).
+It incorporates design and algorithmic concepts adapted from upstream open-source work and redistributes the third-party material recorded below.
+
+## Tinycast (Upstream Origin)
+
+Portions of Spotright's architecture, ranking model, and command-palette design were adapted and ported to Windows (.NET / Avalonia) in 2026 from [Tinycast](https://github.com/abue-ammar/tinycast) by Abue Ammar, with substantial modifications and Windows-specific extensions.
+
+```
+Tinycast
+Copyright (C) 2026 Abue Ammar
+
+Licensed under the GNU Affero General Public License v3.0 (or later).
+https://github.com/abue-ammar/tinycast
+```
 
 ## Everything SDK
 
