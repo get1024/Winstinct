@@ -1,0 +1,183 @@
+<Window
+    x:Class="Winstinct.Features.Settings.SettingsWindow"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Winstinct Settings"
+    Width="980"
+    Height="680"
+    MinWidth="820"
+    MinHeight="560"
+    WindowStartupLocation="CenterScreen"
+    ExtendClientAreaToDecorationsHint="True"
+    ExtendClientAreaTitleBarHeightHint="34"
+    WindowDrawnDecorations.TitleBarDecorations="MinimizeButton, MaximizeButton, CloseButton"
+    TransparencyLevelHint="AcrylicBlur, Blur, None"
+    Background="Transparent">
+
+    <Grid x:Name="WindowRoot">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="248" />
+            <ColumnDefinition Width="1" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Left Navigation Sidebar -->
+        <Border x:Name="SidebarHost" Grid.Column="0">
+            <Grid RowDefinitions="Auto,Auto,*">
+                <!-- Title + Back/Forward history navigation -->
+                <Grid
+                    x:Name="SidebarTopBar"
+                    Grid.Row="0"
+                    MinHeight="48"
+                    ColumnDefinitions="Auto,*,Auto"
+                    Background="Transparent"
+                    WindowDecorationProperties.ElementRole="TitleBar">
+                    <StackPanel Grid.Column="0" Margin="14,14,0,10" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Image
+                            x:Name="SidebarLogo"
+                            Width="20"
+                            Height="20"
+                            Stretch="Uniform"
+                            RenderOptions.BitmapInterpolationMode="HighQuality" />
+                        <TextBlock
+                            x:Name="SidebarTitle"
+                            Text="Winstinct"
+                            FontSize="14"
+                            FontWeight="SemiBold"
+                            VerticalAlignment="Center" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2" Margin="0,14,12,10" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <Button
+                            x:Name="BackNavButton"
+                            Width="26"
+                            Height="26"
+                            Padding="0"
+                            CornerRadius="7"
+                            Classes="palette-bar"
+                            WindowDecorationProperties.ElementRole="User"
+                            IsEnabled="False">
+                            <TextBlock
+                                x:Name="BackNavGlyph"
+                                FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                FontSize="11"
+                                Text="&#xE76B;"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center" />
+                        </Button>
+                        <Button
+                            x:Name="ForwardNavButton"
+                            Width="26"
+                            Height="26"
+                            Padding="0"
+                            CornerRadius="7"
+                            Classes="palette-bar"
+                            WindowDecorationProperties.ElementRole="User"
+                            IsEnabled="False">
+                            <TextBlock
+                                x:Name="ForwardNavGlyph"
+                                FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                FontSize="11"
+                                Text="&#xE76C;"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Live Fuzzy Search Settings Box -->
+                <Border
+                    x:Name="SidebarSearchBoxBorder"
+                    Grid.Row="1"
+                    Margin="12,0,12,10"
+                    Height="32"
+                    CornerRadius="9"
+                    BorderThickness="1"
+                    Padding="9,0,6,0">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
+                        <TextBlock
+                            x:Name="SidebarSearchGlyph"
+                            FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                            FontSize="12"
+                            Text="&#xE721;"
+                            VerticalAlignment="Center" />
+                        <Grid Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock
+                                x:Name="SidebarSearchPrompt"
+                                FontSize="12.5"
+                                VerticalAlignment="Center"
+                                IsHitTestVisible="False"
+                                TextTrimming="CharacterEllipsis" />
+                            <TextBox
+                                x:Name="SidebarSearchBox"
+                                FontSize="12.5"
+                                VerticalAlignment="Center"
+                                Classes="palette-search" />
+                        </Grid>
+                        <Button
+                            x:Name="SidebarSearchClear"
+                            Grid.Column="2"
+                            Width="20"
+                            Height="20"
+                            Padding="0"
+                            CornerRadius="10"
+                            Classes="palette-bar"
+                            IsVisible="False">
+                            <TextBlock Text="×" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Button>
+                    </Grid>
+                </Border>
+
+                <!-- Grouped 24-Tab Sidebar List -->
+                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="SidebarList" Margin="8,0,8,14" Spacing="2" />
+                </ScrollViewer>
+            </Grid>
+        </Border>
+
+        <!-- Vertical Hairline Divider -->
+        <Rectangle x:Name="SidebarDivider" Grid.Column="1" Width="1" />
+
+        <!-- Right Content Stage -->
+        <Grid Grid.Column="2" RowDefinitions="Auto,Auto,1,*">
+            <!-- Top drag strip clearing Windows caption buttons on top-right -->
+            <Grid
+                x:Name="RightTitleDragBar"
+                Grid.Row="0"
+                Height="34"
+                Margin="0,0,138,0"
+                Background="Transparent"
+                WindowDecorationProperties.ElementRole="TitleBar" />
+
+            <!-- Pane Header Bar -->
+            <Grid x:Name="HeaderBar" Grid.Row="1" Margin="24,0,24,14" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Background="Transparent">
+                <ContentControl x:Name="HeaderIconHost" VerticalAlignment="Center" />
+                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                    <TextBlock x:Name="HeaderTitle" FontSize="20" FontWeight="SemiBold" />
+                    <TextBlock x:Name="HeaderSubtitle" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <Border
+                    x:Name="ToastBanner"
+                    Grid.Column="2"
+                    CornerRadius="10"
+                    Padding="10,5"
+                    BorderThickness="1"
+                    VerticalAlignment="Center"
+                    IsVisible="False">
+                    <TextBlock x:Name="ToastText" FontSize="12" FontWeight="Medium" />
+                </Border>
+            </Grid>
+
+            <Rectangle x:Name="HeaderDivider" Grid.Row="2" Height="1" />
+
+            <!-- Scrollable Active Pane Content -->
+            <ScrollViewer
+                x:Name="ContentScroller"
+                Grid.Row="3"
+                VerticalScrollBarVisibility="Auto"
+                HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="ContentHost" Margin="24,18,24,28" Spacing="18" MaxWidth="740" HorizontalAlignment="Stretch" />
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</Window>

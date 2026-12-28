@@ -1,23 +1,23 @@
 # Architecture
 
-An overview of Spotright's layered structure, search and ranking pipeline, Windows integration, and
+An overview of Winstinct's layered structure, search and ranking pipeline, Windows integration, and
 palette presentation.
 
 ## Layers
 
-Spotright separates pure logic, platform effects, application state, feature modules, and Avalonia 12 + SkiaSharp SkSL views across explicit project and namespace boundaries:
+Winstinct separates pure logic, platform effects, application state, feature modules, and Avalonia 12 + SkiaSharp SkSL views across explicit project and namespace boundaries:
 
 | Layer | Location | Responsibility |
 | --- | --- | --- |
-| Pure | `src/Spotright.Core` (`net10.0`, UI-free) | `Search` (`SearchNormalization`, `ScriptRomanization`, `LauncherMatch`, `EntryNaming`), `Launcher`, `Files`, `Imaging` (`IconPixels`), `Calculator`, `Clipboard`, `Snippets`, `Quicklinks`, `Emoji`, `Settings`, `WindowManagement`, `SystemActions`, `MenuSearch`, `Notes`, `Dictionary`, `CustomCommands`, `Uninstall`, `Automations`, `Backup`, `DeepLinks`, `Updates`, `AI`, `MCP`, `QuickActions`, `Calendar`, `Camera`, `Widgets`, `Dictation`, `Extensions`, `CloudSync`, `Support` |
-| Effect | `src/Spotright/Services`, `src/Spotright/Native` | `AppCatalog`, `AppLauncher`, `IconCache`, `EverythingClient`, `FileSearchService`, `HotKeyService`, `TrayIcon`, `FileEffects`, `SettingsStore`, `SecretVault` (Windows DPAPI), `TextPreview`, Named-Pipe single-instance & `spotright://` IPC |
-| Features | `src/Spotright/Features/*` | 24-tab native `Settings`, `Clipboard` (Win32 + WinRT OCR + Sequential Paste), `TextInjection` & `Snippets` (`SendInput` + `WH_KEYBOARD_LL`), `Quicklinks`, `Emoji`, `Calculator`, `HotKeys` (`MultiHotKeyService` + `HyperKeyService`), `WindowManagement` (39 cmds + Layouts + Rooms + Switcher), `SystemActions` + `Hud` + `MenuSearch`, `Notes`, `Dictionary`, `CustomCommands` (Win32 Job Object) + `Uninstall` + `Automations`, `Backup` + `DeepLinks` + `Updates` + `Onboarding`, `AI` + `MCP` + `QuickActions` (inline Myers diff), `Calendar` + `Camera` (WinRT `MediaCapture`) + `Widgets` (12-col live sparklines), `Dictation` (WaveIn + 21-band HUD) + `Extensions` (NDJSON JSON-RPC host), `CloudSync` (E2EE Folder/WebDAV) + `Support` |
-| State | `src/Spotright/Launcher`, `AppCore` | `AppIndex`, `AppEntry`, `CommandCatalog`, favorites, customization, and all 33 domain stores |
-| View | `src/Spotright/Palette`, `src/Spotright/UI` | `PaletteWindow`, screens, row views, `PaletteTheme`, `EdgeDissolve`, `LiquidGlass` (`LiquidGlassShaders`, `BehindWindowCapture`, `LiquidGlassPanel`, `LiquidGlassSurface`) |
+| Pure | `src/Winstinct.Core` (`net10.0`, UI-free) | `Search` (`SearchNormalization`, `ScriptRomanization`, `LauncherMatch`, `EntryNaming`), `Launcher`, `Files`, `Imaging` (`IconPixels`), `Calculator`, `Clipboard`, `Snippets`, `Quicklinks`, `Emoji`, `Settings`, `WindowManagement`, `SystemActions`, `MenuSearch`, `Notes`, `Dictionary`, `CustomCommands`, `Uninstall`, `Automations`, `Backup`, `DeepLinks`, `Updates`, `AI`, `MCP`, `QuickActions`, `Calendar`, `Camera`, `Widgets`, `Dictation`, `Extensions`, `CloudSync`, `Support` |
+| Effect | `src/Winstinct/Services`, `src/Winstinct/Native` | `AppCatalog`, `AppLauncher`, `IconCache`, `EverythingClient`, `FileSearchService`, `HotKeyService`, `TrayIcon`, `FileEffects`, `SettingsStore`, `SecretVault` (Windows DPAPI), `TextPreview`, Named-Pipe single-instance & `winstinct://` IPC |
+| Features | `src/Winstinct/Features/*` | 24-tab native `Settings`, `Clipboard` (Win32 + WinRT OCR + Sequential Paste), `TextInjection` & `Snippets` (`SendInput` + `WH_KEYBOARD_LL`), `Quicklinks`, `Emoji`, `Calculator`, `HotKeys` (`MultiHotKeyService` + `HyperKeyService`), `WindowManagement` (39 cmds + Layouts + Rooms + Switcher), `SystemActions` + `Hud` + `MenuSearch`, `Notes`, `Dictionary`, `CustomCommands` (Win32 Job Object) + `Uninstall` + `Automations`, `Backup` + `DeepLinks` + `Updates` + `Onboarding`, `AI` + `MCP` + `QuickActions` (inline Myers diff), `Calendar` + `Camera` (WinRT `MediaCapture`) + `Widgets` (12-col live sparklines), `Dictation` (WaveIn + 21-band HUD) + `Extensions` (NDJSON JSON-RPC host), `CloudSync` (E2EE Folder/WebDAV) + `Support` |
+| State | `src/Winstinct/Launcher`, `AppCore` | `AppIndex`, `AppEntry`, `CommandCatalog`, favorites, customization, and all 33 domain stores |
+| View | `src/Winstinct/Palette`, `src/Winstinct/UI` | `PaletteWindow`, screens, row views, `PaletteTheme`, `EdgeDissolve`, `LiquidGlass` (`LiquidGlassShaders`, `BehindWindowCapture`, `LiquidGlassPanel`, `LiquidGlassSurface`) |
 
-`Spotright.Core` receives all environment facts as parameters: the ranking store accepts its clock
+`Winstinct.Core` receives all environment facts as parameters: the ranking store accepts its clock
 and storage path, and file scoring accepts a `FileSearchEnvironment` (user home, system roots, and
-program roots). `tests/Spotright.Core.Tests` exercises the pure search, ranking, and file-scoring
+program roots). `tests/Winstinct.Core.Tests` exercises the pure search, ranking, and file-scoring
 rules directly without launching a UI host.
 
 ## Ranking
@@ -77,13 +77,13 @@ Key visual and interaction elements:
 
 - **SkSL Optical Liquid Glass backdrop**: `BehindWindowCapture` captures the live desktop region behind the panel just before showing (`~1–2ms` GDI `BitBlt`, zero yellow border), generating blurred and sharp mip snapshots fed into `LiquidGlassShaders.Backdrop` (`SKRuntimeEffect`) for genuine Snell's Law rim refraction, subtle RGB chromatic dispersion, and directional Fresnel rim highlights.
 - **Live glass-over-glass capsules**: `LiquidGlassSurface` wraps the circular app menu button, action capsule, notification pill, and popup menus, taking a zero-copy GPU sub-rect snapshot of the live framebuffer directly underneath each control and running `LiquidGlassShaders.Lens` so scrolling rows and icons physically refract beneath them.
-- **Crisp icon pipeline**: `Spotright.Core.Imaging.IconPixels` normalizes Windows Shell's straight-alpha BGRA icons to premultiplied BGRA, detects small legacy icons inside oversized frames, and resamples with a 2-pass linear-light Lanczos-3 kernel so every icon renders razor-sharp at any DPI.
+- **Crisp icon pipeline**: `Winstinct.Core.Imaging.IconPixels` normalizes Windows Shell's straight-alpha BGRA icons to premultiplied BGRA, detects small legacy icons inside oversized frames, and resamples with a 2-pass linear-light Lanczos-3 kernel so every icon renders razor-sharp at any DPI.
 - **Edge dissolve**: `EdgeDissolve` softly attenuates list rows as they approach and glide beneath the floating header and footer bars.
 - **Keyboard-first routing & CJK IME Day-1 Guard**: the search box retains focus, flat selection steps across visible rows only, Win32 `WM_IME_STARTCOMPOSITION` / `WM_IME_ENDCOMPOSITION` hooks protect CJK IME candidate navigation, `Esc` follows configurable collapse/dismiss behavior, bare `Backspace` steps back without closing, and `Tab` hops between launcher and file search while carrying the query.
 
 ## Processes
 
-Spotright runs as a single instance per user session. Launching a second instance signals the running
+Winstinct runs as a single instance per user session. Launching a second instance signals the running
 process over a named `EventWaitHandle` to summon the palette immediately and exits. Global hotkeys
 use Win32 `RegisterHotKey` on the palette HWND, and the notification-area tray icon uses
 `Shell_NotifyIcon` with a native Win32 popup menu.

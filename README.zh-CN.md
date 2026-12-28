@@ -1,6 +1,6 @@
 <h1 align="center">
-  <a href="https://github.com/get1024/Spotright"><img src="docs/images/icon.png" alt="Spotright 应用图标" width="128" height="128"></a><br>
-  Spotright
+  <a href="https://github.com/get1024/Winstinct"><img src="docs/images/icon.png" alt="Winstinct 应用图标" width="128" height="128"></a><br>
+  Winstinct
 </h1>
 
 <p align="center">
@@ -16,9 +16,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/get1024/Spotright/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/release/get1024/Spotright.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;label=RELEASE&amp;logo=lu:Tag&amp;valueColor=60A5FA" /><img alt="最新版本" src="https://shieldcn.dev/github/release/get1024/Spotright.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;label=RELEASE&amp;logo=lu:Tag&amp;valueColor=2563EB" /></picture></a>
-  <a href="https://github.com/get1024/Spotright/releases"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/downloads/get1024/Spotright.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;label=DOWNLOADS&amp;logo=lu:CloudDownload&amp;valueColor=A78BFA" /><img alt="总下载量" src="https://shieldcn.dev/github/downloads/get1024/Spotright.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;label=DOWNLOADS&amp;logo=lu:CloudDownload&amp;valueColor=7C3AED" /></picture></a>
-  <a href="https://github.com/get1024/Spotright/actions/workflows/release.yml"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/ci/get1024/Spotright.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;workflow=release.yml&amp;label=BUILD&amp;logo=lu:Hammer&amp;valueColor=4ADE80" /><img alt="构建状态" src="https://shieldcn.dev/github/ci/get1024/Spotright.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;workflow=release.yml&amp;label=BUILD&amp;logo=lu:Hammer&amp;valueColor=16A34A" /></picture></a>
+  <a href="https://github.com/get1024/Winstinct/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/release/get1024/Winstinct.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;label=RELEASE&amp;logo=lu:Tag&amp;valueColor=60A5FA" /><img alt="最新版本" src="https://shieldcn.dev/github/release/get1024/Winstinct.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;label=RELEASE&amp;logo=lu:Tag&amp;valueColor=2563EB" /></picture></a>
+  <a href="https://github.com/get1024/Winstinct/releases"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/downloads/get1024/Winstinct.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;label=DOWNLOADS&amp;logo=lu:CloudDownload&amp;valueColor=A78BFA" /><img alt="总下载量" src="https://shieldcn.dev/github/downloads/get1024/Winstinct.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;label=DOWNLOADS&amp;logo=lu:CloudDownload&amp;valueColor=7C3AED" /></picture></a>
+  <a href="https://github.com/get1024/Winstinct/actions/workflows/release.yml"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/ci/get1024/Winstinct.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;workflow=release.yml&amp;label=BUILD&amp;logo=lu:Hammer&amp;valueColor=4ADE80" /><img alt="构建状态" src="https://shieldcn.dev/github/ci/get1024/Winstinct.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;workflow=release.yml&amp;label=BUILD&amp;logo=lu:Hammer&amp;valueColor=16A34A" /></picture></a>
   <br>
   <picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/WINDOWS-10%2B.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;logo=lu:Monitor&amp;valueColor=38BDF8" /><img alt="支持 Windows 10 与 11" src="https://shieldcn.dev/badge/WINDOWS-10%2B.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;logo=lu:Monitor&amp;valueColor=0284C7" /></picture>
   <picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/AVALONIA-12%20%2B%20.NET%2010.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;logo=dotnet&amp;valueColor=A78BFA" /><img alt="Avalonia 12 与 .NET 10" src="https://shieldcn.dev/badge/AVALONIA-12%20%2B%20.NET%2010.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;logo=dotnet&amp;valueColor=7C3AED" /></picture>
@@ -26,12 +26,12 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshot-zh.png" alt="Spotright 命令面板">
+  <img src="docs/screenshot-zh.png" alt="Winstinct 命令面板">
 </p>
 
 基于 Avalonia 12、SkiaSharp SkSL 光学着色器与 .NET 10 构建。真正的液态玻璃折射美学、深度 Windows 原生集成、无 Electron、无任何遥测。
 
-> Spotright 最初源于对 macOS 启动器 [Tinycast](https://github.com/abue-ammar/tinycast) 的 Windows 移植与重构，并在此基础上演进为独立的原生 Windows 启动器。如果你使用 macOS，强烈推荐直接使用原版 **Tinycast**！
+> Winstinct 最初源于对 macOS 启动器 [Tinycast](https://github.com/abue-ammar/tinycast) 的 Windows 移植与重构，并在此基础上演进为独立的原生 Windows 启动器。如果你使用 macOS，强烈推荐直接使用原版 **Tinycast**！
 
 ## 特性
 
@@ -47,17 +47,17 @@
 - **悬浮 Markdown 速记、离线双语词典与自定义命令**：置顶悬浮 Markdown 速记本（支持交互勾选复选框）、内置音标与词形还原的离线英汉词典、带 Win32 Job Object 与流式 ANSI 输出的自定义命令、严格仅移入回收站的安全应用卸载器与 Windows 自动化脚本管理。
 - **自带密钥 AI 对话、快捷 AI、MCP 与划词快捷操作**：流式支持 OpenAI、Anthropic、Gemini、OpenRouter、本地 Ollama 与 CLI，支持 `<think>` 推理块折叠、引用角标、Token/费用统计、`@handle` 调用 MCP 工具（含 PKCE OAuth 与三态信任确认），以及划词快捷操作与逐词内联对比（Diff）窗；所有密钥仅经 Windows DPAPI 加密存于 `secrets.dpapi`。
 - **日历会议、镜像相机、12 栏仪表盘小组件、本地听写与扩展插件**：支持 ICS 日程订阅与 12+ 会议平台（Zoom、Teams、Google Meet、飞书、钉钉、腾讯会议等）一键/自动入会、关闭即断硬件灯的 WinRT 镜像相机预览、主面板 12 栏实时液态玻璃小组件（CPU/内存/网络折线图、世界时钟、天气、正在播放、日程）、21 段音频波形 HUD 本地语音听写，以及独立进程 JSON-RPC 扩展插件。
-- **24 标签原生设置中心、端到端加密云同步与深链接**：24 个已全部实装的原生设置标签页，支持实时模糊搜索、交互式快捷键录制、Hyper 键重映射、加密备份与 `.rayconfig` 导入、`spotright://` 深链接、零知识 AES-256-GCM 云同步（本地/OneDrive 文件夹或 WebDAV）以及 GitHub Releases 更新检查。
+- **24 标签原生设置中心、端到端加密云同步与深链接**：24 个已全部实装的原生设置标签页，支持实时模糊搜索、交互式快捷键录制、Hyper 键重映射、加密备份与 `.rayconfig` 导入、`winstinct://` 深链接、零知识 AES-256-GCM 云同步（本地/OneDrive 文件夹或 WebDAV）以及 GitHub Releases 更新检查。
 
 > [!NOTE]
-> 文件搜索功能需要运行 **Everything 1.4 或更高版本**。Spotright 通过 MIT 协议的 Everything SDK 与其通信；若未检测到 Everything，搜索文件界面将提供一键启动或下载入口。
+> 文件搜索功能需要运行 **Everything 1.4 或更高版本**。Winstinct 通过 MIT 协议的 Everything SDK 与其通信；若未检测到 Everything，搜索文件界面将提供一键启动或下载入口。
 
 ## 安装
 
 支持 Windows 10（1903 及以上）与 Windows 11（`x64` 与 `ARM64`）：
 
-- **Windows 安装包（推荐）**：前往 [Releases](https://github.com/get1024/Spotright/releases) 下载 `Spotright-*-win-x64-Setup.exe`（ARM64 设备选 `win-arm64-Setup.exe`）双击安装。默认仅当前用户安装（无需管理员权限），也可按需选择为所有用户安装。
-- **便携压缩包**：下载对应架构的 `.zip` 压缩包，解压后直接运行 `Spotright.exe`。
+- **Windows 安装包（推荐）**：前往 [Releases](https://github.com/get1024/Winstinct/releases) 下载 `Winstinct-*-win-x64-Setup.exe`（ARM64 设备选 `win-arm64-Setup.exe`）双击安装。默认仅当前用户安装（无需管理员权限），也可按需选择为所有用户安装。
+- **便携压缩包**：下载对应架构的 `.zip` 压缩包，解压后直接运行 `Winstinct.exe`。
 
 两种方式均内置运行时，无需额外安装 .NET 运行时。
 
@@ -82,7 +82,7 @@
 
 ## 配置
 
-配置文件位于 `%LOCALAPPDATA%\Spotright\settings.json`（Debug 构建位于 `Spotright Dev`），每次呼出面板时自动热加载。可通过左下角应用菜单、系统托盘或 **Spotright 设置** 命令快速打开。
+配置文件位于 `%LOCALAPPDATA%\Winstinct\settings.json`（Debug 构建位于 `Winstinct Dev`），每次呼出面板时自动热加载。可通过左下角应用菜单、系统托盘或 **Winstinct 设置** 命令快速打开。
 
 ```json
 {
@@ -104,15 +104,15 @@
 需要 Windows 10 1903+（推荐 Windows 11）及 [.NET 10 SDK](https://dotnet.microsoft.com/download)，无需安装 Visual Studio。
 
 ```powershell
-dotnet test --project tests/Spotright.Core.Tests
-dotnet build src/Spotright/Spotright.csproj -p:Platform=x64
-.\src\Spotright\bin\x64\Debug\net10.0-windows10.0.22621.0\Spotright.exe
+dotnet test --project tests/Winstinct.Core.Tests
+dotnet build src/Winstinct/Winstinct.csproj -p:Platform=x64
+.\src\Winstinct\bin\x64\Debug\net10.0-windows10.0.22621.0\Winstinct.exe
 ```
 
 发布独立便携版：
 
 ```powershell
-dotnet publish src/Spotright/Spotright.csproj -c Release -r win-x64 -p:Platform=x64 -o publish
+dotnet publish src/Winstinct/Winstinct.csproj -c Release -r win-x64 -p:Platform=x64 -o publish
 ```
 
 更多分层设计与实现细节请参阅 [架构文档](docs/architecture.md)。
@@ -122,8 +122,8 @@ dotnet publish src/Spotright/Spotright.csproj -c Release -r win-x64 -p:Platform=
 Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).（由 [SignPath.io](https://signpath.io/) 提供免费代码签名，证书由 [SignPath Foundation](https://signpath.org/) 签发。）
 
 ### 签名范围与构建来源
-- **Spotright 核心二进制文件**：`Spotright.exe`、`Spotright.dll`、`Spotright.Core.dll`（`win-x64` 与 `win-arm64`），同时包含在便携 `.zip` 包与 Windows 安装包中。
-- **Windows 安装包**：`Spotright-*-win-x64-Setup.exe` 与 `Spotright-*-win-arm64-Setup.exe`。
+- **Winstinct 核心二进制文件**：`Winstinct.exe`、`Winstinct.dll`、`Winstinct.Core.dll`（`win-x64` 与 `win-arm64`），同时包含在便携 `.zip` 包与 Windows 安装包中。
+- **Windows 安装包**：`Winstinct-*-win-x64-Setup.exe` 与 `Winstinct-*-win-arm64-Setup.exe`。
 - **可信构建来源**：所有已签名的发布包均仅由本公开仓库的发布标签通过 GitHub Actions（GitHub 官方托管 Runner）自动构建并提交签名，绝不对本地开发机编译产物签名。
 - **第三方二进制文件排除说明**：第三方组件严格保留原厂商数字签名，绝不使用本项目证书重新签名——包括 MIT 协议的 `Everything64.dll` / `EverythingARM64.dll`（由 `voidtools PTY LTD` 签名）以及内置的 .NET / 运行时库（由 Microsoft 签名）。
 
@@ -136,23 +136,23 @@ Free code signing provided by [SignPath.io](https://signpath.io/), certificate b
 ### 隐私声明
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.（除非用户或安装/操作该程序的人员明确请求，否则本程序不会向其他网络系统传输任何信息。）
 
-Spotright 的设置、剪贴板历史、AI 对话记录、文本片段、速记笔记、快捷链接、排序学习记录与收藏数据均仅保存在本地 `%LOCALAPPDATA%\Spotright\` 目录中；API 密钥、OAuth 令牌与同步凭据均经 Windows DPAPI 加密存于本机 `secrets.dpapi`，绝不写入 `settings.json`。可选的文件搜索功能仅通过本地 IPC 与已安装的 Everything 通信。所有网络访问均完全可选或由用户主动配置，且零遥测：计算器公开汇率（`api.frankfurter.dev`）、可选 GitHub Releases 更新检查（`api.github.com`）、可选天气小组件（`api.met.no`）、用户订阅的 ICS 日历源、用户自配的 BYOK AI / MCP 端点，以及可选的零知识端到端加密云同步（本地/OneDrive 同步目录或用户自建 WebDAV）。
+Winstinct 的设置、剪贴板历史、AI 对话记录、文本片段、速记笔记、快捷链接、排序学习记录与收藏数据均仅保存在本地 `%LOCALAPPDATA%\Winstinct\` 目录中；API 密钥、OAuth 令牌与同步凭据均经 Windows DPAPI 加密存于本机 `secrets.dpapi`，绝不写入 `settings.json`。可选的文件搜索功能仅通过本地 IPC 与已安装的 Everything 通信。所有网络访问均完全可选或由用户主动配置，且零遥测：计算器公开汇率（`api.frankfurter.dev`）、可选 GitHub Releases 更新检查（`api.github.com`）、可选天气小组件（`api.met.no`）、用户订阅的 ICS 日历源、用户自配的 BYOK AI / MCP 端点，以及可选的零知识端到端加密云同步（本地/OneDrive 同步目录或用户自建 WebDAV）。
 
 ### 验证数字签名
-右键点击下载的安装包或 `Spotright.exe` → **属性** → **数字签名**，确认签名者为 **SignPath Foundation**；或在 PowerShell 中运行：
+右键点击下载的安装包或 `Winstinct.exe` → **属性** → **数字签名**，确认签名者为 **SignPath Foundation**；或在 PowerShell 中运行：
 
 ```powershell
-Get-AuthenticodeSignature .\Spotright-*-Setup.exe | Format-List Status, SignerCertificate
+Get-AuthenticodeSignature .\Winstinct-*-Setup.exe | Format-List Status, SignerCertificate
 ```
 
 ## 致谢
 
-Spotright 最初基于 [@abue-ammar](https://github.com/abue-ammar) 开发的优秀 macOS 启动器 [Tinycast](https://github.com/abue-ammar/tinycast) 进行 Windows 移植与重构。
+Winstinct 最初基于 [@abue-ammar](https://github.com/abue-ammar) 开发的优秀 macOS 启动器 [Tinycast](https://github.com/abue-ammar/tinycast) 进行 Windows 移植与重构。
 
-非常感谢 Abue Ammar 清晰的架构设计、搜索排序算法以及「极速、轻量、本地优先」的产品理念，为本项目奠定了重要基础。在此之上，Spotright 采用 .NET 10 与 Avalonia 12 面向 Windows 平台进行了深度重写与功能扩展，加入了 SkSL 光学液态玻璃渲染、Everything 极速文件搜索、中文拼音检索、剪贴板 OCR 以及原生多标签设置中心等特性。
+非常感谢 Abue Ammar 清晰的架构设计、搜索排序算法以及「极速、轻量、本地优先」的产品理念，为本项目奠定了重要基础。在此之上，Winstinct 采用 .NET 10 与 Avalonia 12 面向 Windows 平台进行了深度重写与功能扩展，加入了 SkSL 光学液态玻璃渲染、Everything 极速文件搜索、中文拼音检索、剪贴板 OCR 以及原生多标签设置中心等特性。
 
-Spotright 为独立维护的开源项目，与原版 Tinycast 无官方隶属关系，使用中遇到的问题请直接在本仓库提交 Issue。如果你是 macOS 用户，欢迎前往体验原版 [Tinycast](https://github.com/abue-ammar/tinycast)！
+Winstinct 为独立维护的开源项目，与原版 Tinycast 无官方隶属关系，使用中遇到的问题请直接在本仓库提交 Issue。如果你是 macOS 用户，欢迎前往体验原版 [Tinycast](https://github.com/abue-ammar/tinycast)！
 
 ## 开源协议
 
-Spotright 采用 [AGPL-3.0 协议](LICENSE)开源。`third_party/Everything-SDK` 目录中分发的 Everything SDK 动态库版权归 David Carpenter 所有，遵循 MIT 协议（详见 [NOTICE.md](NOTICE.md)）。
+Winstinct 采用 [AGPL-3.0 协议](LICENSE)开源。`third_party/Everything-SDK` 目录中分发的 Everything SDK 动态库版权归 David Carpenter 所有，遵循 MIT 协议（详见 [NOTICE.md](NOTICE.md)）。

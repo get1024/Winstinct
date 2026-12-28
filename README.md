@@ -1,6 +1,6 @@
 <h1 align="center">
-  <a href="https://github.com/get1024/Spotright"><img src="docs/images/icon.png" alt="Spotright app icon" width="128" height="128"></a><br>
-  Spotright
+  <a href="https://github.com/get1024/Winstinct"><img src="docs/images/icon.png" alt="Winstinct app icon" width="128" height="128"></a><br>
+  Winstinct
 </h1>
 
 <p align="center">
@@ -16,9 +16,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/get1024/Spotright/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/release/get1024/Spotright.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;label=RELEASE&amp;logo=lu:Tag&amp;valueColor=60A5FA" /><img alt="Latest release" src="https://shieldcn.dev/github/release/get1024/Spotright.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;label=RELEASE&amp;logo=lu:Tag&amp;valueColor=2563EB" /></picture></a>
-  <a href="https://github.com/get1024/Spotright/releases"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/downloads/get1024/Spotright.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;label=DOWNLOADS&amp;logo=lu:CloudDownload&amp;valueColor=A78BFA" /><img alt="Total downloads" src="https://shieldcn.dev/github/downloads/get1024/Spotright.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;label=DOWNLOADS&amp;logo=lu:CloudDownload&amp;valueColor=7C3AED" /></picture></a>
-  <a href="https://github.com/get1024/Spotright/actions/workflows/release.yml"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/ci/get1024/Spotright.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;workflow=release.yml&amp;label=BUILD&amp;logo=lu:Hammer&amp;valueColor=4ADE80" /><img alt="Release build status" src="https://shieldcn.dev/github/ci/get1024/Spotright.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;workflow=release.yml&amp;label=BUILD&amp;logo=lu:Hammer&amp;valueColor=16A34A" /></picture></a>
+  <a href="https://github.com/get1024/Winstinct/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/release/get1024/Winstinct.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;label=RELEASE&amp;logo=lu:Tag&amp;valueColor=60A5FA" /><img alt="Latest release" src="https://shieldcn.dev/github/release/get1024/Winstinct.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;label=RELEASE&amp;logo=lu:Tag&amp;valueColor=2563EB" /></picture></a>
+  <a href="https://github.com/get1024/Winstinct/releases"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/downloads/get1024/Winstinct.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;label=DOWNLOADS&amp;logo=lu:CloudDownload&amp;valueColor=A78BFA" /><img alt="Total downloads" src="https://shieldcn.dev/github/downloads/get1024/Winstinct.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;label=DOWNLOADS&amp;logo=lu:CloudDownload&amp;valueColor=7C3AED" /></picture></a>
+  <a href="https://github.com/get1024/Winstinct/actions/workflows/release.yml"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/ci/get1024/Winstinct.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;workflow=release.yml&amp;label=BUILD&amp;logo=lu:Hammer&amp;valueColor=4ADE80" /><img alt="Release build status" src="https://shieldcn.dev/github/ci/get1024/Winstinct.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;workflow=release.yml&amp;label=BUILD&amp;logo=lu:Hammer&amp;valueColor=16A34A" /></picture></a>
   <br>
   <picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/WINDOWS-10%2B.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;logo=lu:Monitor&amp;valueColor=38BDF8" /><img alt="Windows 10 or 11" src="https://shieldcn.dev/badge/WINDOWS-10%2B.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;logo=lu:Monitor&amp;valueColor=0284C7" /></picture>
   <picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/AVALONIA-12%20%2B%20.NET%2010.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;logo=dotnet&amp;valueColor=A78BFA" /><img alt="Avalonia 12 &amp; .NET 10" src="https://shieldcn.dev/badge/AVALONIA-12%20%2B%20.NET%2010.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;logo=dotnet&amp;valueColor=7C3AED" /></picture>
@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshot.png" alt="Spotright command palette">
+  <img src="docs/screenshot.png" alt="Winstinct command palette">
 </p>
 
 Built with Avalonia 12, SkiaSharp SkSL shaders, and .NET 10. Real optical Liquid Glass, native Windows integration, zero Electron, zero telemetry.
@@ -47,17 +47,17 @@ Built with Avalonia 12, SkiaSharp SkSL shaders, and .NET 10. Real optical Liquid
 - **Floating Markdown Notes, Offline Dictionary & Custom Commands**: always-on-top Markdown Quick Notes with interactive checkboxes, an offline bilingual dictionary with IPA & morphological stemming, streaming Job-Object Custom Commands, safe Recycle-Bin-only App Uninstaller, and Windows Automations.
 - **BYOK AI Chat, Quick AI, MCP & Quick Actions**: streaming multi-provider AI (OpenAI, Anthropic, Gemini, OpenRouter, Ollama, CLI) with `<think>` folding, citations, token/cost telemetry, `@handle` MCP tool integration (with PKCE OAuth & 3-way trust), and selection-aware Quick Actions with an inline word-level diff window — API keys stored strictly in Windows DPAPI (`secrets.dpapi`).
 - **Calendar, Mirrored Camera, 12-Column Widgets, Local Dictation & Extensions**: ICS/meeting detection (Zoom, Teams, Meet, Feishu, DingTalk, Tencent Meeting) with optional auto-join and instant-shutoff WinRT Camera preview, 12-column live Liquid Glass dashboard widgets (CPU/RAM/Net sparklines, World Clocks, Weather, Now Playing, Agenda), local speech Dictation with a 21-band audio HUD, and out-of-process JSON-RPC Extensions.
-- **Native 24-Tab Settings, E2EE Cloud Sync, Backup & Deep Links**: 24 live Fluent + Liquid Glass Settings tabs with live fuzzy search, interactive shortcut recorder, per-command / Hyper Key hotkeys, encrypted `.rayconfig` import/export, `spotright://` deep links, zero-knowledge AES-256-GCM Cloud Sync (Folder / OneDrive / WebDAV), and GitHub Releases updater.
+- **Native 24-Tab Settings, E2EE Cloud Sync, Backup & Deep Links**: 24 live Fluent + Liquid Glass Settings tabs with live fuzzy search, interactive shortcut recorder, per-command / Hyper Key hotkeys, encrypted `.rayconfig` import/export, `winstinct://` deep links, zero-knowledge AES-256-GCM Cloud Sync (Folder / OneDrive / WebDAV), and GitHub Releases updater.
 
 > [!NOTE]
-> File search requires **Everything 1.4 or later** to be running. Spotright communicates with it via the MIT-licensed Everything SDK; if Everything is not running, Search Files offers one-click launch or download.
+> File search requires **Everything 1.4 or later** to be running. Winstinct communicates with it via the MIT-licensed Everything SDK; if Everything is not running, Search Files offers one-click launch or download.
 
 ## Install
 
 On Windows 10 (1903+) or Windows 11 (`x64` and `ARM64`):
 
-- **Windows Installer (Recommended)**: Download `Spotright-*-win-x64-Setup.exe` (or `win-arm64-Setup.exe`) from [Releases](https://github.com/get1024/Spotright/releases) and run the installer. Supports per-user installation without admin privileges or optional system-wide installation.
-- **Portable**: Download the self-contained `.zip` archive from [Releases](https://github.com/get1024/Spotright/releases), extract it anywhere, and run `Spotright.exe`.
+- **Windows Installer (Recommended)**: Download `Winstinct-*-win-x64-Setup.exe` (or `win-arm64-Setup.exe`) from [Releases](https://github.com/get1024/Winstinct/releases) and run the installer. Supports per-user installation without admin privileges or optional system-wide installation.
+- **Portable**: Download the self-contained `.zip` archive from [Releases](https://github.com/get1024/Winstinct/releases), extract it anywhere, and run `Winstinct.exe`.
 
 No separate .NET runtime installation is required.
 
@@ -82,7 +82,7 @@ No separate .NET runtime installation is required.
 
 ## Settings
 
-Preferences live in `%LOCALAPPDATA%\Spotright\settings.json` (Debug builds use `Spotright Dev`) and reload automatically on summon. Open it from the palette menu, tray icon, or the **Spotright Settings** command.
+Preferences live in `%LOCALAPPDATA%\Winstinct\settings.json` (Debug builds use `Winstinct Dev`) and reload automatically on summon. Open it from the palette menu, tray icon, or the **Winstinct Settings** command.
 
 ```json
 {
@@ -104,15 +104,15 @@ Learned ranking (`launcher-ranking.json`) and favorites (`favorites.json`) stay 
 Requires Windows 10 1903+ (Windows 11 recommended) and the [.NET 10 SDK](https://dotnet.microsoft.com/download). Visual Studio is not required.
 
 ```powershell
-dotnet test --project tests/Spotright.Core.Tests
-dotnet build src/Spotright/Spotright.csproj -p:Platform=x64
-.\src\Spotright\bin\x64\Debug\net10.0-windows10.0.22621.0\Spotright.exe
+dotnet test --project tests/Winstinct.Core.Tests
+dotnet build src/Winstinct/Winstinct.csproj -p:Platform=x64
+.\src\Winstinct\bin\x64\Debug\net10.0-windows10.0.22621.0\Winstinct.exe
 ```
 
 Publish a self-contained portable release:
 
 ```powershell
-dotnet publish src/Spotright/Spotright.csproj -c Release -r win-x64 -p:Platform=x64 -o publish
+dotnet publish src/Winstinct/Winstinct.csproj -c Release -r win-x64 -p:Platform=x64 -o publish
 ```
 
 See [docs/architecture.md](docs/architecture.md) for an overview of the architecture and design.
@@ -122,10 +122,10 @@ See [docs/architecture.md](docs/architecture.md) for an overview of the architec
 Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
 
 ### What Is Signed
-- **Spotright binaries**: `Spotright.exe`, `Spotright.dll`, and `Spotright.Core.dll` (for `win-x64` and `win-arm64`), included in both the portable `.zip` archive and the Windows installer.
-- **Windows installers**: `Spotright-*-win-x64-Setup.exe` and `Spotright-*-win-arm64-Setup.exe`.
+- **Winstinct binaries**: `Winstinct.exe`, `Winstinct.dll`, and `Winstinct.Core.dll` (for `win-x64` and `win-arm64`), included in both the portable `.zip` archive and the Windows installer.
+- **Windows installers**: `Winstinct-*-win-x64-Setup.exe` and `Winstinct-*-win-arm64-Setup.exe`.
 - **Build provenance**: All signed releases are built exclusively from tagged commits in this public repository via GitHub Actions on GitHub-hosted runners. Local developer builds are never signed.
-- **Excluded third-party binaries**: Third-party components retain their original vendor signatures and are never re-signed with Spotright's certificate — including voidtools' MIT-licensed `Everything64.dll` and `EverythingARM64.dll` (signed by `voidtools PTY LTD`) and self-contained .NET / runtime libraries (signed by Microsoft).
+- **Excluded third-party binaries**: Third-party components retain their original vendor signatures and are never re-signed with Winstinct's certificate — including voidtools' MIT-licensed `Everything64.dll` and `EverythingARM64.dll` (signed by `voidtools PTY LTD`) and self-contained .NET / runtime libraries (signed by Microsoft).
 
 ### Team Roles
 - **Authors / Committers**: [@get1024](https://github.com/get1024) (repository maintainers with commit access).
@@ -136,23 +136,23 @@ Free code signing provided by [SignPath.io](https://signpath.io/), certificate b
 ### Privacy Policy
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
-Spotright stores settings, clipboard history, AI chat history, snippets, notes, quicklinks, learned ranking, and favorites strictly locally under `%LOCALAPPDATA%\Spotright\`; API keys, OAuth tokens, and sync secrets are encrypted per-user via Windows DPAPI in `secrets.dpapi` and never written to `settings.json`. Optional file search communicates locally via IPC with [voidtools Everything](https://www.voidtools.com/). All network access is strictly user-configured or toggleable in Settings with zero telemetry: Calculator currency conversion (`api.frankfurter.dev`), optional GitHub Releases update checks (`api.github.com`), optional Weather widget (`api.met.no`), optional ICS calendar feeds, user-configured BYOK AI / MCP endpoints, and optional zero-knowledge AES-256-GCM Cloud Sync (local/OneDrive folder or user-supplied WebDAV server).
+Winstinct stores settings, clipboard history, AI chat history, snippets, notes, quicklinks, learned ranking, and favorites strictly locally under `%LOCALAPPDATA%\Winstinct\`; API keys, OAuth tokens, and sync secrets are encrypted per-user via Windows DPAPI in `secrets.dpapi` and never written to `settings.json`. Optional file search communicates locally via IPC with [voidtools Everything](https://www.voidtools.com/). All network access is strictly user-configured or toggleable in Settings with zero telemetry: Calculator currency conversion (`api.frankfurter.dev`), optional GitHub Releases update checks (`api.github.com`), optional Weather widget (`api.met.no`), optional ICS calendar feeds, user-configured BYOK AI / MCP endpoints, and optional zero-knowledge AES-256-GCM Cloud Sync (local/OneDrive folder or user-supplied WebDAV server).
 
 ### Verifying Signatures
-Right-click any downloaded installer or `Spotright.exe` → **Properties** → **Digital Signatures** and confirm the signer is **SignPath Foundation**, or run in PowerShell:
+Right-click any downloaded installer or `Winstinct.exe` → **Properties** → **Digital Signatures** and confirm the signer is **SignPath Foundation**, or run in PowerShell:
 
 ```powershell
-Get-AuthenticodeSignature .\Spotright-*-Setup.exe | Format-List Status, SignerCertificate
+Get-AuthenticodeSignature .\Winstinct-*-Setup.exe | Format-List Status, SignerCertificate
 ```
 
 ## Acknowledgments
 
-Spotright started as a Windows port and re-implementation of [Tinycast](https://github.com/abue-ammar/tinycast) by [@abue-ammar](https://github.com/abue-ammar), which is built natively for macOS.
+Winstinct started as a Windows port and re-implementation of [Tinycast](https://github.com/abue-ammar/tinycast) by [@abue-ammar](https://github.com/abue-ammar), which is built natively for macOS.
 
-Huge thanks to Abue Ammar for the clean architecture, ranking design, and fast, local-first philosophy that laid the foundation for this project. Building on those ideas, Spotright is rewritten in .NET 10 / Avalonia 12 and expanded specifically for Windows with SkSL Liquid Glass rendering, Everything file search, ICU/Pinyin matching, clipboard OCR, and a native settings suite.
+Huge thanks to Abue Ammar for the clean architecture, ranking design, and fast, local-first philosophy that laid the foundation for this project. Building on those ideas, Winstinct is rewritten in .NET 10 / Avalonia 12 and expanded specifically for Windows with SkSL Liquid Glass rendering, Everything file search, ICU/Pinyin matching, clipboard OCR, and a native settings suite.
 
-Spotright is an independent community project and is not affiliated with or endorsed by Tinycast — please report Windows-specific issues here rather than upstream. If you are on macOS, check out [Tinycast](https://github.com/abue-ammar/tinycast)!
+Winstinct is an independent community project and is not affiliated with or endorsed by Tinycast — please report Windows-specific issues here rather than upstream. If you are on macOS, check out [Tinycast](https://github.com/abue-ammar/tinycast)!
 
 ## License
 
-Spotright is licensed under the [AGPL-3.0 license](LICENSE). The redistributed Everything SDK DLLs in `third_party/Everything-SDK` are © David Carpenter under the MIT license (see [NOTICE.md](NOTICE.md)).
+Winstinct is licensed under the [AGPL-3.0 license](LICENSE). The redistributed Everything SDK DLLs in `third_party/Everything-SDK` are © David Carpenter under the MIT license (see [NOTICE.md](NOTICE.md)).

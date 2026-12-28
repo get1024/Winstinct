@@ -1,11 +1,11 @@
 # Third-party notices
 
-Spotright is licensed under the GNU Affero General Public License v3 (see [LICENSE](LICENSE)).
+Winstinct is licensed under the GNU Affero General Public License v3 (see [LICENSE](LICENSE)).
 It incorporates design and algorithmic concepts adapted from upstream open-source work and redistributes the third-party material recorded below.
 
 ## Tinycast (Upstream Origin)
 
-Portions of Spotright's architecture, ranking model, and command-palette design were adapted and ported to Windows (.NET / Avalonia) in 2026 from [Tinycast](https://github.com/abue-ammar/tinycast) by Abue Ammar, with substantial modifications and Windows-specific extensions.
+Portions of Winstinct's architecture, ranking model, and command-palette design were adapted and ported to Windows (.NET / Avalonia) in 2026 from [Tinycast](https://github.com/abue-ammar/tinycast) by Abue Ammar, with substantial modifications and Windows-specific extensions.
 
 ```
 Tinycast
