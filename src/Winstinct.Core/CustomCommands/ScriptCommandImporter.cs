@@ -199,14 +199,7 @@ public static class ScriptCommandImporter
             ? title
             : Path.GetFileNameWithoutExtension(normalizedPath);
 
-        var orderedArgs = new List<CustomCommandArgument>(CustomCommandEntry.MaxArguments);
-        foreach (var arg in args)
-        {
-            if (arg is not null)
-            {
-                orderedArgs.Add(arg);
-            }
-        }
+        var orderedArgs = args.OfType<CustomCommandArgument>().ToList();
 
         return new CustomCommandEntry(
             Id: Guid.NewGuid().ToString("N"),
@@ -232,34 +225,27 @@ public static class ScriptCommandImporter
         string? shebang,
         CustomCommandShell? explicitShell)
     {
-        var shebangInterpreter = ExtractShebangInterpreter(shebang);
-
-        if (extension.Equals(".ps1", StringComparison.OrdinalIgnoreCase))
+        switch (extension.ToLowerInvariant())
         {
-            return (explicitShell ?? CustomCommandShell.PowerShell, scriptPath);
+            case ".ps1":
+                return (explicitShell ?? CustomCommandShell.PowerShell, scriptPath);
+            case ".bat":
+            case ".cmd":
+                return (explicitShell ?? CustomCommandShell.Cmd, scriptPath);
+            case ".sh":
+                return (explicitShell ?? CustomCommandShell.Wsl, scriptPath);
+            case ".py":
+            {
+                var shebangInterpreter = ExtractShebangInterpreter(shebang);
+                var pythonExe = shebangInterpreter is not null
+                    && shebangInterpreter.StartsWith("python", StringComparison.OrdinalIgnoreCase)
+                    ? shebangInterpreter
+                    : "python";
+                return (explicitShell ?? CustomCommandShell.Executable, $"{pythonExe} \"{scriptPath}\"");
+            }
+            default:
+                return (explicitShell ?? CustomCommandShell.Executable, $"\"{scriptPath}\"");
         }
-
-        if (extension.Equals(".bat", StringComparison.OrdinalIgnoreCase)
-            || extension.Equals(".cmd", StringComparison.OrdinalIgnoreCase))
-        {
-            return (explicitShell ?? CustomCommandShell.Cmd, scriptPath);
-        }
-
-        if (extension.Equals(".sh", StringComparison.OrdinalIgnoreCase))
-        {
-            return (explicitShell ?? CustomCommandShell.Wsl, scriptPath);
-        }
-
-        if (extension.Equals(".py", StringComparison.OrdinalIgnoreCase))
-        {
-            var pythonExe = shebangInterpreter is not null
-                && shebangInterpreter.StartsWith("python", StringComparison.OrdinalIgnoreCase)
-                ? shebangInterpreter
-                : "python";
-            return (explicitShell ?? CustomCommandShell.Executable, $"{pythonExe} \"{scriptPath}\"");
-        }
-
-        return (explicitShell ?? CustomCommandShell.Executable, $"\"{scriptPath}\"");
     }
 
     private static string? ExtractShebangInterpreter(string? shebang)
@@ -344,76 +330,34 @@ public static class ScriptCommandImporter
 
     private static bool TryParseOutputMode(string value, out CustomCommandOutputMode mode)
     {
-        switch (value.Trim().ToLowerInvariant())
+        CustomCommandOutputMode? parsed = value.Trim().ToLowerInvariant() switch
         {
-            case "full":
-            case "fulloutput":
-            case "full-output":
-            case "full_output":
-                mode = CustomCommandOutputMode.FullOutput;
-                return true;
-
-            case "toast":
-            case "compact":
-                mode = CustomCommandOutputMode.Toast;
-                return true;
-
-            case "silent":
-            case "none":
-                mode = CustomCommandOutputMode.Silent;
-                return true;
-
-            default:
-                mode = CustomCommandOutputMode.FullOutput;
-                return false;
-        }
+            "full" or "fulloutput" or "full-output" or "full_output" => CustomCommandOutputMode.FullOutput,
+            "toast" or "compact" => CustomCommandOutputMode.Toast,
+            "silent" or "none" => CustomCommandOutputMode.Silent,
+            _ => null,
+        };
+        mode = parsed ?? CustomCommandOutputMode.FullOutput;
+        return parsed.HasValue;
     }
 
     private static bool TryParseShell(string value, out CustomCommandShell shell)
     {
-        switch (value.Trim().ToLowerInvariant())
+        CustomCommandShell? parsed = value.Trim().ToLowerInvariant() switch
         {
-            case "powershell":
-            case "pwsh":
-            case "ps":
-            case "ps1":
-                shell = CustomCommandShell.PowerShell;
-                return true;
-
-            case "cmd":
-            case "bat":
-            case "batch":
-                shell = CustomCommandShell.Cmd;
-                return true;
-
-            case "wsl":
-            case "sh":
-            case "bash":
-                shell = CustomCommandShell.Wsl;
-                return true;
-
-            case "executable":
-            case "exe":
-            case "direct":
-                shell = CustomCommandShell.Executable;
-                return true;
-
-            default:
-                shell = CustomCommandShell.PowerShell;
-                return false;
-        }
-    }
-
-    private static bool ParseConfirmFlag(string value)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return true;
-        return value.Trim().ToLowerInvariant() switch
-        {
-            "true" or "yes" or "y" or "1" or "on" => true,
-            "false" or "no" or "n" or "0" or "off" => false,
-            _ => false,
+            "powershell" or "pwsh" or "ps" or "ps1" => CustomCommandShell.PowerShell,
+            "cmd" or "bat" or "batch" => CustomCommandShell.Cmd,
+            "wsl" or "sh" or "bash" => CustomCommandShell.Wsl,
+            "executable" or "exe" or "direct" => CustomCommandShell.Executable,
+            _ => null,
         };
+        shell = parsed ?? CustomCommandShell.PowerShell;
+        return parsed.HasValue;
     }
+
+    private static bool ParseConfirmFlag(string value) =>
+        string.IsNullOrWhiteSpace(value)
+        || value.Trim().ToLowerInvariant() is "true" or "yes" or "y" or "1" or "on";
 
     private static CustomCommandArgument? ParseArgumentSpec(string value, string fallbackName)
     {
@@ -505,33 +449,40 @@ public static class ScriptCommandImporter
         return new CustomCommandArgument(cleanName, null, null, isOptional);
     }
 
-    private static string? GetJsonString(JsonElement obj, string propertyName)
+    private static bool TryGetJsonPropertyIgnoreCase(JsonElement obj, string propertyName, out JsonElement value)
     {
         foreach (var prop in obj.EnumerateObject())
         {
-            if (prop.Name.Equals(propertyName, StringComparison.OrdinalIgnoreCase)
-                && prop.Value.ValueKind == JsonValueKind.String)
+            if (prop.Name.Equals(propertyName, StringComparison.OrdinalIgnoreCase))
             {
-                var text = prop.Value.GetString()?.Trim();
-                return string.IsNullOrEmpty(text) ? null : text;
+                value = prop.Value;
+                return true;
             }
+        }
+        value = default;
+        return false;
+    }
+
+    private static string? GetJsonString(JsonElement obj, string propertyName)
+    {
+        if (TryGetJsonPropertyIgnoreCase(obj, propertyName, out var val) && val.ValueKind == JsonValueKind.String)
+        {
+            var text = val.GetString()?.Trim();
+            return string.IsNullOrEmpty(text) ? null : text;
         }
         return null;
     }
 
     private static bool GetJsonBool(JsonElement obj, string propertyName)
     {
-        foreach (var prop in obj.EnumerateObject())
+        if (!TryGetJsonPropertyIgnoreCase(obj, propertyName, out var val)) return false;
+        return val.ValueKind switch
         {
-            if (!prop.Name.Equals(propertyName, StringComparison.OrdinalIgnoreCase)) continue;
-            if (prop.Value.ValueKind == JsonValueKind.True) return true;
-            if (prop.Value.ValueKind == JsonValueKind.False) return false;
-            if (prop.Value.ValueKind == JsonValueKind.String)
-            {
-                return ParseConfirmFlag(prop.Value.GetString() ?? string.Empty);
-            }
-        }
-        return false;
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            JsonValueKind.String => ParseConfirmFlag(val.GetString() ?? string.Empty),
+            _ => false,
+        };
     }
 
     private static string Unquote(string value)

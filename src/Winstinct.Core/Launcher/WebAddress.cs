@@ -15,9 +15,11 @@ public static partial class WebAddress
         {
             return Uri.TryCreate(text, UriKind.Absolute, out var absolute) && absolute.Host.Length > 0 ? absolute : null;
         }
-        if (!HostPattern().IsMatch(text)) return null;
+        if (!IsBareHost(text)) return null;
         return Uri.TryCreate("https://" + text, UriKind.Absolute, out var uri) ? uri : null;
     }
+
+    internal static bool IsBareHost(string text) => HostPattern().IsMatch(text);
 
     /// <summary>A bare host with a letter TLD (or localhost), an optional port and path.</summary>
     [GeneratedRegex(@"^(localhost|([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63})(:\d{1,5})?([/?#].*)?$",

@@ -22,14 +22,13 @@ namespace Winstinct.Features.Calendar;
 
 /// <summary>
 /// Split-pane Winstinct My Schedule screen (<see cref="UsesSplitPane"/> = <see langword="true"/>,
-/// <see cref="ClickSelects"/> = <see langword="true"/>) grouping local and subscribed <c>.ics</c>
+/// <see cref="IPaletteScreen.ClickSelects"/> = <see langword="true"/>) grouping local and subscribed <c>.ics</c>
 /// events by day with <c>Ctrl+P</c> span switching, live meeting provider badges, rich event
 /// details preview, and full <c>Ctrl+K</c> Actions menu.
 /// </summary>
 public sealed class ScheduleScreen : IPaletteScreen
 {
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
+    private static readonly CultureInfo ZhCn = CultureInfo.GetCultureInfo("zh-CN");
 
     private readonly AppCore _core;
     private readonly IPaletteHost _host;
@@ -40,9 +39,7 @@ public sealed class ScheduleScreen : IPaletteScreen
     private bool _subscribed;
 
     public string Placeholder => L.SearchSchedulePlaceholder;
-    public bool IsRoot { get; init; }
     public bool UsesSplitPane => true;
-    public bool ClickSelects => true;
     public string? EmptyMessage => L.T("No matching meetings or events", "未找到匹配的日程或会议");
     public string? FilterButtonTitle => SpanTitle(_span);
     public int ActiveFilterIndex => (int)_span;
@@ -115,22 +112,23 @@ public sealed class ScheduleScreen : IPaletteScreen
     public IReadOnlyList<PaletteMenuItem> Actions(Row row)
     {
         var items = new List<PaletteMenuItem>();
+        var ev = row is CustomRow { Tag: CalendarEvent calendarEvent } ? calendarEvent : null;
 
-        if (row is CustomRow { Tag: CalendarEvent ev })
+        if (ev is not null)
         {
             if (ev.MeetingLink is { } link)
             {
                 items.Add(new PaletteMenuItem(
                     L.T($"Join {link.DisplayName}", $"加入 {link.DisplayName}"),
                     "\uE717",
-                    () => Guard(() => JoinEvent(ev)))
+                    () => _host.Guard(() => JoinEvent(ev)))
                 {
                     Shortcut = new Chord(VirtualKey.Enter),
                 });
                 items.Add(new PaletteMenuItem(
                     L.T("Copy Meeting Link", "复制会议链接"),
                     "\uE8C8",
-                    () => Guard(() => CopyMeetingLink(ev)))
+                    () => _host.Guard(() => CopyMeetingLink(ev)))
                 {
                     Shortcut = new Chord(VirtualKey.C, Control: true),
                 });
@@ -140,48 +138,37 @@ public sealed class ScheduleScreen : IPaletteScreen
                 items.Add(new PaletteMenuItem(
                     L.T("Copy Event Details", "复制日程详情"),
                     "\uE8C8",
-                    () => Guard(() => CopyEventDetails(ev)))
+                    () => _host.Guard(() => CopyEventDetails(ev)))
                 {
                     Shortcut = new Chord(VirtualKey.C, Control: true),
                 });
             }
-
-            items.Add(new PaletteMenuItem(L.CreateEvent, "\uE710", OpenCreateEvent)
-            {
-                Shortcut = new Chord(VirtualKey.N, Control: true),
-                StartsSection = true,
-            });
-            items.Add(new PaletteMenuItem(L.T("Add .ics Feed", "添加 .ics 日历订阅"), "\uE71B", OpenAddFeedScreen));
-            items.Add(new PaletteMenuItem(L.T("Refresh Feeds", "刷新日历订阅"), "\uE72C", RefreshFeeds)
-            {
-                Shortcut = new Chord(VirtualKey.R, Control: true),
-            });
-
-            if (IsLocalEvent(ev))
-            {
-                items.Add(new PaletteMenuItem(
-                    L.T("Delete Local Event", "删除本地日程"),
-                    "\uE74D",
-                    () => Guard(() => DeleteLocalEvent(ev)))
-                {
-                    Shortcut = new Chord(VirtualKey.Delete, Control: true),
-                    IsDestructive = true,
-                    StartsSection = true,
-                });
-            }
-
-            return items;
         }
 
         items.Add(new PaletteMenuItem(L.CreateEvent, "\uE710", OpenCreateEvent)
         {
             Shortcut = new Chord(VirtualKey.N, Control: true),
+            StartsSection = items.Count > 0,
         });
         items.Add(new PaletteMenuItem(L.T("Add .ics Feed", "添加 .ics 日历订阅"), "\uE71B", OpenAddFeedScreen));
         items.Add(new PaletteMenuItem(L.T("Refresh Feeds", "刷新日历订阅"), "\uE72C", RefreshFeeds)
         {
             Shortcut = new Chord(VirtualKey.R, Control: true),
         });
+
+        if (ev is not null && IsLocalEvent(ev))
+        {
+            items.Add(new PaletteMenuItem(
+                L.T("Delete Local Event", "删除本地日程"),
+                "\uE74D",
+                () => _host.Guard(() => DeleteLocalEvent(ev)))
+            {
+                Shortcut = new Chord(VirtualKey.Delete, Control: true),
+                IsDestructive = true,
+                StartsSection = true,
+            });
+        }
+
         return items;
     }
 
@@ -207,12 +194,20 @@ public sealed class ScheduleScreen : IPaletteScreen
     {
         if (selectedRow is not CustomRow { Tag: CalendarEvent ev })
         {
-            return BuildEmptyPreview(theme);
+            var feedsCount = _core.Calendar.GetFeeds().Count(f => f.IsEnabled);
+            var hint = feedsCount > 0
+                ? L.T(
+                    $"Select an event to preview\n{feedsCount} active .ics feed(s) · Ctrl+P to switch range · Ctrl+N for new event",
+                    $"选择一个日程查看详情\n已订阅 {feedsCount} 个 .ics 日历 · Ctrl+P 切换范围 · Ctrl+N 新建日程")
+                : L.T(
+                    "Select an event to preview\nCtrl+P to switch range · Ctrl+N to create event · Ctrl+K to add .ics feed",
+                    "选择一个日程查看详情\nCtrl+P 切换范围 · Ctrl+N 新建日程 · Ctrl+K 添加 .ics 订阅");
+            return PreviewUi.BuildEmptyPreview(hint, theme);
         }
 
         var nowUtc = DateTimeOffset.UtcNow;
         var isLive = !ev.IsCancelled && !ev.IsAllDay && ev.StartUtc <= nowUtc && ev.EndUtc > nowUtc;
-        var joinWindow = Math.Clamp(_core.Settings.Calendar.JoinWindowMinutes, 1, 30);
+        var joinWindow = CalendarSyncService.ResolveJoinWindowMinutes(_core);
         var isStartingSoon = !ev.IsCancelled && !ev.IsAllDay && ev.StartUtc > nowUtc && ev.StartUtc <= nowUtc.AddMinutes(joinWindow);
         var isLocal = IsLocalEvent(ev);
 
@@ -293,8 +288,8 @@ public sealed class ScheduleScreen : IPaletteScreen
             Foreground = theme.TextSecondary,
             Margin = new Thickness(0, 0, 0, 4),
         });
-        infoSection.Children.Add(CreateInfoRow(L.T("Calendar", "日历"), ev.CalendarName, theme));
-        infoSection.Children.Add(CreateInfoRow(
+        infoSection.Children.Add(PreviewUi.MakeInfoRow(L.T("Calendar", "日历"), ev.CalendarName, theme));
+        infoSection.Children.Add(PreviewUi.MakeInfoRow(
             L.T("Source", "来源"),
             isLocal ? L.T("Winstinct Local Calendar", "Winstinct 本地日程") : L.T("Subscribed .ics Feed", ".ics 日历订阅"),
             theme));
@@ -334,11 +329,16 @@ public sealed class ScheduleScreen : IPaletteScreen
         _core.SettingsChanged += OnSettingsChanged;
     }
 
+    private void RefreshRows()
+    {
+        Rows = BuildRows(_query);
+        RowsChanged?.Invoke();
+    }
+
     private void OnEventsChanged()
     {
         if (!_subscribed) return;
-        Rows = BuildRows(_query);
-        RowsChanged?.Invoke();
+        RefreshRows();
     }
 
     private void OnSettingsChanged(SettingsDiff diff)
@@ -347,8 +347,7 @@ public sealed class ScheduleScreen : IPaletteScreen
         Dispatcher.UIThread.Post(() =>
         {
             if (!_subscribed) return;
-            Rows = BuildRows(_query);
-            RowsChanged?.Invoke();
+            RefreshRows();
         });
     }
 
@@ -416,14 +415,8 @@ public sealed class ScheduleScreen : IPaletteScreen
             return _syncService.GetEventsForSpan(_span, nowUtc);
         }
 
-        var days = _span switch
-        {
-            CalendarSpan.Today => 1,
-            CalendarSpan.TwoDays => 2,
-            CalendarSpan.SevenDays => 7,
-            _ => 2,
-        };
-        return _core.Calendar.GetCombinedLocalEvents(nowUtc.AddDays(-1), nowUtc.AddDays(days + 1), TimeZoneInfo.Local);
+        var (windowStart, windowEnd) = CalendarSyncService.GetSpanWindow(_span, nowUtc);
+        return _core.Calendar.GetCombinedLocalEvents(windowStart, windowEnd, TimeZoneInfo.Local);
     }
 
     private static CustomRow CreateEventRow(CalendarEvent ev, DateOnly groupDate)
@@ -485,22 +478,12 @@ public sealed class ScheduleScreen : IPaletteScreen
 
     private void OpenCreateEvent()
     {
-        var screen = new CreateEventScreen(_core, _host, _ =>
-        {
-            Rows = BuildRows(_query);
-            RowsChanged?.Invoke();
-        });
-        _host.PushScreen(screen);
+        _host.PushScreen(new CreateEventScreen(_core, _host, _ => RefreshRows()));
     }
 
     private void OpenAddFeedScreen()
     {
-        var screen = new AddCalendarFeedScreen(_core, _host, _syncService, () =>
-        {
-            Rows = BuildRows(_query);
-            RowsChanged?.Invoke();
-        });
-        _host.PushScreen(screen);
+        _host.PushScreen(new AddCalendarFeedScreen(_core, _host, _syncService, RefreshRows));
     }
 
     private void RefreshFeeds()
@@ -525,8 +508,7 @@ public sealed class ScheduleScreen : IPaletteScreen
             Dispatcher.UIThread.Post(() =>
             {
                 if (!_subscribed) return;
-                Rows = BuildRows(_query);
-                RowsChanged?.Invoke();
+                RefreshRows();
                 var totalFeeds = _core.Calendar.GetFeeds().Count(f => f.IsEnabled);
                 _host.ShowNotice(refreshed > 0
                     ? L.T($"Refreshed {refreshed} remote feed(s)", $"已刷新 {refreshed} 个远程日历订阅")
@@ -559,69 +541,6 @@ public sealed class ScheduleScreen : IPaletteScreen
     private bool IsLocalEvent(CalendarEvent ev) =>
         _syncService?.IsLocalEvent(ev.Id) ?? (_core.Calendar.GetEventById(ev.Id) is not null);
 
-    private void Guard(Action action)
-    {
-        try { action(); }
-        catch (Exception ex) { _host.ShowNotice(ex.Message, isError: true); }
-    }
-
-    private Control BuildEmptyPreview(PaletteTheme theme)
-    {
-        var feedsCount = _core.Calendar.GetFeeds().Count(f => f.IsEnabled);
-        var panel = new StackPanel
-        {
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Spacing = 10,
-            Margin = new Thickness(24),
-        };
-        panel.Children.Add(new TextBlock
-        {
-            Text = "\uE787",
-            FontFamily = GlyphFont,
-            FontSize = 30,
-            Foreground = theme.TextTertiary,
-            HorizontalAlignment = HorizontalAlignment.Center,
-        });
-        panel.Children.Add(new TextBlock
-        {
-            Text = L.T("Select an event to preview", "选择一个日程查看详情"),
-            FontSize = 13.5,
-            FontWeight = FontWeight.Medium,
-            Foreground = theme.TextSecondary,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            TextAlignment = TextAlignment.Center,
-        });
-        panel.Children.Add(new TextBlock
-        {
-            Text = feedsCount > 0
-                ? L.T(
-                    $"{feedsCount} active .ics feed(s) · Ctrl+P to switch range · Ctrl+N for new event",
-                    $"已订阅 {feedsCount} 个 .ics 日历 · Ctrl+P 切换范围 · Ctrl+N 新建日程")
-                : L.T(
-                    "Ctrl+P to switch range · Ctrl+N to create event · Ctrl+K to add .ics feed",
-                    "Ctrl+P 切换范围 · Ctrl+N 新建日程 · Ctrl+K 添加 .ics 订阅"),
-            FontSize = 11.5,
-            Foreground = theme.TextTertiary,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            TextAlignment = TextAlignment.Center,
-            TextWrapping = TextWrapping.Wrap,
-        });
-
-        var actionsRow = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, 4, 0, 0),
-        };
-        actionsRow.Children.Add(CreateActionPillButton(L.CreateEvent, "\uE710", theme, OpenCreateEvent, accentTint: IconTint.Blue));
-        actionsRow.Children.Add(CreateActionPillButton(L.T("Add .ics Feed", "添加 .ics 订阅"), "\uE71B", theme, OpenAddFeedScreen, accentTint: null));
-        panel.Children.Add(actionsRow);
-
-        return panel;
-    }
-
     private static Border BuildTimeCard(CalendarEvent ev, PaletteTheme theme)
     {
         var localStart = ev.StartUtc.ToLocalTime();
@@ -644,7 +563,7 @@ public sealed class ScheduleScreen : IPaletteScreen
             Child = new TextBlock
             {
                 Text = "\uE823",
-                FontFamily = GlyphFont,
+                FontFamily = PaletteTheme.GlyphFont,
                 FontSize = 13.5,
                 Foreground = theme.TextPrimary,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -655,7 +574,7 @@ public sealed class ScheduleScreen : IPaletteScreen
 
         var textStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         var dateLine = L.IsChinese
-            ? localStart.ToString("yyyy年M月d日 dddd", CultureInfo.GetCultureInfo("zh-CN"))
+            ? localStart.ToString("yyyy年M月d日 dddd", ZhCn)
             : localStart.ToString("dddd, MMM d, yyyy", CultureInfo.InvariantCulture);
         textStack.Children.Add(new TextBlock
         {
@@ -739,7 +658,7 @@ public sealed class ScheduleScreen : IPaletteScreen
                     new TextBlock
                     {
                         Text = "\uE717",
-                        FontFamily = GlyphFont,
+                        FontFamily = PaletteTheme.GlyphFont,
                         FontSize = 11.5,
                         Foreground = new SolidColorBrush(theme.IsDark ? top : bottom),
                         VerticalAlignment = VerticalAlignment.Center,
@@ -768,26 +687,29 @@ public sealed class ScheduleScreen : IPaletteScreen
         }
         topRow.Children.Add(badgeStack);
 
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         var copyBtn = new Button
         {
             Content = new TextBlock
             {
                 Text = "\uE8C8",
-                FontFamily = GlyphFont,
+                FontFamily = PaletteTheme.GlyphFont,
                 FontSize = 12,
                 Foreground = theme.TextPrimary,
+                VerticalAlignment = VerticalAlignment.Center,
             },
-            Padding = new Thickness(8, 5),
+            Height = 28,
+            Padding = new Thickness(8, 0),
             CornerRadius = new CornerRadius(8),
             Background = theme.ControlSurface,
             BorderBrush = theme.CardStroke,
             BorderThickness = new Thickness(1),
+            VerticalContentAlignment = VerticalAlignment.Center,
             Cursor = new Cursor(StandardCursorType.Hand),
             Focusable = false,
         };
         ToolTip.SetTip(copyBtn, L.T("Copy Meeting Link (Ctrl+C)", "复制会议链接 (Ctrl+C)"));
-        copyBtn.Click += (_, _) => Guard(() => CopyMeetingLink(ev));
+        copyBtn.Click += (_, _) => _host.Guard(() => CopyMeetingLink(ev));
 
         var joinBtn = new Button
         {
@@ -795,12 +717,13 @@ public sealed class ScheduleScreen : IPaletteScreen
             {
                 Orientation = Orientation.Horizontal,
                 Spacing = 5,
+                VerticalAlignment = VerticalAlignment.Center,
                 Children =
                 {
                     new TextBlock
                     {
                         Text = "\uE717",
-                        FontFamily = GlyphFont,
+                        FontFamily = PaletteTheme.GlyphFont,
                         FontSize = 11.5,
                         Foreground = Brushes.White,
                         VerticalAlignment = VerticalAlignment.Center,
@@ -815,19 +738,17 @@ public sealed class ScheduleScreen : IPaletteScreen
                     },
                 },
             },
-            Padding = new Thickness(11, 5),
+            Height = 28,
+            Padding = new Thickness(11, 0),
             CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(0),
+            BorderThickness = new Thickness(1),
+            BorderBrush = PaletteTheme.Transparent,
+            VerticalContentAlignment = VerticalAlignment.Center,
             Cursor = new Cursor(StandardCursorType.Hand),
             Focusable = false,
-            Background = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-                GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-            },
+            Background = PaletteTheme.TileBrush(tint),
         };
-        joinBtn.Click += (_, _) => Guard(() => JoinEvent(ev));
+        joinBtn.Click += (_, _) => _host.Guard(() => JoinEvent(ev));
 
         buttons.Children.Add(copyBtn);
         buttons.Children.Add(joinBtn);
@@ -838,7 +759,7 @@ public sealed class ScheduleScreen : IPaletteScreen
         var urlBlock = new SelectableTextBlock
         {
             Text = link.Url,
-            FontFamily = MonoFont,
+            FontFamily = PaletteTheme.MonoFont,
             FontSize = 11,
             Foreground = theme.TextSecondary,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -866,7 +787,7 @@ public sealed class ScheduleScreen : IPaletteScreen
         grid.Children.Add(new TextBlock
         {
             Text = "\uE707",
-            FontFamily = GlyphFont,
+            FontFamily = PaletteTheme.GlyphFont,
             FontSize = 13,
             Foreground = theme.TextSecondary,
             VerticalAlignment = VerticalAlignment.Top,
@@ -907,43 +828,34 @@ public sealed class ScheduleScreen : IPaletteScreen
 
         var wrap = new WrapPanel { Orientation = Orientation.Horizontal };
         const int maxVisible = 16;
+
+        Border CreateChip(string text, IBrush foreground) => new()
+        {
+            CornerRadius = new CornerRadius(7),
+            Background = theme.ControlSurface,
+            BorderBrush = theme.CardStroke,
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(8, 3),
+            Margin = new Thickness(0, 0, 6, 4),
+            Child = new TextBlock
+            {
+                Text = text,
+                FontSize = 11.5,
+                Foreground = foreground,
+            },
+        };
+
         var count = Math.Min(attendees.Count, maxVisible);
         for (var i = 0; i < count; i++)
         {
-            wrap.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(7),
-                Background = theme.ControlSurface,
-                BorderBrush = theme.CardStroke,
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(8, 3),
-                Margin = new Thickness(0, 0, 6, 4),
-                Child = new TextBlock
-                {
-                    Text = attendees[i],
-                    FontSize = 11.5,
-                    Foreground = theme.TextPrimary,
-                },
-            });
+            wrap.Children.Add(CreateChip(attendees[i], theme.TextPrimary));
         }
 
         if (attendees.Count > maxVisible)
         {
-            wrap.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(7),
-                Background = theme.ControlSurface,
-                BorderBrush = theme.CardStroke,
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(8, 3),
-                Margin = new Thickness(0, 0, 6, 4),
-                Child = new TextBlock
-                {
-                    Text = L.T($"+{attendees.Count - maxVisible} more", $"另有 {attendees.Count - maxVisible} 人"),
-                    FontSize = 11.5,
-                    Foreground = theme.TextSecondary,
-                },
-            });
+            wrap.Children.Add(CreateChip(
+                L.T($"+{attendees.Count - maxVisible} more", $"另有 {attendees.Count - maxVisible} 人"),
+                theme.TextSecondary));
         }
 
         section.Children.Add(wrap);
@@ -1058,85 +970,6 @@ public sealed class ScheduleScreen : IPaletteScreen
         };
     }
 
-    private static Button CreateActionPillButton(string label, string glyph, PaletteTheme theme, Action onClick, IconTint? accentTint)
-    {
-        IBrush bg = theme.ControlSurface;
-        IBrush border = theme.CardStroke;
-        IBrush fg = theme.TextPrimary;
-
-        if (accentTint is { } tint)
-        {
-            var (top, bottom) = PaletteTheme.TileFill(tint);
-            bg = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-                GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-            };
-            border = Brushes.Transparent;
-            fg = Brushes.White;
-        }
-
-        var btn = new Button
-        {
-            Content = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 5,
-                Children =
-                {
-                    new TextBlock { Text = glyph, FontFamily = GlyphFont, FontSize = 11.5, Foreground = fg, VerticalAlignment = VerticalAlignment.Center },
-                    new TextBlock { Text = label, FontSize = 12, FontWeight = FontWeight.Medium, Foreground = fg, VerticalAlignment = VerticalAlignment.Center },
-                },
-            },
-            Background = bg,
-            BorderBrush = border,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(10, 5),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Focusable = false,
-        };
-        btn.Click += (_, _) => onClick();
-        return btn;
-    }
-
-    private static Border CreateInfoRow(string label, string value, PaletteTheme theme)
-    {
-        var grid = new Grid { ColumnSpacing = 12 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-        grid.Children.Add(new TextBlock
-        {
-            Text = label,
-            FontSize = 12.5,
-            Foreground = theme.TextSecondary,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-
-        var valueBlock = new SelectableTextBlock
-        {
-            Text = value,
-            FontSize = 12.5,
-            Foreground = theme.TextPrimary,
-            TextAlignment = TextAlignment.Right,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        ToolTip.SetTip(valueBlock, value);
-        Grid.SetColumn(valueBlock, 1);
-        grid.Children.Add(valueBlock);
-
-        return new Border
-        {
-            Padding = new Thickness(0, 6, 0, 6),
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            BorderBrush = theme.Separator,
-            Child = grid,
-        };
-    }
-
     internal static IconTint ProviderTint(MeetingProvider provider) => provider switch
     {
         MeetingProvider.Zoom => IconTint.Blue,
@@ -1192,17 +1025,17 @@ public sealed class ScheduleScreen : IPaletteScreen
         if (date == today)
         {
             return L.IsChinese
-                ? $"今天 · {date.ToString("M月d日 ddd", CultureInfo.GetCultureInfo("zh-CN"))}"
+                ? $"今天 · {date.ToString("M月d日 ddd", ZhCn)}"
                 : $"Today · {date.ToString("ddd, MMM d", CultureInfo.InvariantCulture)}";
         }
         if (date == today.AddDays(1))
         {
             return L.IsChinese
-                ? $"明天 · {date.ToString("M月d日 ddd", CultureInfo.GetCultureInfo("zh-CN"))}"
+                ? $"明天 · {date.ToString("M月d日 ddd", ZhCn)}"
                 : $"Tomorrow · {date.ToString("ddd, MMM d", CultureInfo.InvariantCulture)}";
         }
         return L.IsChinese
-            ? date.ToString("M月d日 dddd", CultureInfo.GetCultureInfo("zh-CN"))
+            ? date.ToString("M月d日 dddd", ZhCn)
             : date.ToString("dddd, MMM d", CultureInfo.InvariantCulture);
     }
 
@@ -1237,13 +1070,40 @@ public sealed class ScheduleScreen : IPaletteScreen
             : L.T($"{hours}h {mins}m", $"{hours} 小时 {mins} 分");
     }
 
-    private static Color ParseColorHex(string? hex)
+    internal static Color ParseColorHex(string? hex)
     {
         if (!string.IsNullOrWhiteSpace(hex) && Color.TryParse(hex.Trim(), out var parsed))
         {
             return parsed;
         }
         return Color.FromRgb(0x3B, 0x82, 0xF6);
+    }
+
+    internal static TextBlock CreateFieldLabel(string text) => new()
+    {
+        Text = text,
+        FontSize = 12,
+        FontWeight = FontWeight.SemiBold,
+    };
+
+    internal static TextBox CreateInputBox(string initial, string placeholder, bool monospace = false, double? fontSize = null) => new()
+    {
+        Text = initial,
+        PlaceholderText = placeholder,
+        FontFamily = monospace ? PaletteTheme.MonoFont : FontFamily.Default,
+        FontSize = fontSize ?? (monospace ? 13 : 13.5),
+        Padding = new Thickness(10, 6),
+        CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
+        BorderThickness = new Thickness(1),
+    };
+
+    internal static void StyleTextBox(TextBox box, PaletteTheme theme)
+    {
+        box.Background = theme.ControlSurface;
+        box.BorderBrush = theme.CardStroke;
+        box.Foreground = theme.TextPrimary;
+        box.CaretBrush = theme.TextPrimary;
+        box.PlaceholderForeground = theme.TextTertiary;
     }
 
     private static string TruncateWidth(string raw, int maxUnits)
@@ -1269,13 +1129,11 @@ public sealed class ScheduleScreen : IPaletteScreen
 }
 
 /// <summary>
-/// Clean Liquid Glass in-palette screen for subscribing to remote (<c>https://</c> / <c>webcal://</c>)
+/// In-palette screen for subscribing to remote (<c>https://</c> / <c>webcal://</c>)
 /// or local <c>.ics</c> calendar feeds and managing existing subscriptions.
 /// </summary>
 internal sealed class AddCalendarFeedScreen : IPaletteScreen
 {
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
     private static readonly string[] ColorPalette = ["#3B82F6", "#10B981", "#F59E0B", "#EC4899", "#8B5CF6", "#06B6D4"];
 
     private readonly AppCore _core;
@@ -1286,14 +1144,11 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
     private readonly ScrollViewer _body;
     private readonly TextBlock _headerTitle;
     private readonly TextBlock _headerHint;
-    private readonly TextBlock _nameLabel;
+    private readonly List<TextBlock> _sectionLabels = [];
     private readonly TextBox _nameBox;
-    private readonly TextBlock _sourceLabel;
     private readonly TextBox _sourceBox;
     private readonly Button _browseButton;
-    private readonly TextBlock _colorLabel;
     private readonly List<(Button Btn, string Hex)> _colorButtons = [];
-    private readonly TextBlock _feedsHeader;
     private readonly StackPanel _feedsList;
     private readonly TextBlock _errorText;
     private readonly Button _cancelButton;
@@ -1303,9 +1158,7 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
     private PaletteTheme _theme;
 
     public string Placeholder => string.Empty;
-    public bool IsRoot => false;
     public bool ShowSearchBox => false;
-    public bool UsesSplitPane => false;
     public IReadOnlyList<Row> Rows => [];
     public Control? CustomBody => _body;
     public string? CustomPrimaryTitle => L.T("Add Feed", "添加订阅");
@@ -1358,46 +1211,36 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
         topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var nameStack = new StackPanel { Spacing = 4 };
-        _nameLabel = new TextBlock { Text = L.T("Calendar Name", "日历名称"), FontSize = 12, FontWeight = FontWeight.SemiBold };
-        _nameBox = new TextBox
-        {
-            PlaceholderText = L.T("e.g. Work Calendar", "例如：工作日历"),
-            FontSize = 13.5,
-            Padding = new Thickness(10, 6),
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(1),
-        };
+        _nameBox = ScheduleScreen.CreateInputBox(string.Empty, L.T("e.g. Work Calendar", "例如：工作日历"));
         _nameBox.TextChanged += (_, _) => ClearError();
-        nameStack.Children.Add(_nameLabel);
+        nameStack.Children.Add(AddSectionLabel(L.T("Calendar Name", "日历名称")));
         nameStack.Children.Add(_nameBox);
         topRow.Children.Add(nameStack);
 
         var colorStack = new StackPanel { Spacing = 4 };
-        _colorLabel = new TextBlock { Text = L.T("Color", "颜色"), FontSize = 12, FontWeight = FontWeight.SemiBold };
         var colorRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center, Height = 32 };
         foreach (var hex in ColorPalette)
         {
-            var capturedHex = hex;
             var btn = new Button
             {
                 Width = 22,
                 Height = 22,
                 Padding = new Thickness(0),
                 CornerRadius = new CornerRadius(11),
-                Background = new SolidColorBrush(Color.Parse(capturedHex)),
+                Background = new SolidColorBrush(Color.Parse(hex)),
                 BorderThickness = new Thickness(2),
                 Cursor = new Cursor(StandardCursorType.Hand),
                 Focusable = false,
             };
             btn.Click += (_, _) =>
             {
-                _selectedColor = capturedHex;
+                _selectedColor = hex;
                 UpdateColorSelection();
             };
-            _colorButtons.Add((btn, capturedHex));
+            _colorButtons.Add((btn, hex));
             colorRow.Children.Add(btn);
         }
-        colorStack.Children.Add(_colorLabel);
+        colorStack.Children.Add(AddSectionLabel(L.T("Color", "颜色")));
         colorStack.Children.Add(colorRow);
         Grid.SetColumn(colorStack, 1);
         topRow.Children.Add(colorStack);
@@ -1405,20 +1248,15 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
 
         // Source URL or file path + Browse button
         var sourceStack = new StackPanel { Spacing = 4 };
-        _sourceLabel = new TextBlock { Text = L.T(".ics Feed URL or Local File Path", ".ics 订阅地址或本地文件路径"), FontSize = 12, FontWeight = FontWeight.SemiBold };
         var sourceRow = new Grid { ColumnSpacing = 8 };
         sourceRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         sourceRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        _sourceBox = new TextBox
-        {
-            PlaceholderText = L.T("https://calendar.example.com/feed.ics or C:\\path\\calendar.ics", "https://…/feed.ics 或本地 .ics 文件路径"),
-            FontFamily = MonoFont,
-            FontSize = 12.5,
-            Padding = new Thickness(10, 6),
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(1),
-        };
+        _sourceBox = ScheduleScreen.CreateInputBox(
+            string.Empty,
+            L.T("https://calendar.example.com/feed.ics or C:\\path\\calendar.ics", "https://…/feed.ics 或本地 .ics 文件路径"),
+            monospace: true,
+            fontSize: 12.5);
         _sourceBox.TextChanged += (_, _) => ClearError();
         sourceRow.Children.Add(_sourceBox);
 
@@ -1435,20 +1273,14 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
         Grid.SetColumn(_browseButton, 1);
         sourceRow.Children.Add(_browseButton);
 
-        sourceStack.Children.Add(_sourceLabel);
+        sourceStack.Children.Add(AddSectionLabel(L.T(".ics Feed URL or Local File Path", ".ics 订阅地址或本地文件路径")));
         sourceStack.Children.Add(sourceRow);
         root.Children.Add(sourceStack);
 
         // Existing feeds list
         var feedsSection = new StackPanel { Spacing = 6 };
-        _feedsHeader = new TextBlock
-        {
-            Text = L.T("Subscribed Feeds", "已订阅的日历"),
-            FontSize = 12,
-            FontWeight = FontWeight.SemiBold,
-        };
         _feedsList = new StackPanel { Spacing = 5 };
-        feedsSection.Children.Add(_feedsHeader);
+        feedsSection.Children.Add(AddSectionLabel(L.T("Subscribed Feeds", "已订阅的日历")));
         feedsSection.Children.Add(_feedsList);
         root.Children.Add(feedsSection);
 
@@ -1480,7 +1312,8 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
             FontWeight = FontWeight.SemiBold,
             Foreground = Brushes.White,
             CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(0),
+            BorderThickness = new Thickness(1),
+            BorderBrush = PaletteTheme.Transparent,
             Cursor = new Cursor(StandardCursorType.Hand),
         };
         _addButton.Click += (_, _) => AddFeed();
@@ -1577,9 +1410,7 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
             return;
         }
 
-        var isRemote = source.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-            || source.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-            || source.StartsWith("webcal://", StringComparison.OrdinalIgnoreCase);
+        var isRemote = CalendarSyncService.IsRemoteFeedUrl(source);
 
         if (!isRemote && !File.Exists(source))
         {
@@ -1592,7 +1423,7 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
         if (name.Length == 0)
         {
             name = isRemote
-                ? (Uri.TryCreate(source.Replace("webcal://", "https://", StringComparison.OrdinalIgnoreCase), UriKind.Absolute, out var uri) ? uri.Host : "Calendar")
+                ? (Uri.TryCreate(CalendarSyncService.NormalizeFeedUrl(source), UriKind.Absolute, out var uri) ? uri.Host : "Calendar")
                 : Path.GetFileNameWithoutExtension(source);
         }
 
@@ -1635,7 +1466,6 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
 
         foreach (var feed in feeds)
         {
-            var captured = feed;
             var rowGrid = new Grid { ColumnSpacing = 8 };
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -1645,14 +1475,14 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
             {
                 Width = 9,
                 Height = 9,
-                Fill = new SolidColorBrush(Color.TryParse(captured.ColorHex, out var c) ? c : Color.FromRgb(0x3B, 0x82, 0xF6)),
+                Fill = new SolidColorBrush(ScheduleScreen.ParseColorHex(feed.ColorHex)),
                 VerticalAlignment = VerticalAlignment.Center,
             });
 
             var infoStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
             infoStack.Children.Add(new TextBlock
             {
-                Text = captured.Name,
+                Text = feed.Name,
                 FontSize = 12.5,
                 FontWeight = FontWeight.Medium,
                 Foreground = _theme.TextPrimary,
@@ -1660,8 +1490,8 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
             });
             infoStack.Children.Add(new TextBlock
             {
-                Text = captured.Source,
-                FontFamily = MonoFont,
+                Text = feed.Source,
+                FontFamily = PaletteTheme.MonoFont,
                 FontSize = 11,
                 Foreground = _theme.TextTertiary,
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -1674,7 +1504,7 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
                 Content = new TextBlock
                 {
                     Text = "\uE74D",
-                    FontFamily = GlyphFont,
+                    FontFamily = PaletteTheme.GlyphFont,
                     FontSize = 12,
                     Foreground = _theme.Destructive,
                 },
@@ -1688,12 +1518,12 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
             ToolTip.SetTip(removeBtn, L.T("Remove Feed", "移除订阅"));
             removeBtn.Click += (_, _) =>
             {
-                if (_core.Calendar.RemoveFeed(captured.Id))
+                if (_core.Calendar.RemoveFeed(feed.Id))
                 {
                     RebuildFeedsList();
                     _onUpdated?.Invoke();
                     _syncService?.NotifyEventsChanged();
-                    _host.ShowNotice(L.T($"Removed “{captured.Name}”", $"已移除“{captured.Name}”"));
+                    _host.ShowNotice(L.T($"Removed “{feed.Name}”", $"已移除“{feed.Name}”"));
                 }
             };
             Grid.SetColumn(removeBtn, 2);
@@ -1743,18 +1573,25 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
         }
     }
 
+    private TextBlock AddSectionLabel(string text)
+    {
+        var label = ScheduleScreen.CreateFieldLabel(text);
+        _sectionLabels.Add(label);
+        return label;
+    }
+
     private void ApplyTheme(PaletteTheme theme)
     {
         _headerTitle.Foreground = theme.TextPrimary;
         _headerHint.Foreground = theme.TextTertiary;
-        _nameLabel.Foreground = theme.TextSecondary;
-        _colorLabel.Foreground = theme.TextSecondary;
-        _sourceLabel.Foreground = theme.TextSecondary;
-        _feedsHeader.Foreground = theme.TextSecondary;
+        foreach (var label in _sectionLabels)
+        {
+            label.Foreground = theme.TextSecondary;
+        }
         _errorText.Foreground = theme.Destructive;
 
-        StyleTextBox(_nameBox, theme);
-        StyleTextBox(_sourceBox, theme);
+        ScheduleScreen.StyleTextBox(_nameBox, theme);
+        ScheduleScreen.StyleTextBox(_sourceBox, theme);
 
         _browseButton.Background = theme.ControlSurface;
         _browseButton.BorderBrush = theme.CardStroke;
@@ -1764,23 +1601,8 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
         _cancelButton.BorderBrush = theme.CardStroke;
         _cancelButton.Foreground = theme.TextPrimary;
 
-        var (top, bottom) = PaletteTheme.TileFill(IconTint.Blue);
-        _addButton.Background = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-            GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-        };
+        _addButton.Background = PaletteTheme.TileBrush(IconTint.Blue);
 
         UpdateColorSelection();
-    }
-
-    private static void StyleTextBox(TextBox box, PaletteTheme theme)
-    {
-        box.Background = theme.ControlSurface;
-        box.BorderBrush = theme.CardStroke;
-        box.Foreground = theme.TextPrimary;
-        box.CaretBrush = theme.TextPrimary;
-        box.PlaceholderForeground = theme.TextTertiary;
     }
 }

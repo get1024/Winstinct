@@ -87,7 +87,7 @@ public static class WidgetCatalog
         {
             var titleMatch = LauncherMatch.Match(queryText, new SearchText(info.DefaultTitle, transliterated: true));
             var descMatch = LauncherMatch.Match(queryText, new SearchText(info.Description, transliterated: true));
-            var best = Math.Max(titleMatch?.Value ?? int.MinValue, descMatch?.Score ?? int.MinValue);
+            var best = Math.Max(titleMatch?.Value ?? int.MinValue, descMatch?.Value ?? int.MinValue);
             if (best != int.MinValue)
             {
                 matches.Add((info, best));

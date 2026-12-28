@@ -31,9 +31,6 @@ public sealed class SilenceSplitState
     /// <summary>True while an active speech segment is open.</summary>
     public bool HasActiveSpeech => _hasSpeech;
 
-    /// <summary>Consecutive trailing silence samples accumulated since the last detected speech frame.</summary>
-    public int TrailingSilenceSampleCount => _trailingSilenceSamples;
-
     public SilenceSplitState(
         int sampleRateHz = AudioSpectrumAnalyzer.SampleRateHz,
         double speechThreshold = AudioSpectrumAnalyzer.DefaultSpeechThreshold,
@@ -177,7 +174,7 @@ public sealed class SilenceSplitState
 /// </summary>
 public static class TranscriptMerger
 {
-    private readonly record struct Token(string Normalized, int Start, int End, bool IsCjk);
+    private readonly record struct Token(string Normalized, int End);
 
     /// <summary>
     /// Merges <paramref name="incoming"/> onto <paramref name="existing"/>, deduplicating the longest
@@ -259,14 +256,13 @@ public static class TranscriptMerger
             var c = text[i];
             if (IsCjkCharacter(c))
             {
-                tokens.Add(new Token(char.ToLowerInvariant(c).ToString(), i, i + 1, IsCjk: true));
+                tokens.Add(new Token(char.ToLowerInvariant(c).ToString(), i + 1));
                 i++;
                 continue;
             }
 
             if (char.IsLetterOrDigit(c))
             {
-                var start = i;
                 var sb = new StringBuilder();
                 while (i < text.Length)
                 {
@@ -293,7 +289,7 @@ public static class TranscriptMerger
                     }
                 }
 
-                tokens.Add(new Token(sb.ToString(), start, i, IsCjk: false));
+                tokens.Add(new Token(sb.ToString(), i));
                 continue;
             }
 
@@ -303,7 +299,7 @@ public static class TranscriptMerger
         return tokens;
     }
 
-    internal static bool IsCjkCharacter(char c) =>
+    private static bool IsCjkCharacter(char c) =>
         (c >= '\u4E00' && c <= '\u9FFF')       // CJK Unified Ideographs
         || (c >= '\u3400' && c <= '\u4DBF')    // CJK Extension A
         || (c >= '\uF900' && c <= '\uFAFF')    // CJK Compatibility Ideographs
@@ -311,12 +307,12 @@ public static class TranscriptMerger
         || (c >= '\u30A0' && c <= '\u30FF')    // Katakana
         || (c >= '\uAC00' && c <= '\uD7AF');   // Hangul Syllables
 
-    internal static bool IsCjkPunctuation(char c) =>
+    private static bool IsCjkPunctuation(char c) =>
         c is '。' or '，' or '！' or '？' or '、' or '：' or '；'
             or '（' or '）' or '【' or '】' or '「' or '」' or '『' or '』'
             or '《' or '》' or '“' or '”' or '‘' or '’' or '—' or '…';
 
-    internal static bool IsAttachingPunctuation(char c) =>
+    private static bool IsAttachingPunctuation(char c) =>
         c is '.' or ',' or '!' or '?' or ';' or ':' or ')' or ']' or '}'
             or '。' or '，' or '！' or '？' or '、' or '：' or '；'
             or '）' or '】' or '」' or '』' or '》' or '”' or '’';
@@ -331,7 +327,7 @@ public static class TranscriptMerger
         return true;
     }
 
-    internal static bool IsOpeningDelimiter(char c) =>
+    private static bool IsOpeningDelimiter(char c) =>
         c is '(' or '[' or '{' or '<' or '/' or '\\' or '-'
             or '（' or '【' or '「' or '『' or '《' or '“' or '‘';
 }
@@ -350,17 +346,8 @@ public static class ContextualCapitalization
     public static string Format(string? text, char? precedingChar, bool adaptCapitalization = true)
     {
         if (string.IsNullOrWhiteSpace(text)) return string.Empty;
-        var trimmed = text.Trim();
-
         var isSentenceStart = precedingChar is null || IsSentenceBoundaryChar(precedingChar.Value);
-        var formatted = adaptCapitalization ? AdaptLeadingCase(trimmed, isSentenceStart) : trimmed;
-
-        if (precedingChar is { } prev && NeedsLeadingSpace(prev, formatted[0]))
-        {
-            return " " + formatted;
-        }
-
-        return formatted;
+        return FormatCore(text.Trim(), isSentenceStart, precedingChar, adaptCapitalization);
     }
 
     /// <summary>
@@ -372,11 +359,8 @@ public static class ContextualCapitalization
         if (string.IsNullOrWhiteSpace(text)) return string.Empty;
         if (string.IsNullOrEmpty(precedingContext))
         {
-            return Format(text, precedingChar: null, adaptCapitalization);
+            return FormatCore(text.Trim(), isSentenceStart: true, immediateChar: null, adaptCapitalization);
         }
-
-        var trimmed = text.Trim();
-        var immediateChar = precedingContext[^1];
 
         // Look past horizontal spaces/tabs to detect sentence boundaries such as ". ", "! ", "? ".
         var idx = precedingContext.Length - 1;
@@ -386,28 +370,19 @@ public static class ContextualCapitalization
         }
 
         var isSentenceStart = idx < 0 || IsSentenceBoundaryChar(precedingContext[idx]);
+        return FormatCore(text.Trim(), isSentenceStart, precedingContext[^1], adaptCapitalization);
+    }
+
+    private static string FormatCore(string trimmed, bool isSentenceStart, char? immediateChar, bool adaptCapitalization)
+    {
         var formatted = adaptCapitalization ? AdaptLeadingCase(trimmed, isSentenceStart) : trimmed;
-
-        if (NeedsLeadingSpace(immediateChar, formatted[0]))
-        {
-            return " " + formatted;
-        }
-
-        return formatted;
+        return immediateChar is { } prev && TranscriptMerger.NeedsSpaceBetween(prev, formatted[0])
+            ? " " + formatted
+            : formatted;
     }
 
     private static bool IsSentenceBoundaryChar(char c) =>
         c is '.' or '!' or '?' or '\n' or '\r' or '。' or '！' or '？' or '\u2026';
-
-    private static bool NeedsLeadingSpace(char precedingChar, char firstChar)
-    {
-        if (char.IsWhiteSpace(precedingChar)) return false;
-        if (TranscriptMerger.IsOpeningDelimiter(precedingChar)) return false;
-        if (TranscriptMerger.IsCjkPunctuation(precedingChar)) return false;
-        if (TranscriptMerger.IsAttachingPunctuation(firstChar)) return false;
-        if (TranscriptMerger.IsCjkCharacter(precedingChar) && TranscriptMerger.IsCjkCharacter(firstChar)) return false;
-        return true;
-    }
 
     private static string AdaptLeadingCase(string text, bool capitalize)
     {
@@ -416,21 +391,17 @@ public static class ContextualCapitalization
 
         if (capitalize)
         {
-            if (char.IsLower(first))
-            {
-                var upper = char.ToUpperInvariant(first);
-                return string.Concat(new ReadOnlySpan<char>(in upper), text.AsSpan(1));
-            }
-            return text;
+            return char.IsLower(first) ? ReplaceFirstChar(text, char.ToUpperInvariant(first)) : text;
         }
 
         // Mid-sentence continuation: lowercase unless acronym (e.g., "API", "JSON") or English pronoun "I" / "I'm".
-        if (!char.IsUpper(first)) return text;
-        if (ShouldPreserveUppercaseWord(text)) return text;
+        if (!char.IsUpper(first) || ShouldPreserveUppercaseWord(text)) return text;
 
-        var lower = char.ToLowerInvariant(first);
-        return string.Concat(new ReadOnlySpan<char>(in lower), text.AsSpan(1));
+        return ReplaceFirstChar(text, char.ToLowerInvariant(first));
     }
+
+    private static string ReplaceFirstChar(string text, char replacement) =>
+        string.Concat(new ReadOnlySpan<char>(in replacement), text.AsSpan(1));
 
     private static bool ShouldPreserveUppercaseWord(string text)
     {

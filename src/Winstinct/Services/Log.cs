@@ -13,7 +13,8 @@ public static class Log
             lock (Gate)
             {
                 var info = new FileInfo(PathName);
-                if (info.Exists && info.Length > 512 * 1024) info.Delete();
+                if (!info.Exists) Directory.CreateDirectory(AppPaths.Root);
+                else if (info.Length > 512 * 1024) info.Delete();
                 File.AppendAllText(PathName, $"{DateTime.Now:HH:mm:ss.fff} {message}{Environment.NewLine}");
             }
         }

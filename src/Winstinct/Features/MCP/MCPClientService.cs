@@ -1,10 +1,11 @@
 using System.Diagnostics;
 using System.Net.Http.Headers;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using Winstinct.Core;
 using Winstinct.Core.AI;
 using Winstinct.Core.MCP;
+using Winstinct.Native;
 using Winstinct.Services;
 
 namespace Winstinct.Features.MCP;
@@ -35,9 +36,10 @@ public sealed record MCPOAuthPendingFlow(
 /// </summary>
 public sealed class MCPClientService : IDisposable
 {
-    private const uint JobObjectExtendedLimitInformation = 9;
-    private const uint JobObjectLimitKillOnJobClose = 0x00002000;
+    private const string InitializedNotificationJson = """{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}""";
     private static readonly TimeSpan DefaultRpcTimeout = TimeSpan.FromSeconds(15);
+
+    internal static string AccessTokenVaultKey(string serverId) => $"mcp:{serverId}:accessToken";
 
     private readonly AppCore _core;
     private readonly HttpClient _http;
@@ -302,7 +304,7 @@ public sealed class MCPClientService : IDisposable
         }
 
         var accessToken = tokenEl.GetString()!.Trim();
-        SecretVault.Set($"mcp:{flow.ServerId}:accessToken", accessToken);
+        SecretVault.Set(AccessTokenVaultKey(flow.ServerId), accessToken);
         return accessToken;
     }
 
@@ -347,14 +349,17 @@ public sealed class MCPClientService : IDisposable
 
     private async Task<StdioSession> EnsureStdioSessionAsync(MCPServerConfig config, CancellationToken ct)
     {
+        StdioSession? stale = null;
         lock (_gate)
         {
-            if (_stdioSessions.TryGetValue(config.Id, out var existing) && existing.IsAlive)
+            if (_stdioSessions.TryGetValue(config.Id, out var existing))
             {
-                return existing;
+                if (existing.IsAlive) return existing;
+                _stdioSessions.Remove(config.Id);
+                stale = existing;
             }
-            _stdioSessions.Remove(config.Id);
         }
+        stale?.Dispose();
 
         var session = StdioSession.Start(config);
         try
@@ -367,7 +372,7 @@ public sealed class MCPClientService : IDisposable
                 throw new InvalidOperationException($"MCP initialize failed ({initResp.Error!.Code}): {initResp.Error.Message}");
             }
 
-            await session.SendNotificationAsync("""{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}""", ct)
+            await session.SendNotificationAsync(InitializedNotificationJson, ct)
                 .ConfigureAwait(false);
         }
         catch
@@ -376,6 +381,7 @@ public sealed class MCPClientService : IDisposable
             throw;
         }
 
+        StdioSession? replaced = null;
         lock (_gate)
         {
             if (_disposed)
@@ -385,10 +391,11 @@ public sealed class MCPClientService : IDisposable
             }
             if (_stdioSessions.TryGetValue(config.Id, out var prev))
             {
-                prev.Dispose();
+                replaced = prev;
             }
             _stdioSessions[config.Id] = session;
         }
+        replaced?.Dispose();
         return session;
     }
 
@@ -397,11 +404,7 @@ public sealed class MCPClientService : IDisposable
         var reqId = Interlocked.Increment(ref _nextRequestId);
         var req = MCPProtocol.BuildToolsListRequest(reqId);
         var resp = await session.SendRequestAsync(reqId, req, ct).ConfigureAwait(false);
-        if (!resp.IsSuccess)
-        {
-            throw new InvalidOperationException($"MCP tools/list failed ({resp.Error!.Code}): {resp.Error.Message}");
-        }
-        return MCPProtocol.ParseToolsList(handle, resp.ResultJson ?? "{}");
+        return ParseToolsListResponse(resp, handle);
     }
 
     private async Task SendHttpInitializeAsync(MCPServerConfig config, string endpoint, CancellationToken ct)
@@ -417,7 +420,7 @@ public sealed class MCPClientService : IDisposable
         // Best-effort initialized notification for Streamable HTTP MCP servers.
         try
         {
-            using var notif = BuildHttpJsonRpcMessage(config, endpoint, """{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}""");
+            using var notif = BuildHttpJsonRpcMessage(config, endpoint, InitializedNotificationJson);
             using var _ = await _http.SendAsync(notif, ct).ConfigureAwait(false);
         }
         catch
@@ -435,6 +438,11 @@ public sealed class MCPClientService : IDisposable
         var reqId = Interlocked.Increment(ref _nextRequestId);
         var req = MCPProtocol.BuildToolsListRequest(reqId);
         var resp = await SendHttpRpcAsync(config, endpoint, reqId, req, ct).ConfigureAwait(false);
+        return ParseToolsListResponse(resp, handle);
+    }
+
+    private static IReadOnlyList<MCPToolDefinition> ParseToolsListResponse(MCPJsonRpcResponse resp, string handle)
+    {
         if (!resp.IsSuccess)
         {
             throw new InvalidOperationException($"MCP tools/list failed ({resp.Error!.Code}): {resp.Error.Message}");
@@ -480,7 +488,7 @@ public sealed class MCPClientService : IDisposable
         msg.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         msg.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
 
-        var token = SecretVault.Get($"mcp:{config.Id}:accessToken");
+        var token = SecretVault.Get(AccessTokenVaultKey(config.Id));
         if (!string.IsNullOrWhiteSpace(token))
         {
             msg.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -590,13 +598,13 @@ public sealed class MCPClientService : IDisposable
         private readonly Process _process;
         private readonly SemaphoreSlim _ioGate = new(1, 1);
         private IntPtr _jobHandle;
-        private bool _disposed;
+        private int _disposed;
 
         public bool IsAlive
         {
             get
             {
-                if (_disposed) return false;
+                if (Volatile.Read(ref _disposed) != 0) return false;
                 try { return !_process.HasExited; }
                 catch { return false; }
             }
@@ -615,7 +623,7 @@ public sealed class MCPClientService : IDisposable
                 throw new ArgumentException($"MCP stdio server '{config.Name}' is missing a command.");
             }
 
-            var resolved = ResolveCommand(config.Command.Trim());
+            var resolved = AppLauncher.ResolveExecutable(config.Command);
             var psi = new ProcessStartInfo
             {
                 FileName = resolved,
@@ -624,7 +632,7 @@ public sealed class MCPClientService : IDisposable
                 RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
-                StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+                StandardInputEncoding = FileSystemSafety.Utf8NoBom,
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8,
             };
@@ -649,13 +657,20 @@ public sealed class MCPClientService : IDisposable
             }
 
             var proc = new Process { StartInfo = psi };
-            if (!proc.Start())
+            try
+            {
+                if (!proc.Start())
+                {
+                    throw new InvalidOperationException($"Failed to start MCP stdio server '{config.Command}'.");
+                }
+            }
+            catch
             {
                 proc.Dispose();
-                throw new InvalidOperationException($"Failed to start MCP stdio server '{config.Command}'.");
+                throw;
             }
 
-            var job = AttachKillOnCloseJob(proc);
+            var job = Win32.AttachKillOnCloseJob(proc);
 
             // Drain stderr asynchronously so child processes never block on a full stderr pipe.
             _ = Task.Run(async () =>
@@ -681,7 +696,7 @@ public sealed class MCPClientService : IDisposable
             await _ioGate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                ObjectDisposedException.ThrowIf(_disposed, this);
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
                 await _process.StandardInput.WriteLineAsync(jsonLine.AsMemory(), ct).ConfigureAwait(false);
                 await _process.StandardInput.FlushAsync(ct).ConfigureAwait(false);
             }
@@ -700,7 +715,7 @@ public sealed class MCPClientService : IDisposable
             await _ioGate.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                ObjectDisposedException.ThrowIf(_disposed, this);
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
                 await _process.StandardInput.WriteLineAsync(jsonLine.AsMemory(), token).ConfigureAwait(false);
                 await _process.StandardInput.FlushAsync(token).ConfigureAwait(false);
 
@@ -743,14 +758,9 @@ public sealed class MCPClientService : IDisposable
 
         public void Dispose()
         {
-            if (_disposed) return;
-            _disposed = true;
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
-            var job = Interlocked.Exchange(ref _jobHandle, IntPtr.Zero);
-            if (job != IntPtr.Zero)
-            {
-                CloseHandle(job);
-            }
+            Win32.CloseJobHandle(Interlocked.Exchange(ref _jobHandle, IntPtr.Zero));
 
             try
             {
@@ -764,128 +774,5 @@ public sealed class MCPClientService : IDisposable
             try { _process.Dispose(); } catch { /* best-effort */ }
             try { _ioGate.Dispose(); } catch { /* best-effort */ }
         }
-
-        private static string ResolveCommand(string command)
-        {
-            var clean = command.Trim().Trim('"');
-            if (Path.IsPathRooted(clean) && File.Exists(clean)) return clean;
-
-            var pathEnv = Environment.GetEnvironmentVariable("PATH");
-            if (string.IsNullOrWhiteSpace(pathEnv)) return clean;
-
-            var hasExt = Path.HasExtension(clean);
-            string[] exts = hasExt ? [""] : [".exe", ".cmd", ".bat", ".com"];
-
-            foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-            {
-                var d = dir.Trim().Trim('"');
-                if (d.Length == 0) continue;
-                foreach (var ext in exts)
-                {
-                    try
-                    {
-                        var candidate = Path.Combine(d, clean + ext);
-                        if (File.Exists(candidate)) return candidate;
-                    }
-                    catch
-                    {
-                        // Skip malformed PATH entries.
-                    }
-                }
-            }
-            return clean;
-        }
     }
-
-    private static IntPtr AttachKillOnCloseJob(Process process)
-    {
-        var job = CreateJobObjectW(IntPtr.Zero, null);
-        if (job == IntPtr.Zero) return IntPtr.Zero;
-
-        var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-        {
-            BasicLimitInformation = new JOBOBJECT_BASIC_LIMIT_INFORMATION
-            {
-                LimitFlags = JobObjectLimitKillOnJobClose,
-            },
-        };
-
-        var size = (uint)Marshal.SizeOf<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>();
-        var ptr = Marshal.AllocHGlobal((int)size);
-        try
-        {
-            Marshal.StructureToPtr(info, ptr, fDeleteOld: false);
-            if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, ptr, size)
-                || !AssignProcessToJobObject(job, process.Handle))
-            {
-                CloseHandle(job);
-                return IntPtr.Zero;
-            }
-            return job;
-        }
-        catch
-        {
-            CloseHandle(job);
-            return IntPtr.Zero;
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(ptr);
-        }
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct JOBOBJECT_BASIC_LIMIT_INFORMATION
-    {
-        public long PerProcessUserTimeLimit;
-        public long PerJobUserTimeLimit;
-        public uint LimitFlags;
-        public UIntPtr MinimumWorkingSetSize;
-        public UIntPtr MaximumWorkingSetSize;
-        public uint ActiveProcessLimit;
-        public UIntPtr Affinity;
-        public uint PriorityClass;
-        public uint SchedulingClass;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct IO_COUNTERS
-    {
-        public ulong ReadOperationCount;
-        public ulong WriteOperationCount;
-        public ulong OtherOperationCount;
-        public ulong ReadTransferCount;
-        public ulong WriteTransferCount;
-        public ulong OtherTransferCount;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-    {
-        public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
-        public IO_COUNTERS IoInfo;
-        public UIntPtr ProcessMemoryLimit;
-        public UIntPtr JobMemoryLimit;
-        public UIntPtr PeakProcessMemoryUsed;
-        public UIntPtr PeakJobMemoryUsed;
-    }
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern IntPtr CreateJobObjectW(IntPtr lpJobAttributes, string? lpName);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetInformationJobObject(
-        IntPtr hJob,
-        uint jobObjectInfoClass,
-        IntPtr lpJobObjectInfo,
-        uint cbJobObjectInfoLength);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CloseHandle(IntPtr hObject);
 }

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Winstinct.Native;
 
 namespace Winstinct.Services;
@@ -65,37 +66,54 @@ public static class AppCatalog
     private static List<AppRecord> Scan()
     {
         var stopwatch = Stopwatch.StartNew();
-        var iidItem = Shell.IID_IShellItem;
-        Shell.SHCreateItemFromParsingName("shell:AppsFolder", IntPtr.Zero, ref iidItem, out var folderObject);
-        var folder = (Shell.IShellItem)folderObject;
-        var bhid = Shell.BHID_EnumItems;
-        var iidEnum = Shell.IID_IEnumShellItems;
-        folder.BindToHandler(IntPtr.Zero, ref bhid, ref iidEnum, out var enumObject);
-        var items = (Shell.IEnumShellItems)enumObject;
-
-        var records = new List<AppRecord>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        while (items.Next(1, out var child, out var fetched) == 0 && fetched == 1)
+        object? folderObject = null;
+        object? enumObject = null;
+        try
         {
-            var name = Shell.DisplayName(child, Shell.SIGDN.NORMALDISPLAY);
-            var parsing = Shell.DisplayName(child, Shell.SIGDN.PARENTRELATIVEPARSING);
-            if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(parsing)) continue;
-            string? target = null;
-            var packaged = false;
-            if (child is Shell.IShellItem2 item2)
-            {
-                target = Shell.StringProperty(item2, Shell.PKEY_Link_TargetParsingPath);
-                packaged = Shell.StringProperty(item2, Shell.PKEY_AppUserModel_PackageFullName) is { Length: > 0 };
-            }
-            target ??= LooksLikePath(parsing) ? parsing : null;
-            if (IsNoise(name, target, packaged)) continue;
-            if (!seen.Add(name + "|" + (target ?? parsing))) continue;
+            var iidItem = Shell.IID_IShellItem;
+            Shell.SHCreateItemFromParsingName("shell:AppsFolder", IntPtr.Zero, ref iidItem, out folderObject);
+            var folder = (Shell.IShellItem)folderObject;
+            var bhid = Shell.BHID_EnumItems;
+            var iidEnum = Shell.IID_IEnumShellItems;
+            folder.BindToHandler(IntPtr.Zero, ref bhid, ref iidEnum, out enumObject);
+            var items = (Shell.IEnumShellItems)enumObject;
 
-            var (alternates, keywords) = NamesFor(parsing, target, packaged);
-            records.Add(new AppRecord(name.Trim(), parsing, target, packaged, alternates, keywords));
+            var records = new List<AppRecord>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            while (items.Next(1, out var child, out var fetched) == 0 && fetched == 1)
+            {
+                try
+                {
+                    var name = Shell.DisplayName(child, Shell.SIGDN.NORMALDISPLAY);
+                    var parsing = Shell.DisplayName(child, Shell.SIGDN.PARENTRELATIVEPARSING);
+                    if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(parsing)) continue;
+                    string? target = null;
+                    var packaged = false;
+                    if (child is Shell.IShellItem2 item2)
+                    {
+                        target = Shell.StringProperty(item2, Shell.PKEY_Link_TargetParsingPath);
+                        packaged = Shell.StringProperty(item2, Shell.PKEY_AppUserModel_PackageFullName) is { Length: > 0 };
+                    }
+                    target ??= LooksLikePath(parsing) ? parsing : null;
+                    if (IsNoise(name, target, packaged)) continue;
+                    if (!seen.Add(name + "|" + (target ?? parsing))) continue;
+
+                    var (alternates, keywords) = NamesFor(parsing, target, packaged);
+                    records.Add(new AppRecord(name.Trim(), parsing, target, packaged, alternates, keywords));
+                }
+                finally
+                {
+                    if (child is not null) Marshal.ReleaseComObject(child);
+                }
+            }
+            Debug.WriteLine($"[AppCatalog] {records.Count} apps in {stopwatch.ElapsedMilliseconds} ms");
+            return records;
         }
-        Debug.WriteLine($"[AppCatalog] {records.Count} apps in {stopwatch.ElapsedMilliseconds} ms");
-        return records;
+        finally
+        {
+            if (enumObject is not null) Marshal.ReleaseComObject(enumObject);
+            if (folderObject is not null) Marshal.ReleaseComObject(folderObject);
+        }
     }
 
     private static (IReadOnlyList<string> Alternates, IReadOnlyList<string> Keywords) NamesFor(
@@ -161,8 +179,7 @@ public static class AppCatalog
             if (target.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return true;
             if (!packaged && extension.Length == 0 && Directory.Exists(target)) return true;
             var file = Path.GetFileName(target);
-            if (file.StartsWith("unins", StringComparison.OrdinalIgnoreCase)
-                || file.StartsWith("uninst", StringComparison.OrdinalIgnoreCase))
+            if (file.StartsWith("unins", StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }

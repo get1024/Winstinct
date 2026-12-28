@@ -58,16 +58,8 @@ public static class LegacyDataMigrator
     private const string LegacyArgEnvPrefix = "SPOTRIGHT_ARG_";
     private const string CurrentArgEnvPrefix = "WINSTINCT_ARG_";
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
-    };
+    private static readonly StringComparison PathComparison =
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     private static readonly JsonSerializerOptions CustomCommandJsonOptions = new()
     {
@@ -79,17 +71,6 @@ public static class LegacyDataMigrator
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
         Converters = { new JsonStringEnumConverter(allowIntegerValues: true) },
-    };
-
-    private static readonly JsonSerializerOptions QuicklinkJsonOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
     };
 
     private static readonly HashSet<string> SkippedTopLevelFiles = new(StringComparer.OrdinalIgnoreCase)
@@ -137,9 +118,8 @@ public static class LegacyDataMigrator
 
         var legacyFull = Path.GetFullPath(legacyRoot);
         var targetFull = Path.GetFullPath(targetRoot);
-        var pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-        if (string.Equals(TrimTrailingSep(legacyFull), TrimTrailingSep(targetFull), pathComparison))
+        if (string.Equals(TrimTrailingSep(legacyFull), TrimTrailingSep(targetFull), PathComparison))
         {
             return new LegacyMigrationResult(LegacyMigrationStatus.NotNeeded, legacyFull, targetFull, [], []);
         }
@@ -150,7 +130,7 @@ public static class LegacyDataMigrator
             return new LegacyMigrationResult(LegacyMigrationStatus.AlreadyMigrated, legacyFull, targetFull, [], []);
         }
 
-        if (!Directory.Exists(legacyFull) || IsReparsePoint(legacyFull))
+        if (!Directory.Exists(legacyFull) || FileSystemSafety.IsReparsePoint(legacyFull))
         {
             return new LegacyMigrationResult(LegacyMigrationStatus.NotNeeded, legacyFull, targetFull, [], []);
         }
@@ -167,7 +147,7 @@ public static class LegacyDataMigrator
         try
         {
             Directory.CreateDirectory(targetFull);
-            if (IsReparsePoint(targetFull))
+            if (FileSystemSafety.IsReparsePoint(targetFull))
             {
                 warnings.Add($"Target data directory '{targetFull}' is a reparse point; skipped migration.");
                 return new LegacyMigrationResult(LegacyMigrationStatus.PartialWithWarnings, legacyFull, targetFull, migrated, warnings);
@@ -238,7 +218,7 @@ public static class LegacyDataMigrator
     private static bool MigrateSettings(string legacyRoot, string targetRoot)
     {
         var legacyPath = Path.Combine(legacyRoot, "settings.json");
-        if (!File.Exists(legacyPath) || IsReparsePoint(legacyPath)) return false;
+        if (!File.Exists(legacyPath) || FileSystemSafety.IsReparsePoint(legacyPath)) return false;
 
         var legacyLoad = SettingsSerializer.LoadFromFile(legacyPath);
         if (legacyLoad.PreservedDocument is null) return false;
@@ -247,15 +227,8 @@ public static class LegacyDataMigrator
         var legacyPreserved = StripRewrittenKeysFromPreserved(legacyLoad.PreservedDocument);
         var targetPath = Path.Combine(targetRoot, "settings.json");
 
-        if (!File.Exists(targetPath))
-        {
-            var json = SettingsSerializer.Serialize(legacy, legacyPreserved);
-            AtomicFile.WriteAllText(targetPath, json);
-            return true;
-        }
-
-        var targetLoad = SettingsSerializer.LoadFromFile(targetPath);
-        if (targetLoad.PreservedDocument is null)
+        var targetLoad = File.Exists(targetPath) ? SettingsSerializer.LoadFromFile(targetPath) : null;
+        if (targetLoad?.PreservedDocument is null)
         {
             var json = SettingsSerializer.Serialize(legacy, legacyPreserved);
             AtomicFile.WriteAllText(targetPath, json);
@@ -279,18 +252,12 @@ public static class LegacyDataMigrator
         T Pick<T>(T defVal, T legVal, T curVal) =>
             EqualityComparer<T>.Default.Equals(curVal, defVal) ? legVal : curVal;
 
-        string PickString(string defVal, string legVal, string curVal) =>
-            string.Equals(curVal, defVal, StringComparison.Ordinal) ? legVal : curVal;
-
-        string? PickNullableString(string? defVal, string? legVal, string? curVal) =>
-            string.Equals(curVal, defVal, StringComparison.Ordinal) ? legVal : curVal;
-
         List<string> PickList(List<string> defVal, List<string> legVal, List<string> curVal) =>
             ListsEqual(curVal, defVal) ? [.. legVal] : [.. curVal];
 
         // General
-        result.Hotkey = PickString(defaults.Hotkey, legacy.Hotkey, target.Hotkey);
-        result.Language = PickString(defaults.Language, legacy.Language, target.Language);
+        result.Hotkey = Pick(defaults.Hotkey, legacy.Hotkey, target.Hotkey);
+        result.Language = Pick(defaults.Language, legacy.Language, target.Language);
         result.LaunchAtLogin = Pick(defaults.LaunchAtLogin, legacy.LaunchAtLogin, target.LaunchAtLogin);
         result.ShowTrayIcon = Pick(defaults.ShowTrayIcon, legacy.ShowTrayIcon, target.ShowTrayIcon);
         result.CheckForUpdates = Pick(defaults.CheckForUpdates, legacy.CheckForUpdates, target.CheckForUpdates);
@@ -338,7 +305,7 @@ public static class LegacyDataMigrator
         // Snippets
         result.Snippets.Enabled = Pick(defaults.Snippets.Enabled, legacy.Snippets.Enabled, target.Snippets.Enabled);
         result.Snippets.AutoExpandEnabled = Pick(defaults.Snippets.AutoExpandEnabled, legacy.Snippets.AutoExpandEnabled, target.Snippets.AutoExpandEnabled);
-        result.Snippets.FolderPath = PickNullableString(defaults.Snippets.FolderPath, legacy.Snippets.FolderPath, target.Snippets.FolderPath);
+        result.Snippets.FolderPath = Pick(defaults.Snippets.FolderPath, legacy.Snippets.FolderPath, target.Snippets.FolderPath);
         result.Snippets.DefaultAction = Pick(defaults.Snippets.DefaultAction, legacy.Snippets.DefaultAction, target.Snippets.DefaultAction);
 
         // Quicklinks
@@ -369,7 +336,7 @@ public static class LegacyDataMigrator
         result.WindowManagement.Cycling = Pick(defaults.WindowManagement.Cycling, legacy.WindowManagement.Cycling, target.WindowManagement.Cycling);
         result.WindowManagement.WrapDisplays = Pick(defaults.WindowManagement.WrapDisplays, legacy.WindowManagement.WrapDisplays, target.WindowManagement.WrapDisplays);
         result.WindowManagement.KeepAspectRatio = Pick(defaults.WindowManagement.KeepAspectRatio, legacy.WindowManagement.KeepAspectRatio, target.WindowManagement.KeepAspectRatio);
-        result.WindowManagement.ActivePreset = PickString(defaults.WindowManagement.ActivePreset, legacy.WindowManagement.ActivePreset, target.WindowManagement.ActivePreset);
+        result.WindowManagement.ActivePreset = Pick(defaults.WindowManagement.ActivePreset, legacy.WindowManagement.ActivePreset, target.WindowManagement.ActivePreset);
 
         // SystemActions
         result.SystemActions.Enabled = Pick(defaults.SystemActions.Enabled, legacy.SystemActions.Enabled, target.SystemActions.Enabled);
@@ -382,7 +349,7 @@ public static class LegacyDataMigrator
         result.Notes.RenderMarkdown = Pick(defaults.Notes.RenderMarkdown, legacy.Notes.RenderMarkdown, target.Notes.RenderMarkdown);
         result.Notes.ShowFormattingBar = Pick(defaults.Notes.ShowFormattingBar, legacy.Notes.ShowFormattingBar, target.Notes.ShowFormattingBar);
         result.Notes.AlwaysOnTop = Pick(defaults.Notes.AlwaysOnTop, legacy.Notes.AlwaysOnTop, target.Notes.AlwaysOnTop);
-        result.Notes.FolderPath = PickNullableString(defaults.Notes.FolderPath, legacy.Notes.FolderPath, target.Notes.FolderPath);
+        result.Notes.FolderPath = Pick(defaults.Notes.FolderPath, legacy.Notes.FolderPath, target.Notes.FolderPath);
 
         // Dictionary
         result.Dictionary.Enabled = Pick(defaults.Dictionary.Enabled, legacy.Dictionary.Enabled, target.Dictionary.Enabled);
@@ -393,7 +360,7 @@ public static class LegacyDataMigrator
         result.CustomCommands.Enabled = Pick(defaults.CustomCommands.Enabled, legacy.CustomCommands.Enabled, target.CustomCommands.Enabled);
         result.CustomCommands.ShowInLauncher = Pick(defaults.CustomCommands.ShowInLauncher, legacy.CustomCommands.ShowInLauncher, target.CustomCommands.ShowInLauncher);
         result.CustomCommands.ShowShellFallback = Pick(defaults.CustomCommands.ShowShellFallback, legacy.CustomCommands.ShowShellFallback, target.CustomCommands.ShowShellFallback);
-        result.CustomCommands.AutomationsFolderPath = PickNullableString(defaults.CustomCommands.AutomationsFolderPath, legacy.CustomCommands.AutomationsFolderPath, target.CustomCommands.AutomationsFolderPath);
+        result.CustomCommands.AutomationsFolderPath = Pick(defaults.CustomCommands.AutomationsFolderPath, legacy.CustomCommands.AutomationsFolderPath, target.CustomCommands.AutomationsFolderPath);
 
         // MenuSearch
         result.MenuSearch.Enabled = Pick(defaults.MenuSearch.Enabled, legacy.MenuSearch.Enabled, target.MenuSearch.Enabled);
@@ -401,13 +368,13 @@ public static class LegacyDataMigrator
 
         // AI
         result.AI.Enabled = Pick(defaults.AI.Enabled, legacy.AI.Enabled, target.AI.Enabled);
-        result.AI.DefaultProviderId = PickString(defaults.AI.DefaultProviderId, legacy.AI.DefaultProviderId, target.AI.DefaultProviderId);
-        result.AI.DefaultModel = PickString(defaults.AI.DefaultModel, legacy.AI.DefaultModel, target.AI.DefaultModel);
-        result.AI.SystemPrompt = PickString(defaults.AI.SystemPrompt, legacy.AI.SystemPrompt, target.AI.SystemPrompt);
+        result.AI.DefaultProviderId = Pick(defaults.AI.DefaultProviderId, legacy.AI.DefaultProviderId, target.AI.DefaultProviderId);
+        result.AI.DefaultModel = Pick(defaults.AI.DefaultModel, legacy.AI.DefaultModel, target.AI.DefaultModel);
+        result.AI.SystemPrompt = Pick(defaults.AI.SystemPrompt, legacy.AI.SystemPrompt, target.AI.SystemPrompt);
         result.AI.ExpandThinking = Pick(defaults.AI.ExpandThinking, legacy.AI.ExpandThinking, target.AI.ExpandThinking);
         result.AI.WebSearchEnabled = Pick(defaults.AI.WebSearchEnabled, legacy.AI.WebSearchEnabled, target.AI.WebSearchEnabled);
         result.AI.QuickActionsEnabled = Pick(defaults.AI.QuickActionsEnabled, legacy.AI.QuickActionsEnabled, target.AI.QuickActionsEnabled);
-        result.AI.TranslateTargetLanguage = PickString(defaults.AI.TranslateTargetLanguage, legacy.AI.TranslateTargetLanguage, target.AI.TranslateTargetLanguage);
+        result.AI.TranslateTargetLanguage = Pick(defaults.AI.TranslateTargetLanguage, legacy.AI.TranslateTargetLanguage, target.AI.TranslateTargetLanguage);
         result.AI.MonthlyTokenAlertThreshold = Pick(defaults.AI.MonthlyTokenAlertThreshold, legacy.AI.MonthlyTokenAlertThreshold, target.AI.MonthlyTokenAlertThreshold);
         result.AI.Providers = MergeProviders(defaults.AI.Providers, legacy.AI.Providers, target.AI.Providers);
         result.AI.McpServers = MergeMcpServers(legacy.AI.McpServers, target.AI.McpServers);
@@ -426,17 +393,17 @@ public static class LegacyDataMigrator
         result.Widgets.Enabled = Pick(defaults.Widgets.Enabled, legacy.Widgets.Enabled, target.Widgets.Enabled);
         result.Widgets.ShowInRoot = Pick(defaults.Widgets.ShowInRoot, legacy.Widgets.ShowInRoot, target.Widgets.ShowInRoot);
         result.Widgets.ShowInCompact = Pick(defaults.Widgets.ShowInCompact, legacy.Widgets.ShowInCompact, target.Widgets.ShowInCompact);
-        result.Widgets.WeatherCity = PickString(defaults.Widgets.WeatherCity, legacy.Widgets.WeatherCity, target.Widgets.WeatherCity);
+        result.Widgets.WeatherCity = Pick(defaults.Widgets.WeatherCity, legacy.Widgets.WeatherCity, target.Widgets.WeatherCity);
         result.Widgets.WeatherLatitude = Pick(defaults.Widgets.WeatherLatitude, legacy.Widgets.WeatherLatitude, target.Widgets.WeatherLatitude);
         result.Widgets.WeatherLongitude = Pick(defaults.Widgets.WeatherLongitude, legacy.Widgets.WeatherLongitude, target.Widgets.WeatherLongitude);
-        result.Widgets.FlightNumber = PickString(defaults.Widgets.FlightNumber, legacy.Widgets.FlightNumber, target.Widgets.FlightNumber);
+        result.Widgets.FlightNumber = Pick(defaults.Widgets.FlightNumber, legacy.Widgets.FlightNumber, target.Widgets.FlightNumber);
         result.Widgets.WorldClockZones = PickList(defaults.Widgets.WorldClockZones, legacy.Widgets.WorldClockZones, target.Widgets.WorldClockZones);
 
         // Dictation
         result.Dictation.Enabled = Pick(defaults.Dictation.Enabled, legacy.Dictation.Enabled, target.Dictation.Enabled);
         result.Dictation.TriggerMode = Pick(defaults.Dictation.TriggerMode, legacy.Dictation.TriggerMode, target.Dictation.TriggerMode);
-        result.Dictation.ModelId = PickString(defaults.Dictation.ModelId, legacy.Dictation.ModelId, target.Dictation.ModelId);
-        result.Dictation.Language = PickString(defaults.Dictation.Language, legacy.Dictation.Language, target.Dictation.Language);
+        result.Dictation.ModelId = Pick(defaults.Dictation.ModelId, legacy.Dictation.ModelId, target.Dictation.ModelId);
+        result.Dictation.Language = Pick(defaults.Dictation.Language, legacy.Dictation.Language, target.Dictation.Language);
         result.Dictation.Destination = Pick(defaults.Dictation.Destination, legacy.Dictation.Destination, target.Dictation.Destination);
         result.Dictation.DuckAudio = Pick(defaults.Dictation.DuckAudio, legacy.Dictation.DuckAudio, target.Dictation.DuckAudio);
         result.Dictation.AdaptCapitalization = Pick(defaults.Dictation.AdaptCapitalization, legacy.Dictation.AdaptCapitalization, target.Dictation.AdaptCapitalization);
@@ -444,14 +411,14 @@ public static class LegacyDataMigrator
 
         // Extensions
         result.Extensions.Enabled = Pick(defaults.Extensions.Enabled, legacy.Extensions.Enabled, target.Extensions.Enabled);
-        result.Extensions.DevModeFolder = PickNullableString(defaults.Extensions.DevModeFolder, legacy.Extensions.DevModeFolder, target.Extensions.DevModeFolder);
+        result.Extensions.DevModeFolder = Pick(defaults.Extensions.DevModeFolder, legacy.Extensions.DevModeFolder, target.Extensions.DevModeFolder);
 
         // CloudSync
         result.CloudSync.Enabled = Pick(defaults.CloudSync.Enabled, legacy.CloudSync.Enabled, target.CloudSync.Enabled);
         result.CloudSync.Transport = Pick(defaults.CloudSync.Transport, legacy.CloudSync.Transport, target.CloudSync.Transport);
-        result.CloudSync.SyncFolderPath = PickNullableString(defaults.CloudSync.SyncFolderPath, legacy.CloudSync.SyncFolderPath, target.CloudSync.SyncFolderPath);
-        result.CloudSync.WebDavUrl = PickNullableString(defaults.CloudSync.WebDavUrl, legacy.CloudSync.WebDavUrl, target.CloudSync.WebDavUrl);
-        result.CloudSync.WebDavUsername = PickNullableString(defaults.CloudSync.WebDavUsername, legacy.CloudSync.WebDavUsername, target.CloudSync.WebDavUsername);
+        result.CloudSync.SyncFolderPath = Pick(defaults.CloudSync.SyncFolderPath, legacy.CloudSync.SyncFolderPath, target.CloudSync.SyncFolderPath);
+        result.CloudSync.WebDavUrl = Pick(defaults.CloudSync.WebDavUrl, legacy.CloudSync.WebDavUrl, target.CloudSync.WebDavUrl);
+        result.CloudSync.WebDavUsername = Pick(defaults.CloudSync.WebDavUsername, legacy.CloudSync.WebDavUsername, target.CloudSync.WebDavUsername);
         result.CloudSync.Categories = Pick(defaults.CloudSync.Categories, legacy.CloudSync.Categories, target.CloudSync.Categories);
         result.CloudSync.AutoSyncIntervalMinutes = Pick(defaults.CloudSync.AutoSyncIntervalMinutes, legacy.CloudSync.AutoSyncIntervalMinutes, target.CloudSync.AutoSyncIntervalMinutes);
 
@@ -482,14 +449,13 @@ public static class LegacyDataMigrator
         try
         {
             var full = Path.GetFullPath(configuredPath.Trim());
-            var legacyPrefix = EnsureTrailingSeparator(Path.GetFullPath(legacyRoot));
-            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            if (full.StartsWith(legacyPrefix, comparison))
+            var legacyPrefix = FileSystemSafety.EnsureTrailingSeparator(Path.GetFullPath(legacyRoot));
+            if (full.StartsWith(legacyPrefix, PathComparison))
             {
                 var relative = full[legacyPrefix.Length..];
                 return Path.Combine(targetRoot, relative);
             }
-            if (string.Equals(TrimTrailingSep(full), TrimTrailingSep(legacyRoot), comparison))
+            if (string.Equals(TrimTrailingSep(full), TrimTrailingSep(legacyRoot), PathComparison))
             {
                 return targetRoot;
             }
@@ -610,7 +576,7 @@ public static class LegacyDataMigrator
     private static bool MigrateCustomization(string legacyRoot, string targetRoot)
     {
         var legacyPath = Path.Combine(legacyRoot, "launcher-customization.json");
-        if (!File.Exists(legacyPath) || IsReparsePoint(legacyPath)) return false;
+        if (!File.Exists(legacyPath) || FileSystemSafety.IsReparsePoint(legacyPath)) return false;
 
         var legacyStore = new LauncherCustomizationStore(legacyPath);
         if (legacyStore.Aliases.Count == 0 && legacyStore.HiddenEntries.Count == 0 && legacyStore.EntryHotkeys.Count == 0)
@@ -654,13 +620,13 @@ public static class LegacyDataMigrator
     private static bool MigrateFavorites(string legacyRoot, string targetRoot)
     {
         var legacyPath = Path.Combine(legacyRoot, "favorites.json");
-        if (!File.Exists(legacyPath) || IsReparsePoint(legacyPath)) return false;
+        if (!File.Exists(legacyPath) || FileSystemSafety.IsReparsePoint(legacyPath)) return false;
 
-        var legacyList = TryReadJson<List<string>>(legacyPath, JsonOptions);
+        var legacyList = TryReadJson<List<string>>(legacyPath, CoreJsonOptions.IndentedWithCamelEnums);
         if (legacyList is null || legacyList.Count == 0) return false;
 
         var targetPath = Path.Combine(targetRoot, "favorites.json");
-        var targetList = File.Exists(targetPath) ? TryReadJson<List<string>>(targetPath, JsonOptions) ?? [] : [];
+        var targetList = File.Exists(targetPath) ? TryReadJson<List<string>>(targetPath, CoreJsonOptions.IndentedWithCamelEnums) ?? [] : [];
 
         var merged = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -682,14 +648,14 @@ public static class LegacyDataMigrator
     private static bool MigrateRanking(string legacyRoot, string targetRoot)
     {
         var legacyPath = Path.Combine(legacyRoot, "launcher-ranking.json");
-        if (!File.Exists(legacyPath) || IsReparsePoint(legacyPath)) return false;
+        if (!File.Exists(legacyPath) || FileSystemSafety.IsReparsePoint(legacyPath)) return false;
 
-        var legacyVisits = TryReadJson<Dictionary<string, LauncherVisit>>(legacyPath, JsonOptions);
+        var legacyVisits = TryReadJson<Dictionary<string, LauncherVisit>>(legacyPath, CoreJsonOptions.IndentedWithCamelEnums);
         if (legacyVisits is null || legacyVisits.Count == 0) return false;
 
         var targetPath = Path.Combine(targetRoot, "launcher-ranking.json");
         var targetVisits = File.Exists(targetPath)
-            ? TryReadJson<Dictionary<string, LauncherVisit>>(targetPath, JsonOptions) ?? []
+            ? TryReadJson<Dictionary<string, LauncherVisit>>(targetPath, CoreJsonOptions.IndentedWithCamelEnums) ?? []
             : [];
 
         var merged = new Dictionary<string, LauncherVisit>(StringComparer.OrdinalIgnoreCase);
@@ -735,62 +701,24 @@ public static class LegacyDataMigrator
     private static bool MigrateQuicklinks(string legacyRoot, string targetRoot)
     {
         var legacyPath = Path.Combine(legacyRoot, "quicklinks.json");
-        if (!File.Exists(legacyPath) || IsReparsePoint(legacyPath)) return false;
+        if (!File.Exists(legacyPath) || FileSystemSafety.IsReparsePoint(legacyPath)) return false;
 
         var legacyStore = new QuicklinkStore(legacyPath);
         if (!legacyStore.IsAvailable) return false;
 
         var targetPath = Path.Combine(targetRoot, "quicklinks.json");
-        if (!File.Exists(targetPath))
-        {
-            AtomicFile.WriteAllText(targetPath, legacyStore.ExportJson());
-            return true;
-        }
-
-        var targetStore = new QuicklinkStore(targetPath);
-        if (!targetStore.IsAvailable || IsDefaultSeededQuicklinks(targetStore.All))
+        var targetStore = File.Exists(targetPath) ? new QuicklinkStore(targetPath) : null;
+        if (targetStore is null || !targetStore.IsAvailable || IsDefaultSeeded(targetStore.All, QuicklinkStore.BuiltInDefaults(), q => q.Id, QuicklinksMatchContent))
         {
             AtomicFile.WriteAllText(targetPath, legacyStore.ExportJson());
             return true;
         }
 
         // Both have custom data: start from legacy, overlay modified/new non-default entries from target.
-        var defaultMap = QuicklinkStore.BuiltInDefaults().ToDictionary(q => q.Id, StringComparer.OrdinalIgnoreCase);
-        var merged = new Dictionary<string, QuicklinkEntry>(StringComparer.OrdinalIgnoreCase);
-        foreach (var entry in legacyStore.All)
-        {
-            merged[entry.Id] = entry;
-        }
-
-        foreach (var entry in targetStore.All)
-        {
-            if (defaultMap.TryGetValue(entry.Id, out var defEntry) && QuicklinksMatchContent(entry, defEntry))
-            {
-                // Skip unmodified built-in default seeded by Winstinct v1.2.0.
-                continue;
-            }
-            merged[entry.Id] = entry;
-        }
-
-        var list = merged.Values.ToList();
+        var list = MergeSeedAware(legacyStore.All, targetStore.All, QuicklinkStore.BuiltInDefaults(), q => q.Id, QuicklinksMatchContent);
         list.Sort(QuicklinkEntry.CompareDisplayOrder);
         var archive = new QuicklinkArchive(1, list);
-        AtomicFile.WriteAllText(targetPath, JsonSerializer.Serialize(archive, QuicklinkJsonOptions));
-        return true;
-    }
-
-    private static bool IsDefaultSeededQuicklinks(IReadOnlyList<QuicklinkEntry> entries)
-    {
-        var defaults = QuicklinkStore.BuiltInDefaults();
-        if (entries.Count != defaults.Count) return false;
-        var defaultMap = defaults.ToDictionary(d => d.Id, StringComparer.OrdinalIgnoreCase);
-        foreach (var e in entries)
-        {
-            if (!defaultMap.TryGetValue(e.Id, out var d) || !QuicklinksMatchContent(e, d))
-            {
-                return false;
-            }
-        }
+        AtomicFile.WriteAllText(targetPath, JsonSerializer.Serialize(archive, CoreJsonOptions.IndentedIgnoreNull));
         return true;
     }
 
@@ -808,47 +736,67 @@ public static class LegacyDataMigrator
     private static bool MigrateCustomCommands(string legacyRoot, string targetRoot)
     {
         var legacyPath = Path.Combine(legacyRoot, "custom-commands.json");
-        if (!File.Exists(legacyPath) || IsReparsePoint(legacyPath)) return false;
+        if (!File.Exists(legacyPath) || FileSystemSafety.IsReparsePoint(legacyPath)) return false;
 
         var legacyStore = new CustomCommandStore(legacyPath);
         if (!legacyStore.IsAvailable) return false;
 
         var legacyEntries = legacyStore.All.Select(UpgradeLegacyBuiltInCommand).ToList();
         var targetPath = Path.Combine(targetRoot, "custom-commands.json");
+        var targetStore = File.Exists(targetPath) ? new CustomCommandStore(targetPath) : null;
 
-        if (!File.Exists(targetPath))
+        if (targetStore is null || !targetStore.IsAvailable || IsDefaultSeeded(targetStore.All, CustomCommandStore.BuiltInExamples(), c => c.Id, CustomCommandsMatchContent))
         {
             WriteCustomCommands(targetPath, legacyEntries);
             return true;
         }
 
-        var targetStore = new CustomCommandStore(targetPath);
-        if (!targetStore.IsAvailable || IsDefaultSeededCustomCommands(targetStore.All))
-        {
-            WriteCustomCommands(targetPath, legacyEntries);
-            return true;
-        }
-
-        var defaultMap = CustomCommandStore.BuiltInExamples().ToDictionary(c => c.Id, StringComparer.OrdinalIgnoreCase);
-        var merged = new Dictionary<string, CustomCommandEntry>(StringComparer.OrdinalIgnoreCase);
-        foreach (var entry in legacyEntries)
-        {
-            merged[entry.Id] = entry;
-        }
-
-        foreach (var entry in targetStore.All)
-        {
-            if (defaultMap.TryGetValue(entry.Id, out var defEntry) && CustomCommandsMatchContent(entry, defEntry))
-            {
-                continue;
-            }
-            merged[entry.Id] = entry;
-        }
-
-        var list = merged.Values.ToList();
-        list.Sort(CustomCommandEntry.CompareDisplayOrder);
+        var list = MergeSeedAware(legacyEntries, targetStore.All, CustomCommandStore.BuiltInExamples(), c => c.Id, CustomCommandsMatchContent);
         WriteCustomCommands(targetPath, list);
         return true;
+    }
+
+    private static bool IsDefaultSeeded<T>(
+        IReadOnlyList<T> entries,
+        IReadOnlyList<T> defaults,
+        Func<T, string> getId,
+        Func<T, T, bool> matchesContent)
+    {
+        if (entries.Count != defaults.Count) return false;
+        var defaultMap = defaults.ToDictionary(getId, StringComparer.OrdinalIgnoreCase);
+        foreach (var e in entries)
+        {
+            if (!defaultMap.TryGetValue(getId(e), out var d) || !matchesContent(e, d))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static List<T> MergeSeedAware<T>(
+        IReadOnlyList<T> legacyEntries,
+        IReadOnlyList<T> targetEntries,
+        IReadOnlyList<T> defaults,
+        Func<T, string> getId,
+        Func<T, T, bool> matchesContent)
+    {
+        var defaultMap = defaults.ToDictionary(getId, StringComparer.OrdinalIgnoreCase);
+        var merged = new Dictionary<string, T>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in legacyEntries)
+        {
+            merged[getId(entry)] = entry;
+        }
+        foreach (var entry in targetEntries)
+        {
+            if (defaultMap.TryGetValue(getId(entry), out var defEntry) && matchesContent(entry, defEntry))
+            {
+                // Skip unmodified built-in default seeded by Winstinct v1.2.0.
+                continue;
+            }
+            merged[getId(entry)] = entry;
+        }
+        return [.. merged.Values];
     }
 
     private static CustomCommandEntry UpgradeLegacyBuiltInCommand(CustomCommandEntry entry)
@@ -862,21 +810,6 @@ public static class LegacyDataMigrator
             };
         }
         return entry;
-    }
-
-    private static bool IsDefaultSeededCustomCommands(IReadOnlyList<CustomCommandEntry> entries)
-    {
-        var defaults = CustomCommandStore.BuiltInExamples();
-        if (entries.Count != defaults.Count) return false;
-        var defaultMap = defaults.ToDictionary(d => d.Id, StringComparer.OrdinalIgnoreCase);
-        foreach (var e in entries)
-        {
-            if (!defaultMap.TryGetValue(e.Id, out var d) || !CustomCommandsMatchContent(e, d))
-            {
-                return false;
-            }
-        }
-        return true;
     }
 
     private static bool CustomCommandsMatchContent(CustomCommandEntry a, CustomCommandEntry b) =>
@@ -904,7 +837,7 @@ public static class LegacyDataMigrator
     private static bool MigrateOnboarding(string legacyRoot, string targetRoot)
     {
         var legacyPath = Path.Combine(legacyRoot, "onboarding.json");
-        if (!File.Exists(legacyPath) || IsReparsePoint(legacyPath)) return false;
+        if (!File.Exists(legacyPath) || FileSystemSafety.IsReparsePoint(legacyPath)) return false;
 
         var targetPath = Path.Combine(targetRoot, "onboarding.json");
         if (!File.Exists(targetPath))
@@ -918,67 +851,56 @@ public static class LegacyDataMigrator
 
         var hasCompleted = legacy.HasCompletedOnboarding || target.HasCompletedOnboarding;
         var completedVersion = target.CompletedVersion ?? legacy.CompletedVersion;
-        DateTimeOffset? lastCheck = (legacy.LastUpdateCheckUtc, target.LastUpdateCheckUtc) switch
-        {
-            (DateTimeOffset l, DateTimeOffset t) => l >= t ? l : t,
-            (DateTimeOffset l, null) => l,
-            (null, DateTimeOffset t) => t,
-            _ => null,
-        };
+        var lastCheck = MaxTimestamp(legacy.LastUpdateCheckUtc, target.LastUpdateCheckUtc);
         var dismissed = target.DismissedUpdateVersion ?? legacy.DismissedUpdateVersion;
         var promptCount = Math.Max(legacy.SupportPromptCount, target.SupportPromptCount);
 
         var merged = new OnboardingState(completedVersion, hasCompleted, lastCheck, dismissed, promptCount);
-        AtomicFile.WriteAllText(targetPath, JsonSerializer.Serialize(merged, JsonOptions));
+        AtomicFile.WriteAllText(targetPath, JsonSerializer.Serialize(merged, CoreJsonOptions.IndentedWithCamelEnums));
         return true;
     }
 
     private static bool MigrateSupportState(string legacyRoot, string targetRoot)
     {
         var legacyPath = Path.Combine(legacyRoot, "support-state.json");
-        if (!File.Exists(legacyPath) || IsReparsePoint(legacyPath)) return false;
+        if (!File.Exists(legacyPath) || FileSystemSafety.IsReparsePoint(legacyPath)) return false;
 
-        var legacy = TryReadJson<SupportReminderState>(legacyPath, JsonOptions);
+        var legacy = TryReadJson<SupportReminderState>(legacyPath, CoreJsonOptions.IndentedWithCamelEnums);
         if (legacy is null) return false;
 
         var targetPath = Path.Combine(targetRoot, "support-state.json");
-        if (!File.Exists(targetPath))
-        {
-            CopyFileShared(legacyPath, targetPath);
-            return true;
-        }
-
-        var target = TryReadJson<SupportReminderState>(targetPath, JsonOptions);
+        var target = File.Exists(targetPath) ? TryReadJson<SupportReminderState>(targetPath, CoreJsonOptions.IndentedWithCamelEnums) : null;
         if (target is null)
         {
             CopyFileShared(legacyPath, targetPath);
             return true;
         }
 
-        DateTimeOffset? lastShown = (legacy.LastShownUtc, target.LastShownUtc) switch
-        {
-            (DateTimeOffset l, DateTimeOffset t) => l >= t ? l : t,
-            (DateTimeOffset l, null) => l,
-            (null, DateTimeOffset t) => t,
-            _ => null,
-        };
-
         var merged = new SupportReminderState(
             FirstRunUtc: legacy.FirstRunUtc <= target.FirstRunUtc ? legacy.FirstRunUtc : target.FirstRunUtc,
             LaunchCount: Math.Max(legacy.LaunchCount, target.LaunchCount),
             ImpressionCount: Math.Max(legacy.ImpressionCount, target.ImpressionCount),
-            LastShownUtc: lastShown,
+            LastShownUtc: MaxTimestamp(legacy.LastShownUtc, target.LastShownUtc),
             Dismissed: legacy.Dismissed || target.Dismissed,
             Supported: legacy.Supported || target.Supported);
 
-        AtomicFile.WriteAllText(targetPath, JsonSerializer.Serialize(merged, JsonOptions));
+        AtomicFile.WriteAllText(targetPath, JsonSerializer.Serialize(merged, CoreJsonOptions.IndentedWithCamelEnums));
         return true;
     }
+
+    private static DateTimeOffset? MaxTimestamp(DateTimeOffset? a, DateTimeOffset? b) =>
+        (a, b) switch
+        {
+            (DateTimeOffset l, DateTimeOffset r) => l >= r ? l : r,
+            (DateTimeOffset l, null) => l,
+            (null, DateTimeOffset r) => r,
+            _ => null,
+        };
 
     private static bool MigrateCloudSyncState(string legacyRoot, string targetRoot)
     {
         var legacyPath = Path.Combine(legacyRoot, "cloud-sync-state.json");
-        if (!File.Exists(legacyPath) || IsReparsePoint(legacyPath)) return false;
+        if (!File.Exists(legacyPath) || FileSystemSafety.IsReparsePoint(legacyPath)) return false;
 
         var targetPath = Path.Combine(targetRoot, "cloud-sync-state.json");
         if (!File.Exists(targetPath))
@@ -1000,7 +922,7 @@ public static class LegacyDataMigrator
     private static bool MigrateSecrets(string legacyRoot, string targetRoot, Action<string, string>? secretsMerger)
     {
         var legacyPath = Path.Combine(legacyRoot, "secrets.dpapi");
-        if (!File.Exists(legacyPath) || IsReparsePoint(legacyPath)) return false;
+        if (!File.Exists(legacyPath) || FileSystemSafety.IsReparsePoint(legacyPath)) return false;
 
         var targetPath = Path.Combine(targetRoot, "secrets.dpapi");
         if (!File.Exists(targetPath))
@@ -1023,7 +945,7 @@ public static class LegacyDataMigrator
     private static bool MigrateClipboardDb(string legacyRoot, string targetRoot)
     {
         var legacyDb = Path.Combine(legacyRoot, "clipboard.db");
-        if (!File.Exists(legacyDb) || IsReparsePoint(legacyDb)) return false;
+        if (!File.Exists(legacyDb) || FileSystemSafety.IsReparsePoint(legacyDb)) return false;
 
         var stageDir = Path.Combine(targetRoot, $".migrate-clipboard-{Guid.NewGuid():N}");
         try
@@ -1179,7 +1101,7 @@ public static class LegacyDataMigrator
     private static bool MigrateAIChatsDb(string legacyRoot, string targetRoot)
     {
         var legacyDb = Path.Combine(legacyRoot, "ai-chats.db");
-        if (!File.Exists(legacyDb) || IsReparsePoint(legacyDb)) return false;
+        if (!File.Exists(legacyDb) || FileSystemSafety.IsReparsePoint(legacyDb)) return false;
 
         var stageDir = Path.Combine(targetRoot, $".migrate-aichats-{Guid.NewGuid():N}");
         try
@@ -1360,16 +1282,13 @@ public static class LegacyDataMigrator
         var stagedDb = Path.Combine(stageDir, fileName);
         CopyFileShared(sourceDbPath, stagedDb);
 
-        var wal = sourceDbPath + "-wal";
-        if (File.Exists(wal) && !IsReparsePoint(wal))
+        foreach (var suffix in new[] { "-wal", "-shm" })
         {
-            CopyFileShared(wal, stagedDb + "-wal");
-        }
-
-        var shm = sourceDbPath + "-shm";
-        if (File.Exists(shm) && !IsReparsePoint(shm))
-        {
-            CopyFileShared(shm, stagedDb + "-shm");
+            var sidecar = sourceDbPath + suffix;
+            if (File.Exists(sidecar) && !FileSystemSafety.IsReparsePoint(sidecar))
+            {
+                CopyFileShared(sidecar, stagedDb + suffix);
+            }
         }
 
         return stagedDb;
@@ -1385,8 +1304,8 @@ public static class LegacyDataMigrator
 
     private static void ReplaceSqliteFile(string stagedCleanDbPath, string targetDbPath)
     {
-        TryDeleteFile(targetDbPath + "-wal");
-        TryDeleteFile(targetDbPath + "-shm");
+        FileSystemSafety.TryDeleteQuietly(targetDbPath + "-wal");
+        FileSystemSafety.TryDeleteQuietly(targetDbPath + "-shm");
         var tempTarget = targetDbPath + $".{Guid.NewGuid():N}.tmp";
         try
         {
@@ -1395,7 +1314,7 @@ public static class LegacyDataMigrator
         }
         catch
         {
-            TryDeleteFile(tempTarget);
+            FileSystemSafety.TryDeleteQuietly(tempTarget);
             throw;
         }
     }
@@ -1453,7 +1372,7 @@ public static class LegacyDataMigrator
             {
                 continue;
             }
-            if (IsReparsePoint(dir)) continue;
+            if (FileSystemSafety.IsReparsePoint(dir)) continue;
 
             var copiedCount = 0;
             try
@@ -1479,8 +1398,8 @@ public static class LegacyDataMigrator
         List<string> warnings,
         ref bool retryableFailure)
     {
-        if (IsReparsePoint(sourceDir)) return 0;
-        if (Directory.Exists(destDir) && IsReparsePoint(destDir)) return 0;
+        if (FileSystemSafety.IsReparsePoint(sourceDir)) return 0;
+        if (Directory.Exists(destDir) && FileSystemSafety.IsReparsePoint(destDir)) return 0;
 
         var copied = 0;
         foreach (var file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.TopDirectoryOnly))
@@ -1488,7 +1407,7 @@ public static class LegacyDataMigrator
             var fileName = Path.GetFileName(file);
             if (string.IsNullOrWhiteSpace(fileName)
                 || fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)
-                || IsReparsePoint(file))
+                || FileSystemSafety.IsReparsePoint(file))
             {
                 continue;
             }
@@ -1512,7 +1431,7 @@ public static class LegacyDataMigrator
         foreach (var sub in Directory.EnumerateDirectories(sourceDir, "*", SearchOption.TopDirectoryOnly))
         {
             var subName = Path.GetFileName(sub);
-            if (string.IsNullOrWhiteSpace(subName) || subName.StartsWith('.') || IsReparsePoint(sub))
+            if (string.IsNullOrWhiteSpace(subName) || subName.StartsWith('.') || FileSystemSafety.IsReparsePoint(sub))
             {
                 continue;
             }
@@ -1532,12 +1451,9 @@ public static class LegacyDataMigrator
         foreach (var file in Directory.EnumerateFiles(legacyRoot, "*", SearchOption.TopDirectoryOnly))
         {
             var name = Path.GetFileName(file);
-            if (string.IsNullOrWhiteSpace(name)
-                || name.StartsWith('.')
-                || name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)
-                || name.EndsWith(".log", StringComparison.OrdinalIgnoreCase)
-                || SkippedTopLevelFiles.Contains(name)
-                || IsReparsePoint(file))
+            if (IsIgnorableTopLevelFile(name)
+                || SkippedTopLevelFiles.Contains(name!)
+                || FileSystemSafety.IsReparsePoint(file))
             {
                 continue;
             }
@@ -1601,20 +1517,17 @@ public static class LegacyDataMigrator
             foreach (var file in Directory.EnumerateFiles(legacyRoot, "*", SearchOption.TopDirectoryOnly))
             {
                 var name = Path.GetFileName(file);
-                if (string.IsNullOrWhiteSpace(name)
-                    || name.StartsWith('.')
-                    || name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)
-                    || name.EndsWith(".log", StringComparison.OrdinalIgnoreCase))
+                if (IsIgnorableTopLevelFile(name))
                 {
                     continue;
                 }
-                if (!IsReparsePoint(file)) return true;
+                if (!FileSystemSafety.IsReparsePoint(file)) return true;
             }
 
             foreach (var dir in Directory.EnumerateDirectories(legacyRoot, "*", SearchOption.TopDirectoryOnly))
             {
                 var name = Path.GetFileName(dir);
-                if (string.IsNullOrWhiteSpace(name) || name.StartsWith('.') || SkippedTopLevelDirs.Contains(name) || IsReparsePoint(dir))
+                if (string.IsNullOrWhiteSpace(name) || name.StartsWith('.') || SkippedTopLevelDirs.Contains(name) || FileSystemSafety.IsReparsePoint(dir))
                 {
                     continue;
                 }
@@ -1652,7 +1565,7 @@ public static class LegacyDataMigrator
         }
         catch
         {
-            TryDeleteFile(tempPath);
+            FileSystemSafety.TryDeleteQuietly(tempPath);
             throw;
         }
     }
@@ -1687,37 +1600,20 @@ public static class LegacyDataMigrator
             migratedItems,
             warnings,
         };
-        AtomicFile.WriteAllText(markerPath, JsonSerializer.Serialize(marker, JsonOptions));
+        AtomicFile.WriteAllText(markerPath, JsonSerializer.Serialize(marker, CoreJsonOptions.IndentedWithCamelEnums));
     }
+
+    private static bool IsIgnorableTopLevelFile(string? name) =>
+        string.IsNullOrWhiteSpace(name)
+        || name.StartsWith('.')
+        || name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)
+        || name.EndsWith(".log", StringComparison.OrdinalIgnoreCase);
 
     private static bool ListsEqual(List<string> a, List<string> b) =>
         a.Count == b.Count && a.SequenceEqual(b, StringComparer.OrdinalIgnoreCase);
 
-    private static bool IsReparsePoint(string path)
-    {
-        try
-        {
-            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return true;
-        }
-    }
-
     private static string TrimTrailingSep(string path) =>
         path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-
-    private static string EnsureTrailingSeparator(string path) =>
-        path.EndsWith(Path.DirectorySeparatorChar) || path.EndsWith(Path.AltDirectorySeparatorChar)
-            ? path
-            : path + Path.DirectorySeparatorChar;
-
-    private static void TryDeleteFile(string path)
-    {
-        try { if (File.Exists(path)) File.Delete(path); }
-        catch { /* best-effort cleanup */ }
-    }
 
     private static void TryDeleteDirectory(string path)
     {

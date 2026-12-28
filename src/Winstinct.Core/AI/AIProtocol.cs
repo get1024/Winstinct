@@ -86,48 +86,8 @@ public static class AIProtocol
                 writer.WriteNumber("max_tokens", maxTokens.Value);
             }
 
-            writer.WriteStartArray("messages");
-            if (!string.IsNullOrWhiteSpace(systemPrompt))
-            {
-                writer.WriteStartObject();
-                writer.WriteString("role", "system");
-                writer.WriteString("content", systemPrompt);
-                writer.WriteEndObject();
-            }
-
-            foreach (var message in messages)
-            {
-                writer.WriteStartObject();
-                writer.WriteString("role", MapOpenAIRole(message.Role));
-                writer.WriteString("content", message.Content ?? string.Empty);
-                if (message.Role == AIRole.Tool && !string.IsNullOrWhiteSpace(message.Id))
-                {
-                    writer.WriteString("tool_call_id", message.Id);
-                }
-                writer.WriteEndObject();
-            }
-            writer.WriteEndArray();
-
-            if (tools is { Count: > 0 })
-            {
-                writer.WriteStartArray("tools");
-                foreach (var tool in tools)
-                {
-                    writer.WriteStartObject();
-                    writer.WriteString("type", "function");
-                    writer.WriteStartObject("function");
-                    writer.WriteString("name", FormatToolName(tool));
-                    if (!string.IsNullOrWhiteSpace(tool.Description))
-                    {
-                        writer.WriteString("description", tool.Description);
-                    }
-                    writer.WritePropertyName("parameters");
-                    WriteSchemaObject(writer, tool.InputSchemaJson);
-                    writer.WriteEndObject();
-                    writer.WriteEndObject();
-                }
-                writer.WriteEndArray();
-            }
+            WriteOpenAIMessages(writer, messages, systemPrompt, includeToolCallId: true);
+            WriteOpenAITools(writer, tools);
 
             writer.WriteEndObject();
         });
@@ -150,18 +110,7 @@ public static class AIProtocol
             throw new ArgumentOutOfRangeException(nameof(maxTokens), maxTokens, "maxTokens must be positive.");
         }
 
-        var systemParts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(systemPrompt))
-        {
-            systemParts.Add(systemPrompt);
-        }
-        foreach (var msg in messages)
-        {
-            if (msg.Role == AIRole.System && !string.IsNullOrWhiteSpace(msg.Content))
-            {
-                systemParts.Add(msg.Content);
-            }
-        }
+        var combinedSystem = CollectSystemPrompt(systemPrompt, messages);
 
         return WriteJson(writer =>
         {
@@ -170,9 +119,9 @@ public static class AIProtocol
             writer.WriteNumber("max_tokens", maxTokens);
             writer.WriteBoolean("stream", stream);
 
-            if (systemParts.Count > 0)
+            if (combinedSystem is not null)
             {
-                writer.WriteString("system", string.Join("\n\n", systemParts));
+                writer.WriteString("system", combinedSystem);
             }
 
             if (temperature.HasValue)
@@ -211,15 +160,7 @@ public static class AIProtocol
                 writer.WriteStartArray("tools");
                 foreach (var tool in tools)
                 {
-                    writer.WriteStartObject();
-                    writer.WriteString("name", FormatToolName(tool));
-                    if (!string.IsNullOrWhiteSpace(tool.Description))
-                    {
-                        writer.WriteString("description", tool.Description);
-                    }
-                    writer.WritePropertyName("input_schema");
-                    WriteSchemaObject(writer, tool.InputSchemaJson);
-                    writer.WriteEndObject();
+                    WriteToolDescriptor(writer, tool, "input_schema");
                 }
                 writer.WriteEndArray();
             }
@@ -238,29 +179,18 @@ public static class AIProtocol
     {
         ArgumentNullException.ThrowIfNull(messages);
 
-        var systemParts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(systemPrompt))
-        {
-            systemParts.Add(systemPrompt);
-        }
-        foreach (var msg in messages)
-        {
-            if (msg.Role == AIRole.System && !string.IsNullOrWhiteSpace(msg.Content))
-            {
-                systemParts.Add(msg.Content);
-            }
-        }
+        var combinedSystem = CollectSystemPrompt(systemPrompt, messages);
 
         return WriteJson(writer =>
         {
             writer.WriteStartObject();
 
-            if (systemParts.Count > 0)
+            if (combinedSystem is not null)
             {
                 writer.WriteStartObject("systemInstruction");
                 writer.WriteStartArray("parts");
                 writer.WriteStartObject();
-                writer.WriteString("text", string.Join("\n\n", systemParts));
+                writer.WriteString("text", combinedSystem);
                 writer.WriteEndObject();
                 writer.WriteEndArray();
                 writer.WriteEndObject();
@@ -320,15 +250,7 @@ public static class AIProtocol
                 writer.WriteStartArray("functionDeclarations");
                 foreach (var tool in tools)
                 {
-                    writer.WriteStartObject();
-                    writer.WriteString("name", FormatToolName(tool));
-                    if (!string.IsNullOrWhiteSpace(tool.Description))
-                    {
-                        writer.WriteString("description", tool.Description);
-                    }
-                    writer.WritePropertyName("parameters");
-                    WriteSchemaObject(writer, tool.InputSchemaJson);
-                    writer.WriteEndObject();
+                    WriteToolDescriptor(writer, tool, "parameters");
                 }
                 writer.WriteEndArray();
                 writer.WriteEndObject();
@@ -377,47 +299,86 @@ public static class AIProtocol
                 writer.WriteEndObject();
             }
 
-            writer.WriteStartArray("messages");
-            if (!string.IsNullOrWhiteSpace(systemPrompt))
-            {
-                writer.WriteStartObject();
-                writer.WriteString("role", "system");
-                writer.WriteString("content", systemPrompt);
-                writer.WriteEndObject();
-            }
-
-            foreach (var message in messages)
-            {
-                writer.WriteStartObject();
-                writer.WriteString("role", MapOpenAIRole(message.Role));
-                writer.WriteString("content", message.Content ?? string.Empty);
-                writer.WriteEndObject();
-            }
-            writer.WriteEndArray();
-
-            if (tools is { Count: > 0 })
-            {
-                writer.WriteStartArray("tools");
-                foreach (var tool in tools)
-                {
-                    writer.WriteStartObject();
-                    writer.WriteString("type", "function");
-                    writer.WriteStartObject("function");
-                    writer.WriteString("name", FormatToolName(tool));
-                    if (!string.IsNullOrWhiteSpace(tool.Description))
-                    {
-                        writer.WriteString("description", tool.Description);
-                    }
-                    writer.WritePropertyName("parameters");
-                    WriteSchemaObject(writer, tool.InputSchemaJson);
-                    writer.WriteEndObject();
-                    writer.WriteEndObject();
-                }
-                writer.WriteEndArray();
-            }
+            WriteOpenAIMessages(writer, messages, systemPrompt, includeToolCallId: false);
+            WriteOpenAITools(writer, tools);
 
             writer.WriteEndObject();
         });
+    }
+
+    private static string? CollectSystemPrompt(string? systemPrompt, IReadOnlyList<AIChatMessage> messages)
+    {
+        var systemParts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(systemPrompt))
+        {
+            systemParts.Add(systemPrompt);
+        }
+        foreach (var msg in messages)
+        {
+            if (msg.Role == AIRole.System && !string.IsNullOrWhiteSpace(msg.Content))
+            {
+                systemParts.Add(msg.Content);
+            }
+        }
+        return systemParts.Count > 0 ? string.Join("\n\n", systemParts) : null;
+    }
+
+    private static void WriteOpenAIMessages(
+        Utf8JsonWriter writer,
+        IReadOnlyList<AIChatMessage> messages,
+        string? systemPrompt,
+        bool includeToolCallId)
+    {
+        writer.WriteStartArray("messages");
+        if (!string.IsNullOrWhiteSpace(systemPrompt))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("role", "system");
+            writer.WriteString("content", systemPrompt);
+            writer.WriteEndObject();
+        }
+
+        foreach (var message in messages)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("role", MapOpenAIRole(message.Role));
+            writer.WriteString("content", message.Content ?? string.Empty);
+            if (includeToolCallId && message.Role == AIRole.Tool && !string.IsNullOrWhiteSpace(message.Id))
+            {
+                writer.WriteString("tool_call_id", message.Id);
+            }
+            writer.WriteEndObject();
+        }
+        writer.WriteEndArray();
+    }
+
+    private static void WriteOpenAITools(Utf8JsonWriter writer, IReadOnlyList<MCPToolDefinition>? tools)
+    {
+        if (tools is not { Count: > 0 }) return;
+
+        writer.WriteStartArray("tools");
+        foreach (var tool in tools)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("type", "function");
+            writer.WritePropertyName("function");
+            WriteToolDescriptor(writer, tool, "parameters");
+            writer.WriteEndObject();
+        }
+        writer.WriteEndArray();
+    }
+
+    private static void WriteToolDescriptor(Utf8JsonWriter writer, MCPToolDefinition tool, string schemaPropertyName)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("name", FormatToolName(tool));
+        if (!string.IsNullOrWhiteSpace(tool.Description))
+        {
+            writer.WriteString("description", tool.Description);
+        }
+        writer.WritePropertyName(schemaPropertyName);
+        WriteSchemaObject(writer, tool.InputSchemaJson);
+        writer.WriteEndObject();
     }
 
     private static string MapOpenAIRole(AIRole role) => role switch
@@ -575,10 +536,9 @@ public sealed class AIStreamDecoder
 
         FlushPendingToolCalls(events);
 
-        if (!_doneEmitted && _lastFinishReason is not null)
+        if (_lastFinishReason is not null)
         {
-            _doneEmitted = true;
-            events.Add(AIStreamEvent.Done(_lastFinishReason));
+            EmitDoneOnce(events, _lastFinishReason);
         }
 
         return events;
@@ -613,27 +573,18 @@ public sealed class AIStreamDecoder
         if (string.Equals(payload, "[DONE]", StringComparison.Ordinal))
         {
             FlushPendingToolCalls(events);
-            if (!_doneEmitted)
-            {
-                _doneEmitted = true;
-                events.Add(AIStreamEvent.Done(_lastFinishReason));
-            }
+            EmitDoneOnce(events, _lastFinishReason);
             return events;
         }
 
-        JsonDocument doc;
-        try
+        if (!TryParseJson(payload, "OpenAI stream JSON", out var doc, out var parseError))
         {
-            doc = JsonDocument.Parse(payload);
-        }
-        catch (JsonException ex)
-        {
-            return [AIStreamEvent.Error($"Malformed OpenAI stream JSON: {ex.Message}")];
+            return [parseError!];
         }
 
         using (doc)
         {
-            var root = doc.RootElement;
+            var root = doc!.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return events;
 
             if (TryReadError(root, out var errorMsg))
@@ -665,9 +616,7 @@ public sealed class AIStreamDecoder
                     {
                         foreach (var tc in toolCalls.EnumerateArray())
                         {
-                            var index = tc.TryGetProperty("index", out var idxEl) && idxEl.TryGetInt32(out var parsedIdx)
-                                ? parsedIdx
-                                : 0;
+                            var index = ReadIntProperty(tc, "index");
 
                             if (!_pendingToolCalls.TryGetValue(index, out var pending))
                             {
@@ -718,10 +667,7 @@ public sealed class AIStreamDecoder
                     }
                     else if (cit.ValueKind == JsonValueKind.Object)
                     {
-                        TryGetNonEmptyString(cit, "url", out var url);
-                        TryGetNonEmptyString(cit, "title", out var title);
-                        TryGetNonEmptyString(cit, "snippet", out var snippet);
-                        AddUniqueCitation(events, title ?? url ?? string.Empty, url, snippet);
+                        AddCitationFromObject(cit, events);
                     }
                 }
             }
@@ -730,10 +676,7 @@ public sealed class AIStreamDecoder
             {
                 var tokensIn = ReadIntProperty(usage, "prompt_tokens", "input_tokens");
                 var tokensOut = ReadIntProperty(usage, "completion_tokens", "output_tokens");
-                if (tokensIn > 0 || tokensOut > 0)
-                {
-                    events.Add(AIStreamEvent.Usage(tokensIn, tokensOut));
-                }
+                EmitUsageIfPositive(events, tokensIn, tokensOut);
             }
         }
 
@@ -751,20 +694,15 @@ public sealed class AIStreamDecoder
         var payload = StripSseDataPrefix(trimmed);
         if (payload is null) return [];
 
-        JsonDocument doc;
-        try
+        if (!TryParseJson(payload, "Anthropic stream JSON", out var doc, out var parseError))
         {
-            doc = JsonDocument.Parse(payload);
-        }
-        catch (JsonException ex)
-        {
-            return [AIStreamEvent.Error($"Malformed Anthropic stream JSON: {ex.Message}")];
+            return [parseError!];
         }
 
         var events = new List<AIStreamEvent>();
         using (doc)
         {
-            var root = doc.RootElement;
+            var root = doc!.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return events;
 
             var eventType = TryGetNonEmptyString(root, "type", out var jsonType)
@@ -869,7 +807,7 @@ public sealed class AIStreamDecoder
                                     TryGetNonEmptyString(cit, "url", out var url);
                                     var title = TryGetNonEmptyString(cit, "title", out var t)
                                         ? t
-                                        : (TryGetNonEmptyString(cit, "document_title", out var dt) ? dt : url ?? string.Empty);
+                                        : (TryGetNonEmptyString(cit, "document_title", out var dt) ? dt : url);
                                     TryGetNonEmptyString(cit, "cited_text", out var snippet);
                                     AddUniqueCitation(events, title, url, snippet);
                                 }
@@ -882,10 +820,9 @@ public sealed class AIStreamDecoder
                 case "content_block_stop":
                 {
                     var index = ReadIntProperty(root, "index");
-                    if (_pendingToolCalls.Remove(index, out var completed) && !string.IsNullOrWhiteSpace(completed.Name))
+                    if (_pendingToolCalls.Remove(index, out var completed))
                     {
-                        var args = completed.Arguments.Length > 0 ? completed.Arguments.ToString() : "{}";
-                        events.Add(AIStreamEvent.ToolCall(new AIToolCallRequest(completed.Id, completed.Name, args)));
+                        EmitPendingToolCall(events, index, completed);
                     }
                     break;
                 }
@@ -903,20 +840,13 @@ public sealed class AIStreamDecoder
                             ? ReadIntProperty(endUsage, "input_tokens")
                             : _anthropicInputTokens;
                         var outputTokens = ReadIntProperty(endUsage, "output_tokens");
-                        if (inputTokens > 0 || outputTokens > 0)
-                        {
-                            events.Add(AIStreamEvent.Usage(inputTokens, outputTokens));
-                        }
+                        EmitUsageIfPositive(events, inputTokens, outputTokens);
                     }
                     break;
 
                 case "message_stop":
                     FlushPendingToolCalls(events);
-                    if (!_doneEmitted)
-                    {
-                        _doneEmitted = true;
-                        events.Add(AIStreamEvent.Done(_lastFinishReason));
-                    }
+                    EmitDoneOnce(events, _lastFinishReason);
                     break;
             }
         }
@@ -932,9 +862,7 @@ public sealed class AIStreamDecoder
         }
 
         // Accept both SSE ("data: {...}") and raw JSON / streaming JSON array elements.
-        var payload = trimmed.StartsWith("data:", StringComparison.OrdinalIgnoreCase)
-            ? trimmed["data:".Length..].Trim()
-            : trimmed;
+        var payload = StripSseDataPrefix(trimmed) ?? trimmed;
 
         if (payload is "[" or "]" or "," or "") return [];
         if (payload.StartsWith(',')) payload = payload[1..].Trim();
@@ -943,28 +871,20 @@ public sealed class AIStreamDecoder
 
         if (string.Equals(payload, "[DONE]", StringComparison.Ordinal))
         {
-            if (!_doneEmitted)
-            {
-                _doneEmitted = true;
-                return [AIStreamEvent.Done(_lastFinishReason)];
-            }
-            return [];
+            var doneEvents = new List<AIStreamEvent>(1);
+            EmitDoneOnce(doneEvents, _lastFinishReason);
+            return doneEvents;
         }
 
-        JsonDocument doc;
-        try
+        if (!TryParseJson(payload, "Gemini stream JSON", out var doc, out var parseError))
         {
-            doc = JsonDocument.Parse(payload);
-        }
-        catch (JsonException ex)
-        {
-            return [AIStreamEvent.Error($"Malformed Gemini stream JSON: {ex.Message}")];
+            return [parseError!];
         }
 
         var events = new List<AIStreamEvent>();
         using (doc)
         {
-            var root = doc.RootElement;
+            var root = doc!.RootElement;
             if (root.ValueKind == JsonValueKind.Array)
             {
                 foreach (var element in root.EnumerateArray())
@@ -1041,7 +961,7 @@ public sealed class AIStreamDecoder
                     {
                         TryGetNonEmptyString(web, "uri", out var uri);
                         TryGetNonEmptyString(web, "title", out var title);
-                        AddUniqueCitation(events, title ?? uri ?? string.Empty, uri, snippet: null);
+                        AddUniqueCitation(events, title, uri, snippet: null);
                     }
                 }
             }
@@ -1055,37 +975,29 @@ public sealed class AIStreamDecoder
 
         if (root.TryGetProperty("usageMetadata", out var usage) && usage.ValueKind == JsonValueKind.Object)
         {
-            var promptTokens = ReadIntProperty(usage, "promptTokenCount");
-            var outputTokens = ReadIntProperty(usage, "candidatesTokenCount");
-            if (promptTokens > 0 || outputTokens > 0)
-            {
-                events.Add(AIStreamEvent.Usage(promptTokens, outputTokens));
-            }
+            EmitUsageIfPositive(
+                events,
+                ReadIntProperty(usage, "promptTokenCount"),
+                ReadIntProperty(usage, "candidatesTokenCount"));
         }
 
-        if (finishReason is not null && !_doneEmitted)
+        if (finishReason is not null)
         {
-            _doneEmitted = true;
-            events.Add(AIStreamEvent.Done(finishReason));
+            EmitDoneOnce(events, finishReason);
         }
     }
 
     private IReadOnlyList<AIStreamEvent> DecodeOllamaLine(string trimmed)
     {
-        JsonDocument doc;
-        try
+        if (!TryParseJson(trimmed, "Ollama NDJSON", out var doc, out var parseError))
         {
-            doc = JsonDocument.Parse(trimmed);
-        }
-        catch (JsonException ex)
-        {
-            return [AIStreamEvent.Error($"Malformed Ollama NDJSON: {ex.Message}")];
+            return [parseError!];
         }
 
         var events = new List<AIStreamEvent>();
         using (doc)
         {
-            var root = doc.RootElement;
+            var root = doc!.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return events;
 
             if (TryReadError(root, out var errorMsg))
@@ -1145,20 +1057,14 @@ public sealed class AIStreamDecoder
             var isDone = root.TryGetProperty("done", out var doneEl) && doneEl.ValueKind == JsonValueKind.True;
             if (isDone)
             {
-                var tokensIn = ReadIntProperty(root, "prompt_eval_count");
-                var tokensOut = ReadIntProperty(root, "eval_count");
-                if (tokensIn > 0 || tokensOut > 0)
-                {
-                    events.Add(AIStreamEvent.Usage(tokensIn, tokensOut));
-                }
+                EmitUsageIfPositive(
+                    events,
+                    ReadIntProperty(root, "prompt_eval_count"),
+                    ReadIntProperty(root, "eval_count"));
 
                 TryGetNonEmptyString(root, "done_reason", out var doneReason);
-                _lastFinishReason = doneReason ?? "stop";
-                if (!_doneEmitted)
-                {
-                    _doneEmitted = true;
-                    events.Add(AIStreamEvent.Done(_lastFinishReason));
-                }
+                _lastFinishReason = doneReason.Length > 0 ? doneReason : "stop";
+                EmitDoneOnce(events, _lastFinishReason);
             }
         }
 
@@ -1172,12 +1078,17 @@ public sealed class AIStreamDecoder
             if (ann.ValueKind != JsonValueKind.Object) continue;
             if (ann.TryGetProperty("url_citation", out var cit) && cit.ValueKind == JsonValueKind.Object)
             {
-                TryGetNonEmptyString(cit, "url", out var url);
-                TryGetNonEmptyString(cit, "title", out var title);
-                TryGetNonEmptyString(cit, "snippet", out var snippet);
-                AddUniqueCitation(events, title ?? url ?? string.Empty, url, snippet);
+                AddCitationFromObject(cit, events);
             }
         }
+    }
+
+    private void AddCitationFromObject(JsonElement cit, List<AIStreamEvent> events)
+    {
+        TryGetNonEmptyString(cit, "url", out var url);
+        TryGetNonEmptyString(cit, "title", out var title);
+        TryGetNonEmptyString(cit, "snippet", out var snippet);
+        AddUniqueCitation(events, title, url, snippet);
     }
 
     private void AddUniqueCitation(List<AIStreamEvent> events, string title, string? url, string? snippet)
@@ -1200,12 +1111,48 @@ public sealed class AIStreamDecoder
 
         foreach (var (index, pending) in _pendingToolCalls)
         {
-            if (string.IsNullOrWhiteSpace(pending.Name)) continue;
-            var id = string.IsNullOrWhiteSpace(pending.Id) ? $"call_{index}" : pending.Id;
-            var args = pending.Arguments.Length > 0 ? pending.Arguments.ToString() : "{}";
-            events.Add(AIStreamEvent.ToolCall(new AIToolCallRequest(id, pending.Name, args)));
+            EmitPendingToolCall(events, index, pending);
         }
         _pendingToolCalls.Clear();
+    }
+
+    private static void EmitPendingToolCall(List<AIStreamEvent> events, int index, PendingToolCall pending)
+    {
+        if (string.IsNullOrWhiteSpace(pending.Name)) return;
+        var id = string.IsNullOrWhiteSpace(pending.Id) ? $"call_{index}" : pending.Id;
+        var args = pending.Arguments.Length > 0 ? pending.Arguments.ToString() : "{}";
+        events.Add(AIStreamEvent.ToolCall(new AIToolCallRequest(id, pending.Name, args)));
+    }
+
+    private void EmitDoneOnce(List<AIStreamEvent> events, string? finishReason)
+    {
+        if (_doneEmitted) return;
+        _doneEmitted = true;
+        events.Add(AIStreamEvent.Done(finishReason));
+    }
+
+    private static void EmitUsageIfPositive(List<AIStreamEvent> events, int tokensIn, int tokensOut)
+    {
+        if (tokensIn > 0 || tokensOut > 0)
+        {
+            events.Add(AIStreamEvent.Usage(tokensIn, tokensOut));
+        }
+    }
+
+    private static bool TryParseJson(string payload, string formatLabel, out JsonDocument? doc, out AIStreamEvent? errorEvent)
+    {
+        try
+        {
+            doc = JsonDocument.Parse(payload);
+            errorEvent = null;
+            return true;
+        }
+        catch (JsonException ex)
+        {
+            doc = null;
+            errorEvent = AIStreamEvent.Error($"Malformed {formatLabel}: {ex.Message}");
+            return false;
+        }
     }
 
     private static string? StripSseDataPrefix(string trimmed)
@@ -1259,7 +1206,7 @@ public sealed class AIStreamDecoder
         return false;
     }
 
-    private static int ReadIntProperty(JsonElement obj, params string[] names)
+    private static int ReadIntProperty(JsonElement obj, params ReadOnlySpan<string> names)
     {
         foreach (var name in names)
         {

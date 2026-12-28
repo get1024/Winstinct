@@ -1,5 +1,5 @@
-using System.Text;
 using Avalonia.Threading;
+using Winstinct.Core;
 using Winstinct.Core.Extensions;
 using Winstinct.Palette;
 using Winstinct.Services;
@@ -15,27 +15,11 @@ public static class ExtensionsFeature
 {
     public const string SampleExtensionId = "hello-winstinct";
 
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-
     public static IPaletteScreen CreateScreen(AppCore core, IPaletteHost host)
     {
         ArgumentNullException.ThrowIfNull(core);
         ArgumentNullException.ThrowIfNull(host);
         return new ExtensionsScreen(core, host);
-    }
-
-    public static IPaletteScreen CreateViewScreen(
-        AppCore core,
-        IPaletteHost host,
-        RegisteredExtension extension,
-        ExtensionCommandManifest command,
-        IReadOnlyDictionary<string, string>? arguments = null)
-    {
-        ArgumentNullException.ThrowIfNull(core);
-        ArgumentNullException.ThrowIfNull(host);
-        ArgumentNullException.ThrowIfNull(extension);
-        ArgumentNullException.ThrowIfNull(command);
-        return new ExtensionViewScreen(core, host, extension, command, arguments);
     }
 
     /// <summary>Executes an extension command, opening <see cref="ExtensionViewScreen"/> for View modes or running headlessly for NoView.</summary>
@@ -119,14 +103,23 @@ public static class ExtensionsFeature
         var manifestPath = Path.Combine(targetDir, ExtensionRegistryStore.ManifestFileName);
         var scriptPath = Path.Combine(targetDir, "index.ps1");
 
-        File.WriteAllText(manifestPath, ExtensionManifestCodec.Serialize(manifest), Utf8NoBom);
-        File.WriteAllText(scriptPath, SamplePowerShellScript, Utf8NoBom);
+        File.WriteAllText(manifestPath, ExtensionManifestCodec.Serialize(manifest), FileSystemSafety.Utf8NoBom);
+        File.WriteAllText(scriptPath, SamplePowerShellScript, FileSystemSafety.Utf8NoBom);
 
         core.Extensions.SetEnabled(SampleExtensionId, true);
         core.Extensions.GrantPermission(SampleExtensionId, ExtensionPermission.Notifications | ExtensionPermission.Clipboard);
         core.Extensions.Scan();
 
         return targetDir;
+    }
+
+    internal static void NotifyPermissionDenied(IPaletteHost host, string method, ExtensionPermission required)
+    {
+        Dispatcher.UIThread.Post(() =>
+            host.ShowNotice(
+                L.T($"Blocked {method}: grant '{required}' permission in Extensions",
+                    $"已拦截 {method}：请在插件管理中授予“{required}”权限"),
+                isError: true));
     }
 
     private static void RunNoViewCommandAsync(
@@ -141,11 +134,7 @@ public static class ExtensionsFeature
         _ = Task.Run(async () =>
         {
             using var procHost = new ExtensionProcessHost(core, extension.Manifest);
-            procHost.PermissionDenied += (method, perm) => Dispatcher.UIThread.Post(() =>
-                host.ShowNotice(
-                    L.T($"Blocked {method}: grant '{perm}' permission in Extensions",
-                        $"已拦截 {method}：请在插件管理中授予“{perm}”权限"),
-                    isError: true));
+            procHost.PermissionDenied += (method, perm) => NotifyPermissionDenied(host, method, perm);
 
             try
             {

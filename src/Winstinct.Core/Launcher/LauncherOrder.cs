@@ -1,4 +1,3 @@
-using System.Globalization;
 using Winstinct.Core.Search;
 
 namespace Winstinct.Core.Launcher;
@@ -106,8 +105,9 @@ public static class LauncherOrder
             var typedLength = query.Typed.Units.Length;
             var alias = signals.Alias is { } a ? AliasHitOf(a, query.Typed) : AliasHit.None;
             var titleMatch = LauncherMatch.Match(query.Latin, profile.Title);
-            var alternateTitles = profile.AlternateTitles.ToList();
-            if (alias == AliasHit.None && signals.Alias is { } text) alternateTitles.Add(text);
+            IReadOnlyList<SearchText> alternateTitles = alias == AliasHit.None && signals.Alias is { } text
+                ? [.. profile.AlternateTitles, text]
+                : profile.AlternateTitles;
             var alternates = alternateTitles.Select(t => LauncherMatch.Match(query.Typed, t)).ToList();
             var subtitleMatch = profile.Subtitle is { } sub ? LauncherMatch.Match(query.Latin, sub) : null;
 
@@ -233,10 +233,8 @@ public static class LauncherOrder
             {
                 return Descending(x.Term.Length, y.Term.Length);
             }
-            if (x.Term.IsLongOverbounds != y.Term.IsLongOverbounds) return x.Term.IsLongOverbounds ? -1 : 1;
         }
-        if (x.Term.IsLongOverbounds && y.Term.Kind == TermKind.None) return -1;
-        if (y.Term.IsLongOverbounds && x.Term.Kind == TermKind.None) return 1;
+        if (x.Term.IsLongOverbounds != y.Term.IsLongOverbounds) return x.Term.IsLongOverbounds ? -1 : 1;
         // 9–13. Best score, frecency, the title's own score, a title prefix, kind priority.
         return First(
             Descending(Math.Max(x.Title, x.Subtitle), Math.Max(y.Title, y.Subtitle)), Frecency(a, b),
@@ -261,11 +259,9 @@ public static class LauncherOrder
     private static int Frecency(Candidate a, Candidate b) =>
         Descending(a.Signals.Usage.Frecency, b.Signals.Usage.Frecency);
 
-    private static readonly CompareInfo Collation = CultureInfo.InvariantCulture.CompareInfo;
-
     /// <summary>Numeric and case-blind: <c>Item 2</c> before <c>Item 10</c>.</summary>
     private static int Collate(Candidate a, Candidate b) =>
-        Math.Sign(Collation.Compare(a.Signals.Title, b.Signals.Title, CompareOptions.IgnoreCase | CompareOptions.NumericOrdering));
+        SearchNormalization.CompareNatural(a.Signals.Title, b.Signals.Title);
 
     private static int Descending<TValue>(TValue left, TValue right) where TValue : IComparable<TValue>
     {
@@ -275,7 +271,7 @@ public static class LauncherOrder
 
     private static int Descending(bool left, bool right) => left == right ? 0 : (left ? -1 : 1);
 
-    private static int? First(params int[] orders)
+    private static int? First(params ReadOnlySpan<int> orders)
     {
         foreach (var order in orders)
         {

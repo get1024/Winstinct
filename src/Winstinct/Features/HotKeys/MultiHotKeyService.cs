@@ -13,7 +13,7 @@ namespace Winstinct.Features.HotKeys;
 /// </summary>
 public sealed class MultiHotKeyService : IDisposable
 {
-    public const int BaseHotKeyId = 0x5400;
+    private const int BaseHotKeyId = 0x5400;
 
     private sealed record Binding(int Id, string TargetId, HotKeyChord Chord);
 
@@ -21,7 +21,6 @@ public sealed class MultiHotKeyService : IDisposable
     private readonly IntPtr _hwnd;
     private readonly object _gate = new();
     private readonly Dictionary<int, Binding> _registered = new();
-    private readonly Dictionary<string, string> _failedBindings = new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
 
     public MultiHotKeyService(AppCore core)
@@ -33,23 +32,6 @@ public sealed class MultiHotKeyService : IDisposable
         _core.SettingsChanged += OnSettingsChanged;
 
         Reload();
-    }
-
-    public int RegisteredCount
-    {
-        get
-        {
-            lock (_gate) return _registered.Count;
-        }
-    }
-
-    /// <summary>Bindings that could not be parsed or registered during the latest <see cref="Reload"/>.</summary>
-    public IReadOnlyDictionary<string, string> FailedBindings
-    {
-        get
-        {
-            lock (_gate) return new Dictionary<string, string>(_failedBindings, StringComparer.OrdinalIgnoreCase);
-        }
     }
 
     /// <summary>
@@ -72,12 +54,13 @@ public sealed class MultiHotKeyService : IDisposable
 
     private void ReloadOnUiThread()
     {
-        if (_disposed || _hwnd == IntPtr.Zero) return;
+        if (_hwnd == IntPtr.Zero) return;
 
         lock (_gate)
         {
+            if (_disposed) return;
+
             UnregisterAllLocked();
-            _failedBindings.Clear();
 
             var usedChords = new HashSet<(uint Modifiers, uint VirtualKey)>();
             if (ParseChord(_core.Settings.Hotkey, _core.Settings.HyperKeyIncludeShift) is { } mainChord)
@@ -87,19 +70,14 @@ public sealed class MultiHotKeyService : IDisposable
 
             // Merge CommandHotkeys and EntryHotkeys (per-entry customization overrides matching keys).
             var combined = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var (targetId, chordText) in _core.Settings.CommandHotkeys)
+            foreach (var source in new IReadOnlyDictionary<string, string>[] { _core.Settings.CommandHotkeys, _core.Customization.EntryHotkeys })
             {
-                if (!string.IsNullOrWhiteSpace(targetId) && !string.IsNullOrWhiteSpace(chordText))
+                foreach (var (id, chordText) in source)
                 {
-                    combined[targetId.Trim()] = chordText.Trim();
-                }
-            }
-
-            foreach (var (entryId, chordText) in _core.Customization.EntryHotkeys)
-            {
-                if (!string.IsNullOrWhiteSpace(entryId) && !string.IsNullOrWhiteSpace(chordText))
-                {
-                    combined[entryId.Trim()] = chordText.Trim();
+                    if (!string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(chordText))
+                    {
+                        combined[id.Trim()] = chordText.Trim();
+                    }
                 }
             }
 
@@ -109,16 +87,13 @@ public sealed class MultiHotKeyService : IDisposable
                 var parsed = ParseChord(chordText, _core.Settings.HyperKeyIncludeShift);
                 if (parsed is not { } chord)
                 {
-                    _failedBindings[targetId] = chordText;
                     Log.Write($"multi-hotkey parse failed: {targetId} -> {chordText}");
                     continue;
                 }
 
-                var chordKey = (chord.Modifiers, chord.VirtualKey);
-                if (!usedChords.Add(chordKey))
+                // Skip chords colliding with the main Winstinct hotkey or an earlier binding.
+                if (!usedChords.Add((chord.Modifiers, chord.VirtualKey)))
                 {
-                    // Skip chords colliding with the main Winstinct hotkey or an earlier binding.
-                    _failedBindings[targetId] = chordText;
                     continue;
                 }
 
@@ -129,7 +104,6 @@ public sealed class MultiHotKeyService : IDisposable
                 }
                 else
                 {
-                    _failedBindings[targetId] = chordText;
                     Log.Write($"multi-hotkey register failed: {targetId} ({chordText})");
                 }
             }
@@ -147,13 +121,13 @@ public sealed class MultiHotKeyService : IDisposable
 
     private bool OnNativeMessage(uint message, IntPtr wParam, IntPtr lParam)
     {
-        if (_disposed || message != Win32.WM_HOTKEY) return false;
+        if (message != Win32.WM_HOTKEY) return false;
 
         var id = unchecked((int)wParam.ToInt64());
         Binding? binding;
         lock (_gate)
         {
-            if (!_registered.TryGetValue(id, out binding)) return false;
+            if (_disposed || !_registered.TryGetValue(id, out binding)) return false;
         }
 
         Dispatcher.UIThread.Post(() => ExecuteBinding(binding));
@@ -174,50 +148,41 @@ public sealed class MultiHotKeyService : IDisposable
                 return;
             }
 
-            if (targetId.StartsWith("winsetting:", StringComparison.OrdinalIgnoreCase))
+            if (TryStripPrefix(targetId, "winsetting:", out var settingKey)
+                && WindowsSettingsCatalog.Find(settingKey) is { } ws)
             {
-                var settingKey = targetId["winsetting:".Length..];
-                if (WindowsSettingsCatalog.Find(settingKey) is { } ws)
-                {
-                    AppLauncher.Open(ws.Target, ws.Arguments);
-                    _core.Ranking.Visit(ws.EntryId, null);
-                    return;
-                }
+                AppLauncher.Open(ws.Target, ws.Arguments);
+                _core.Ranking.Visit(ws.EntryId, null);
+                return;
             }
 
-            if (targetId.StartsWith("customcmd:", StringComparison.OrdinalIgnoreCase))
+            if (TryStripPrefix(targetId, "customcmd:", out var cmdId))
             {
-                var cmdId = targetId["customcmd:".Length..];
                 _core.RunCustomCommandById?.Invoke(cmdId, null);
                 return;
             }
 
-            if (targetId.StartsWith("quickaction:", StringComparison.OrdinalIgnoreCase))
+            if (TryStripPrefix(targetId, "quickaction:", out var actionId))
             {
-                var actionId = targetId["quickaction:".Length..];
                 _core.RunQuickActionHandler?.Invoke(actionId, null);
                 return;
             }
 
-            if (targetId.StartsWith("quicklink:", StringComparison.OrdinalIgnoreCase))
+            if (TryStripPrefix(targetId, "quicklink:", out var linkId)
+                && _core.Quicklinks.Find(linkId) is { } link)
             {
-                var linkId = targetId["quicklink:".Length..];
-                if (_core.Quicklinks.Find(linkId) is { } link)
+                var declaredArgs = Core.Quicklinks.QuicklinkTemplate.ExtractArguments(link.Link);
+                if (declaredArgs.Count > 0)
                 {
-                    var declaredArgs = Core.Quicklinks.QuicklinkTemplate.ExtractArguments(link.Link);
-                    if (declaredArgs.Count > 0)
-                    {
-                        _core.Palette.Toggle(forceShow: true);
-                    }
-                    Features.Quicklinks.QuicklinksFeature.ExecuteQuicklink(_core, _core.Palette, link);
-                    _core.Ranking.Visit(targetId, null);
-                    return;
+                    _core.Palette.Toggle(forceShow: true);
                 }
+                Features.Quicklinks.QuicklinksFeature.ExecuteQuicklink(_core, _core.Palette, link);
+                _core.Ranking.Visit(targetId, null);
+                return;
             }
 
-            if (targetId.StartsWith("snippet:", StringComparison.OrdinalIgnoreCase))
+            if (TryStripPrefix(targetId, "snippet:", out var snippetId))
             {
-                var snippetId = targetId["snippet:".Length..];
                 var allSnippets = _core.Snippets.LoadAll();
                 var snippet = allSnippets.FirstOrDefault(s =>
                     string.Equals(s.Id, snippetId, StringComparison.OrdinalIgnoreCase));
@@ -226,7 +191,7 @@ public sealed class MultiHotKeyService : IDisposable
                     var context = Features.Snippets.SnippetTemplateHelper.BuildContext(_core, allSnippets);
                     var expanded = Core.Snippets.TemplateEngine.Expand(snippet.Content, context);
                     if (_core.PasteText is { } paste) paste(expanded.Text);
-                    else Services.FileEffects.CopyText(expanded.Text);
+                    else FileEffects.CopyText(expanded.Text);
                     _core.ShowHud?.Invoke("\uE8C1", snippet.Name, L.T("Snippet inserted", "已插入文本片段"));
                     return;
                 }
@@ -347,12 +312,23 @@ public sealed class MultiHotKeyService : IDisposable
         or CommandId.CheckForUpdates
         or CommandId.SupportWinstinct;
 
+    private static bool TryStripPrefix(string value, string prefix, out string rest)
+    {
+        if (value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            rest = value[prefix.Length..];
+            return true;
+        }
+        rest = string.Empty;
+        return false;
+    }
+
     private static bool TryResolveCommandId(string targetId, out CommandId command)
     {
         var raw = targetId.Trim();
-        if (raw.StartsWith("command:", StringComparison.OrdinalIgnoreCase))
+        if (TryStripPrefix(raw, "command:", out var stripped))
         {
-            raw = raw["command:".Length..];
+            raw = stripped;
         }
 
         var compact = raw.Replace("-", string.Empty, StringComparison.Ordinal)
@@ -393,84 +369,8 @@ public sealed class MultiHotKeyService : IDisposable
         }
     }
 
-    private static HotKeyChord? ParseChord(string text, bool hyperIncludesShift)
-    {
-        if (string.IsNullOrWhiteSpace(text)) return null;
-
-        var parts = text.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (parts.Length == 0) return null;
-
-        var normalized = new List<string>(parts.Length + 3);
-        foreach (var part in parts)
-        {
-            switch (part.ToLowerInvariant())
-            {
-                case "hyper":
-                    normalized.Add("Ctrl");
-                    normalized.Add("Alt");
-                    normalized.Add("Win");
-                    if (hyperIncludesShift) normalized.Add("Shift");
-                    break;
-                case "super" or "meta":
-                    normalized.Add("Win");
-                    break;
-                case "option" or "opt":
-                    normalized.Add("Alt");
-                    break;
-                default:
-                    normalized.Add(part);
-                    break;
-            }
-        }
-
-        var canonical = string.Join('+', normalized);
-        if (HotKeyChord.Parse(canonical) is { } parsed)
-        {
-            return parsed;
-        }
-
-        // Fallback for punctuation and navigation keys beyond HotKeyChord.Parse's core set.
-        uint mods = 0;
-        uint key = 0;
-        foreach (var part in normalized)
-        {
-            switch (part.ToLowerInvariant())
-            {
-                case "alt": mods |= Win32.MOD_ALT; break;
-                case "ctrl" or "control": mods |= Win32.MOD_CONTROL; break;
-                case "shift": mods |= Win32.MOD_SHIFT; break;
-                case "win" or "windows": mods |= Win32.MOD_WIN; break;
-                default:
-                    if (ExtraKeyCode(part) is not { } extra) return null;
-                    key = extra;
-                    break;
-            }
-        }
-
-        return key == 0 ? null : new HotKeyChord(mods, key, text);
-    }
-
-    private static uint? ExtraKeyCode(string name) => name.ToUpperInvariant() switch
-    {
-        "-" or "MINUS" or "OEMMINUS" => 0xBD,
-        "=" or "PLUS" or "EQUALS" or "OEMPLUS" => 0xBB,
-        "[" or "OEM4" or "OEMOPENBRACKETS" => 0xDB,
-        "]" or "OEM6" or "OEMCLOSEBRACKETS" => 0xDD,
-        "\\" or "OEM5" or "OEMPIPE" => 0xDC,
-        "'" or "OEM7" or "OEMQUOTES" => 0xDE,
-        "UP" => 0x26,
-        "DOWN" => 0x28,
-        "LEFT" => 0x25,
-        "RIGHT" => 0x27,
-        "HOME" => 0x24,
-        "END" => 0x23,
-        "PAGEUP" or "PRIOR" => 0x21,
-        "PAGEDOWN" or "NEXT" => 0x22,
-        "INSERT" => 0x2D,
-        "DELETE" or "DEL" => 0x2E,
-        "BACK" or "BACKSPACE" => 0x08,
-        _ => null,
-    };
+    private static HotKeyChord? ParseChord(string? text, bool hyperIncludesShift) =>
+        string.IsNullOrWhiteSpace(text) ? null : HotKeyChord.Parse(text, hyperIncludesShift);
 
     private void UnregisterAllLocked()
     {
@@ -487,12 +387,14 @@ public sealed class MultiHotKeyService : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            UnregisterAllLocked();
+        }
 
         _core.SettingsChanged -= OnSettingsChanged;
         _core.Palette.NativeMessageReceived -= OnNativeMessage;
-
-        lock (_gate) UnregisterAllLocked();
     }
 }

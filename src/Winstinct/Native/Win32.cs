@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace Winstinct.Native;
@@ -9,7 +10,6 @@ internal static partial class Win32
     public const int WM_GETMINMAXINFO = 0x0024;
     public const int WM_IME_STARTCOMPOSITION = 0x010D;
     public const int WM_IME_ENDCOMPOSITION = 0x010E;
-    public const int WM_IME_COMPOSITION = 0x010F;
     public const int WM_APP = 0x8000;
     public const int WM_TRAY = WM_APP + 1;
     public const int WM_LBUTTONUP = 0x0202;
@@ -20,9 +20,7 @@ internal static partial class Win32
 
     public const uint MOD_ALT = 0x1, MOD_CONTROL = 0x2, MOD_SHIFT = 0x4, MOD_WIN = 0x8, MOD_NOREPEAT = 0x4000;
 
-    public const int SW_HIDE = 0;
     public const int SW_SHOWNOACTIVATE = 4;
-    public const int SW_SHOW = 5;
 
     public const uint SWP_NOSIZE = 0x0001;
     public const uint SWP_NOMOVE = 0x0002;
@@ -32,7 +30,14 @@ internal static partial class Win32
     public static readonly IntPtr HWND_TOPMOST = new(-1);
 
     public const uint SRCCOPY = 0x00CC0020;
-    public const uint CAPTUREBLT = 0x40000000;
+
+    public const uint INPUT_KEYBOARD = 1;
+    public const uint KEYEVENTF_KEYUP = 0x0002;
+    public const uint KEYEVENTF_UNICODE = 0x0004;
+    public static readonly UIntPtr WinstinctExtraInfo = new(0x53505254); // 'SPRT'
+
+    private const uint JobObjectExtendedLimitInformation = 9;
+    private const uint JobObjectLimitKillOnJobClose = 0x00002000;
 
     [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -125,11 +130,6 @@ internal static partial class Win32
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool GetWindowRect(IntPtr hwnd, out RECT rect);
 
-    [LibraryImport("user32.dll")]
-    public static partial int GetSystemMetricsForDpi(int index, uint dpi);
-
-    public const int SM_CXFRAME = 32;
-    public const int SM_CXPADDEDBORDER = 92;
     public const int DWMWA_NCRENDERING_POLICY = 2;
     public const int DWMNCRP_DISABLED = 1;
     public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
@@ -137,7 +137,6 @@ internal static partial class Win32
     public const int DWMWA_BORDER_COLOR = 34;
     public const int DWMWA_COLOR_NONE = unchecked((int)0xFFFFFFFE);
     public const int DWMWCP_DONOTROUND = 1;
-    public const int DWMWCP_ROUND = 2;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT
@@ -231,7 +230,7 @@ internal static partial class Win32
         public IntPtr hBalloonIcon;
     }
 
-    public const uint NIM_ADD = 0, NIM_MODIFY = 1, NIM_DELETE = 2, NIM_SETVERSION = 4;
+    public const uint NIM_ADD = 0, NIM_DELETE = 2, NIM_SETVERSION = 4;
     public const uint NIF_MESSAGE = 0x1, NIF_ICON = 0x2, NIF_TIP = 0x4, NIF_SHOWTIP = 0x80;
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
@@ -296,4 +295,175 @@ internal static partial class Win32
 
     [DllImport("user32.dll")]
     public static extern int ReleaseDC(IntPtr hwnd, IntPtr hdc);
+
+    // Window style, thread/process, and synthetic input helpers shared across feature modules.
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    public static partial uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [LibraryImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
+    public static partial IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
+
+    [LibraryImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+    public static partial IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool CloseHandle(IntPtr hObject);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct INPUT
+    {
+        public uint type;
+        public INPUTUNION u;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    public struct INPUTUNION
+    {
+        [FieldOffset(0)] public MOUSEINPUT mi;
+        [FieldOffset(0)] public KEYBDINPUT ki;
+        [FieldOffset(0)] public HARDWAREINPUT hi;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MOUSEINPUT
+    {
+        public int dx;
+        public int dy;
+        public uint mouseData;
+        public uint dwFlags;
+        public uint time;
+        public UIntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KEYBDINPUT
+    {
+        public ushort wVk;
+        public ushort wScan;
+        public uint dwFlags;
+        public uint time;
+        public UIntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct HARDWAREINPUT
+    {
+        public uint uMsg;
+        public ushort wParamL;
+        public ushort wParamH;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern uint SendInput(uint cInputs, INPUT[] pInputs, int cbSize);
+
+    public static INPUT KeyInput(ushort vk, bool keyUp, bool tagExtraInfo = true) => new()
+    {
+        type = INPUT_KEYBOARD,
+        u = new INPUTUNION
+        {
+            ki = new KEYBDINPUT
+            {
+                wVk = vk,
+                dwFlags = keyUp ? KEYEVENTF_KEYUP : 0,
+                dwExtraInfo = tagExtraInfo ? WinstinctExtraInfo : UIntPtr.Zero,
+            },
+        },
+    };
+
+    // Kill-on-close Job Object for child process trees (CLI providers, custom commands, MCP, extensions).
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JOBOBJECT_BASIC_LIMIT_INFORMATION
+    {
+        public long PerProcessUserTimeLimit;
+        public long PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public UIntPtr MinimumWorkingSetSize;
+        public UIntPtr MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public uint PriorityClass;
+        public uint SchedulingClass;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IO_COUNTERS
+    {
+        public ulong ReadOperationCount;
+        public ulong WriteOperationCount;
+        public ulong OtherOperationCount;
+        public ulong ReadTransferCount;
+        public ulong WriteTransferCount;
+        public ulong OtherTransferCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+    {
+        public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
+        public IO_COUNTERS IoInfo;
+        public UIntPtr ProcessMemoryLimit;
+        public UIntPtr JobMemoryLimit;
+        public UIntPtr PeakProcessMemoryUsed;
+        public UIntPtr PeakJobMemoryUsed;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateJobObjectW(IntPtr lpJobAttributes, string? lpName);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetInformationJobObject(
+        IntPtr hJob,
+        uint jobObjectInfoClass,
+        IntPtr lpJobObjectInfo,
+        uint cbJobObjectInfoLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
+
+    public static IntPtr AttachKillOnCloseJob(Process process)
+    {
+        var job = CreateJobObjectW(IntPtr.Zero, null);
+        if (job == IntPtr.Zero) return IntPtr.Zero;
+
+        var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        {
+            BasicLimitInformation = new JOBOBJECT_BASIC_LIMIT_INFORMATION
+            {
+                LimitFlags = JobObjectLimitKillOnJobClose,
+            },
+        };
+
+        var size = (uint)Marshal.SizeOf<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>();
+        var ptr = Marshal.AllocHGlobal((int)size);
+        try
+        {
+            Marshal.StructureToPtr(info, ptr, fDeleteOld: false);
+            if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, ptr, size)
+                || !AssignProcessToJobObject(job, process.Handle))
+            {
+                CloseHandle(job);
+                return IntPtr.Zero;
+            }
+            return job;
+        }
+        catch
+        {
+            CloseHandle(job);
+            return IntPtr.Zero;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(ptr);
+        }
+    }
+
+    public static void CloseJobHandle(IntPtr jobHandle)
+    {
+        if (jobHandle != IntPtr.Zero) CloseHandle(jobHandle);
+    }
 }

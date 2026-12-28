@@ -11,7 +11,7 @@ using Winstinct.Services;
 namespace Winstinct.Features.QuickActions;
 
 /// <summary>
-/// Wires Winstinct's AI Quick Actions palette screen and floating Liquid Glass Diff/Replace panel
+/// Wires Winstinct's AI Quick Actions palette screen and floating Diff/Replace panel
 /// into <see cref="AppCore"/>.
 /// </summary>
 public static class QuickActionsFeature
@@ -33,7 +33,14 @@ public static class QuickActionsFeature
                 Dispatcher.UIThread.Post(() => RunQuickAction(core, actionId, host));
             }
         };
-        core.RegisterDisposable(new DiffWindowCleanup());
+        core.RegisterDisposable(() =>
+        {
+            if (_activeDiffWindow is { IsOpen: true } win)
+            {
+                Dispatcher.UIThread.Post(win.Close);
+            }
+            _activeDiffWindow = null;
+        });
     }
 
     /// <summary>Creates the split-pane Quick Actions palette screen.</summary>
@@ -42,18 +49,6 @@ public static class QuickActionsFeature
         ArgumentNullException.ThrowIfNull(core);
         ArgumentNullException.ThrowIfNull(host);
         return new QuickActionsScreen(core, host);
-    }
-
-    /// <summary>Creates the in-palette Custom Quick Action creator/editor screen.</summary>
-    public static IPaletteScreen CreateEditorScreen(
-        AppCore core,
-        IPaletteHost host,
-        QuickActionEntry? existing = null,
-        Action<QuickActionEntry>? onSaved = null)
-    {
-        ArgumentNullException.ThrowIfNull(core);
-        ArgumentNullException.ThrowIfNull(host);
-        return new QuickActionEditorScreen(core, host, existing, onSaved);
     }
 
     /// <summary>
@@ -96,10 +91,6 @@ public static class QuickActionsFeature
         _ = Task.Run(() => RunDirectReplaceAsync(core, entry, sourceText));
     }
 
-    /// <summary>Renders an off-activation verification PNG of the Quick Actions Diff Panel.</summary>
-    public static Task RenderDiffPreviewPngAsync(AppCore core, string path, bool isDark) =>
-        QuickActionDiffWindow.RenderPreviewPngAsync(core, path, isDark);
-
     internal static IconTint ResolveTint(QuickActionEntry entry) => entry.Id.ToLowerInvariant() switch
     {
         "builtin-fix-grammar" => IconTint.Pink,
@@ -108,6 +99,43 @@ public static class QuickActionsFeature
         "builtin-summarize" => IconTint.Indigo,
         _ => entry.Mode == QuickActionMode.ReplaceSelection ? IconTint.Teal : IconTint.Pink,
     };
+
+    internal static string DisplayName(QuickActionEntry entry) =>
+        L.IsChinese && !string.IsNullOrWhiteSpace(entry.ChineseName) ? entry.ChineseName : entry.Name;
+
+    internal static AIStreamRequest BuildStreamRequest(
+        AppCore core,
+        QuickActionEntry entry,
+        string sourceText,
+        AIProviderConfig provider,
+        string model)
+    {
+        var (systemPrompt, userMessage) = QuickActionPromptBuilder.Build(
+            entry,
+            sourceText,
+            core.Settings.AI.TranslateTargetLanguage);
+
+        return new AIStreamRequest(
+            Provider: provider,
+            Model: model,
+            Messages: [AIStreamingClient.CreateUserMessage(userMessage, model)],
+            SystemPrompt: systemPrompt,
+            Temperature: 0.3);
+    }
+
+    internal static void ApplyResultText(AppCore core, QuickActionEntry entry, string result)
+    {
+        if (core.PasteText is { } paste)
+        {
+            paste(result);
+            core.ShowHud?.Invoke(entry.Glyph, DisplayName(entry), L.T("Replaced selection", "已替换选中文本"));
+        }
+        else
+        {
+            FileEffects.CopyText(result);
+            core.ShowHud?.Invoke(entry.Glyph, DisplayName(entry), L.T("Copied result to clipboard", "结果已复制到剪贴板"));
+        }
+    }
 
     private static void OpenDiffWindow(AppCore core, QuickActionEntry entry, string sourceText, string? initialError = null)
     {
@@ -136,27 +164,7 @@ public static class QuickActionsFeature
     {
         var client = new AIStreamingClient();
         var (provider, model) = AIStreamingClient.ResolveProviderAndModel(core, modelOverride: entry.ModelOverride);
-        var (systemPrompt, userMessage) = QuickActionPromptBuilder.Build(entry, sourceText, core.Settings.AI.TranslateTargetLanguage);
-
-        var request = new AIStreamRequest(
-            Provider: provider,
-            Model: model,
-            Messages:
-            [
-                new AIChatMessage(
-                    Id: Guid.NewGuid().ToString("N"),
-                    Role: AIRole.User,
-                    Content: userMessage,
-                    ThinkingContent: null,
-                    Citations: [],
-                    SuggestedReplies: [],
-                    Model: model,
-                    TokensIn: 0,
-                    TokensOut: 0,
-                    CreatedAtUtc: DateTimeOffset.UtcNow),
-            ],
-            SystemPrompt: systemPrompt,
-            Temperature: 0.3);
+        var request = BuildStreamRequest(core, entry, sourceText, provider, model);
 
         var sb = new StringBuilder();
         string? error = null;
@@ -187,18 +195,7 @@ public static class QuickActionsFeature
             error = ex.Message;
         }
 
-        if (tokensIn > 0 || tokensOut > 0)
-        {
-            try
-            {
-                var cost = AIStreamingClient.EstimateCostUsd(provider.Kind, model, tokensIn, tokensOut);
-                core.AIChats.RecordUsage(provider.Id, model, tokensIn, tokensOut, cost);
-            }
-            catch (Exception ex)
-            {
-                Log.Write($"QuickActions direct replace RecordUsage failed: {ex.Message}");
-            }
-        }
+        AIStreamingClient.TryRecordUsage(core, provider, model, tokensIn, tokensOut, "QuickActions direct replace");
 
         var result = sb.ToString().Trim();
         Dispatcher.UIThread.Post(() =>
@@ -213,31 +210,7 @@ public static class QuickActionsFeature
                 return;
             }
 
-            if (core.PasteText is { } paste)
-            {
-                paste(result);
-                core.ShowHud?.Invoke(entry.Glyph, DisplayName(entry), L.T("Replaced selection", "已替换选中文本"));
-            }
-            else
-            {
-                FileEffects.CopyText(result);
-                core.ShowHud?.Invoke(entry.Glyph, DisplayName(entry), L.T("Copied result to clipboard", "结果已复制到剪贴板"));
-            }
+            ApplyResultText(core, entry, result);
         });
-    }
-
-    private static string DisplayName(QuickActionEntry entry) =>
-        L.IsChinese && !string.IsNullOrWhiteSpace(entry.ChineseName) ? entry.ChineseName : entry.Name;
-
-    private sealed class DiffWindowCleanup : IDisposable
-    {
-        public void Dispose()
-        {
-            if (_activeDiffWindow is { IsOpen: true } win)
-            {
-                Dispatcher.UIThread.Post(() => win.Close());
-            }
-            _activeDiffWindow = null;
-        }
     }
 }

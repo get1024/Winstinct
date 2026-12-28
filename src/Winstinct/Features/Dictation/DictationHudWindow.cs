@@ -4,7 +4,6 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Rendering.SceneGraph;
 using Avalonia.Skia;
@@ -36,6 +35,23 @@ public sealed partial class DictationHudWindow : Window
     private const long WsExToolWindow = 0x00000080L;
     private const long WsExNoActivate = 0x08000000L;
 
+    private static readonly IBrush StopGlyphDarkBrush = new SolidColorBrush(Color.FromArgb(255, 255, 96, 88));
+    private static readonly IBrush StopGlyphLightBrush = new SolidColorBrush(Color.FromArgb(255, 229, 55, 44));
+    private static readonly IBrush DarkBtnBg = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255));
+    private static readonly IBrush DarkBtnBorder = new SolidColorBrush(Color.FromArgb(42, 255, 255, 255));
+    private static readonly IBrush DarkStopHoverBg = new SolidColorBrush(Color.FromArgb(62, 255, 82, 74));
+    private static readonly IBrush DarkStopHoverBorder = new SolidColorBrush(Color.FromArgb(148, 255, 110, 102));
+    private static readonly IBrush DarkCancelHoverBg = new SolidColorBrush(Color.FromArgb(46, 255, 255, 255));
+    private static readonly IBrush DarkCancelHoverBorder = new SolidColorBrush(Color.FromArgb(95, 255, 255, 255));
+    private static readonly IBrush LightBtnBg = new SolidColorBrush(Color.FromArgb(132, 255, 255, 255));
+    private static readonly IBrush LightBtnBorder = new SolidColorBrush(Color.FromArgb(28, 15, 23, 42));
+    private static readonly IBrush LightStopHoverBg = new SolidColorBrush(Color.FromArgb(36, 239, 68, 68));
+    private static readonly IBrush LightStopHoverBorder = new SolidColorBrush(Color.FromArgb(118, 229, 55, 44));
+    private static readonly IBrush LightCancelHoverBg = new SolidColorBrush(Color.FromArgb(196, 255, 255, 255));
+    private static readonly IBrush LightCancelHoverBorder = new SolidColorBrush(Color.FromArgb(54, 15, 23, 42));
+
+    private static string ListeningCaption => L.T("Listening…", "正在聆听…");
+
     private readonly Lock _audioGate = new();
     private readonly double[] _smoothedBands = new double[AudioSpectrumAnalyzer.BandCount];
     private readonly double[] _displayBands = new double[AudioSpectrumAnalyzer.BandCount];
@@ -65,8 +81,6 @@ public sealed partial class DictationHudWindow : Window
     /// <summary>Raised when the user clicks the Cancel (<c>×</c>) button to discard the current session.</summary>
     public event Action? CancelRequested;
 
-    internal Control CaptureRoot => _outerRoot;
-
     public DictationHudWindow()
     {
         Title = "Winstinct Dictation";
@@ -87,7 +101,6 @@ public sealed partial class DictationHudWindow : Window
         {
             Width = CapsuleWidth,
             Height = CapsuleHeight,
-            CornerRadiusValue = CapsuleRadius,
             IsHitTestVisible = false,
         };
 
@@ -101,7 +114,7 @@ public sealed partial class DictationHudWindow : Window
 
         _captionText = new TextBlock
         {
-            Text = L.T("Listening…", "正在聆听…"),
+            Text = ListeningCaption,
             FontSize = 12,
             FontWeight = FontWeight.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -230,49 +243,32 @@ public sealed partial class DictationHudWindow : Window
         _recordingDot.IsProcessing = false;
         _recordingDot.PulseIntensity = 1.0;
         _captionText.Text = string.IsNullOrWhiteSpace(initialStatus)
-            ? L.T("Listening…", "正在聆听…")
+            ? ListeningCaption
             : FormatCaptionTail(initialStatus);
         _stopButton.IsEnabled = true;
 
         var (winX, winY, winPxW, winPxH) = ResolveCursorMonitorFrame();
         Position = new PixelPoint(winX, winY);
 
-        if (!_isShown)
+        var firstShow = !_isShown;
+        if (firstShow)
         {
             ShowActivated = false;
             Show();
-            EnsureNativeStyles();
-            var hwnd = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
-            if (hwnd != IntPtr.Zero)
+        }
+
+        EnsureNativeStyles();
+        var hwnd = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+        if (hwnd != IntPtr.Zero)
+        {
+            var flags = firstShow ? Win32.SWP_NOACTIVATE | Win32.SWP_SHOWWINDOW : Win32.SWP_NOACTIVATE;
+            Win32.SetWindowPos(hwnd, Win32.HWND_TOPMOST, winX, winY, winPxW, winPxH, flags);
+            if (firstShow)
             {
-                Win32.SetWindowPos(
-                    hwnd,
-                    Win32.HWND_TOPMOST,
-                    winX,
-                    winY,
-                    winPxW,
-                    winPxH,
-                    Win32.SWP_NOACTIVATE | Win32.SWP_SHOWWINDOW);
                 Win32.ShowWindow(hwnd, Win32.SW_SHOWNOACTIVATE);
             }
-            _isShown = true;
         }
-        else
-        {
-            EnsureNativeStyles();
-            var hwnd = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
-            if (hwnd != IntPtr.Zero)
-            {
-                Win32.SetWindowPos(
-                    hwnd,
-                    Win32.HWND_TOPMOST,
-                    winX,
-                    winY,
-                    winPxW,
-                    winPxH,
-                    Win32.SWP_NOACTIVATE);
-            }
-        }
+        _isShown = true;
 
         _glassBackdrop.InvalidateVisual();
         _animTimer.Start();
@@ -308,7 +304,7 @@ public sealed partial class DictationHudWindow : Window
         }
 
         _captionText.Text = string.IsNullOrWhiteSpace(caption)
-            ? L.T("Listening…", "正在聆听…")
+            ? ListeningCaption
             : FormatCaptionTail(caption);
     }
 
@@ -355,49 +351,26 @@ public sealed partial class DictationHudWindow : Window
     /// Renders a crisp verification PNG of the 21-band Liquid Glass Dictation Capsule HUD in Dark or Light
     /// mode using realistic synthetic voice spectrum data without opening the microphone.
     /// </summary>
-    public static async Task RenderPreviewPngAsync(string path, bool isDark)
+    public static Task RenderPreviewPngAsync(string path, bool isDark)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-
         var theme = isDark ? PaletteTheme.Dark : PaletteTheme.Light;
         var win = new DictationHudWindow
         {
             ShowActivated = false,
             ShowInTaskbar = false,
             RequestedThemeVariant = isDark ? ThemeVariant.Dark : ThemeVariant.Light,
+            _isShuttingDown = true,
         };
         win.ApplyPreviewState(theme);
+        win.Opened += (_, _) => win.EnsureNativeStyles();
 
         var (winX, winY, _, _) = ResolveCursorMonitorFrame();
         win.Position = new PixelPoint(winX, winY);
 
-        try
-        {
-            win.Show();
-            win.EnsureNativeStyles();
-            await Task.Delay(220);
-            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
-
-            var scale = win.RenderScaling > 0 ? win.RenderScaling : 1.0;
-            var root = win.CaptureRoot;
-            var dipW = root.Bounds.Width > 0 ? root.Bounds.Width : win.Width;
-            var dipH = root.Bounds.Height > 0 ? root.Bounds.Height : win.Height;
-            var pxW = Math.Max(1, (int)Math.Round(dipW * scale));
-            var pxH = Math.Max(1, (int)Math.Round(dipH * scale));
-
-            using var rtb = new RenderTargetBitmap(new PixelSize(pxW, pxH), new Vector(96 * scale, 96 * scale));
-            rtb.Render(root);
-
-            using var stream = File.Create(path);
-            rtb.Save(stream, new PngBitmapEncoderOptions());
-        }
-        finally
-        {
-            win.Shutdown();
-        }
+        return SubWindowChrome.CapturePreviewPngAsync(win, win._outerRoot, path, settleDelayMs: 220);
     }
 
-    internal void ApplyPreviewState(PaletteTheme theme)
+    private void ApplyPreviewState(PaletteTheme theme)
     {
         ApplyChromeTheme(theme);
         _isProcessing = false;
@@ -421,7 +394,7 @@ public sealed partial class DictationHudWindow : Window
         _spectrumVisualizer.SetBands(previewBands);
     }
 
-    internal void EnsureNativeStyles()
+    private void EnsureNativeStyles()
     {
         var hwnd = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
         if (hwnd == IntPtr.Zero) return;
@@ -433,11 +406,11 @@ public sealed partial class DictationHudWindow : Window
             _stylesApplied = true;
         }
 
-        var exStyle = GetWindowLongPtr(hwnd, GwlExStyle).ToInt64();
+        var exStyle = Win32.GetWindowLongPtr(hwnd, GwlExStyle).ToInt64();
         var desired = exStyle | WsExToolWindow | WsExNoActivate;
         if (desired != exStyle)
         {
-            SetWindowLongPtr(hwnd, GwlExStyle, new IntPtr(desired));
+            Win32.SetWindowLongPtr(hwnd, GwlExStyle, new IntPtr(desired));
         }
     }
 
@@ -484,9 +457,7 @@ public sealed partial class DictationHudWindow : Window
         StyleActionButton(_stopButton, hovered: false, isStop: true);
         StyleActionButton(_cancelButton, hovered: false, isStop: false);
 
-        _stopGlyph.Background = theme.IsDark
-            ? new SolidColorBrush(Color.FromArgb(255, 255, 96, 88))
-            : new SolidColorBrush(Color.FromArgb(255, 229, 55, 44));
+        _stopGlyph.Background = theme.IsDark ? StopGlyphDarkBrush : StopGlyphLightBrush;
         _cancelGlyph.Foreground = theme.TextSecondary;
     }
 
@@ -517,21 +488,13 @@ public sealed partial class DictationHudWindow : Window
     {
         if (_theme.IsDark)
         {
-            button.Background = hovered
-                ? new SolidColorBrush(isStop ? Color.FromArgb(62, 255, 82, 74) : Color.FromArgb(46, 255, 255, 255))
-                : new SolidColorBrush(Color.FromArgb(24, 255, 255, 255));
-            button.BorderBrush = hovered
-                ? new SolidColorBrush(isStop ? Color.FromArgb(148, 255, 110, 102) : Color.FromArgb(95, 255, 255, 255))
-                : new SolidColorBrush(Color.FromArgb(42, 255, 255, 255));
+            button.Background = hovered ? (isStop ? DarkStopHoverBg : DarkCancelHoverBg) : DarkBtnBg;
+            button.BorderBrush = hovered ? (isStop ? DarkStopHoverBorder : DarkCancelHoverBorder) : DarkBtnBorder;
         }
         else
         {
-            button.Background = hovered
-                ? new SolidColorBrush(isStop ? Color.FromArgb(36, 239, 68, 68) : Color.FromArgb(196, 255, 255, 255))
-                : new SolidColorBrush(Color.FromArgb(132, 255, 255, 255));
-            button.BorderBrush = hovered
-                ? new SolidColorBrush(isStop ? Color.FromArgb(118, 229, 55, 44) : Color.FromArgb(54, 15, 23, 42))
-                : new SolidColorBrush(Color.FromArgb(28, 15, 23, 42));
+            button.Background = hovered ? (isStop ? LightStopHoverBg : LightCancelHoverBg) : LightBtnBg;
+            button.BorderBrush = hovered ? (isStop ? LightStopHoverBorder : LightCancelHoverBorder) : LightBtnBorder;
         }
     }
 
@@ -594,12 +557,6 @@ public sealed partial class DictationHudWindow : Window
 
         return (x, y, winPxW, winPxH);
     }
-
-    [LibraryImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
-    private static partial IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
-
-    [LibraryImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
-    private static partial IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
 
     // MARK: - Custom Skia Visuals
 
@@ -676,11 +633,12 @@ public sealed partial class DictationHudWindow : Window
                 var haloAlpha = (byte)Math.Clamp((int)Math.Round((isDark ? 140 : 108) * pulse), 20, 180);
                 var haloColor = new SKColor(coreColor.Red, coreColor.Green, coreColor.Blue, haloAlpha);
 
+                using (var haloBlur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 2.8f + pulse * 1.4f))
                 using (var haloPaint = new SKPaint
                 {
                     IsAntialias = true,
                     Color = haloColor,
-                    MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 2.8f + pulse * 1.4f),
+                    MaskFilter = haloBlur,
                 })
                 {
                     canvas.DrawCircle(cx, cy, 4.1f + pulse * 1.1f, haloPaint);
@@ -756,6 +714,20 @@ public sealed partial class DictationHudWindow : Window
 
         private sealed class SpectrumDrawOp(Rect bounds, SKSize size, double[] bands, bool isDark) : ICustomDrawOperation
         {
+            private static readonly SKColor[] DarkBarColors =
+            [
+                new(56, 189, 248, 255),   // Sky blue
+                new(96, 165, 250, 255),   // Azure
+                new(129, 140, 248, 255),  // Luminous indigo
+            ];
+            private static readonly SKColor[] LightBarColors =
+            [
+                new(2, 132, 199, 245),    // Deep sky
+                new(37, 99, 235, 250),    // Cobalt blue
+                new(79, 70, 229, 250),    // Rich indigo
+            ];
+            private static readonly float[] BarColorStops = [0f, 0.5f, 1f];
+
             public Rect Bounds => bounds;
             public void Dispose() { }
             public bool Equals(ICustomDrawOperation? other) => false;
@@ -782,33 +754,19 @@ public sealed partial class DictationHudWindow : Window
                 var minBarHeight = Math.Max(barWidth, 4.2f);
                 var maxBarHeight = Math.Max(minBarHeight + 2f, h - 2.0f);
 
-                // Sky-blue -> electric azure -> luminous indigo gradient spanning all 21 bands.
-                var barColors = isDark
-                    ? new[]
-                    {
-                        new SKColor(56, 189, 248, 255),   // Sky blue
-                        new SKColor(96, 165, 250, 255),   // Azure
-                        new SKColor(129, 140, 248, 255),  // Luminous indigo
-                    }
-                    : new[]
-                    {
-                        new SKColor(2, 132, 199, 245),    // Deep sky
-                        new SKColor(37, 99, 235, 250),    // Cobalt blue
-                        new SKColor(79, 70, 229, 250),    // Rich indigo
-                    };
-
                 using var barShader = SKShader.CreateLinearGradient(
                     new SKPoint(startX, 0),
                     new SKPoint(startX + totalSpan, 0),
-                    barColors,
-                    [0f, 0.5f, 1f],
+                    isDark ? DarkBarColors : LightBarColors,
+                    BarColorStops,
                     SKShaderTileMode.Clamp);
 
+                using var glowBlur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, isDark ? 3.2f : 2.1f);
                 using var glowPaint = new SKPaint
                 {
                     IsAntialias = true,
                     Shader = barShader,
-                    MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, isDark ? 3.2f : 2.1f),
+                    MaskFilter = glowBlur,
                 };
 
                 using var barPaint = new SKPaint
@@ -868,24 +826,15 @@ public sealed partial class DictationHudWindow : Window
         public static readonly StyledProperty<bool> IsDarkProperty =
             AvaloniaProperty.Register<DictationGlassBackdrop, bool>(nameof(IsDark), true);
 
-        public static readonly StyledProperty<double> CornerRadiusValueProperty =
-            AvaloniaProperty.Register<DictationGlassBackdrop, double>(nameof(CornerRadiusValue), CapsuleRadius);
-
         static DictationGlassBackdrop()
         {
-            AffectsRender<DictationGlassBackdrop>(IsDarkProperty, CornerRadiusValueProperty);
+            AffectsRender<DictationGlassBackdrop>(IsDarkProperty);
         }
 
         public bool IsDark
         {
             get => GetValue(IsDarkProperty);
             set => SetValue(IsDarkProperty, value);
-        }
-
-        public double CornerRadiusValue
-        {
-            get => GetValue(CornerRadiusValueProperty);
-            set => SetValue(CornerRadiusValueProperty, value);
         }
 
         public override void Render(DrawingContext context)
@@ -895,7 +844,7 @@ public sealed partial class DictationHudWindow : Window
             if (w <= 1 || h <= 1) return;
 
             var drawBounds = new Rect(-ShadowGutter, -ShadowGutter, w + ShadowGutter * 2, h + ShadowGutter * 2);
-            context.Custom(new CapsuleDrawOp(drawBounds, new SKSize((float)w, (float)h), (float)CornerRadiusValue, IsDark));
+            context.Custom(new CapsuleDrawOp(drawBounds, new SKSize((float)w, (float)h), (float)CapsuleRadius, IsDark));
         }
 
         private sealed class CapsuleDrawOp(Rect bounds, SKSize size, float radius, bool isDark) : ICustomDrawOperation
@@ -921,11 +870,12 @@ public sealed partial class DictationHudWindow : Window
                 // 1. Multi-layered soft outer drop shadow inside the transparent gutter.
                 canvas.Save();
                 canvas.Translate(0, 8.0f);
+                using (var ambientBlur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 12.0f))
                 using (var ambient = new SKPaint
                 {
                     IsAntialias = true,
                     Color = isDark ? new SKColor(0, 0, 0, 134) : new SKColor(15, 24, 48, 58),
-                    MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 12.0f),
+                    MaskFilter = ambientBlur,
                 })
                 {
                     canvas.DrawPath(squircle, ambient);
@@ -934,11 +884,12 @@ public sealed partial class DictationHudWindow : Window
 
                 canvas.Save();
                 canvas.Translate(0, 2.4f);
+                using (var contactBlur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 4.2f))
                 using (var contact = new SKPaint
                 {
                     IsAntialias = true,
                     Color = isDark ? new SKColor(0, 0, 0, 88) : new SKColor(18, 28, 52, 36),
-                    MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 4.2f),
+                    MaskFilter = contactBlur,
                 })
                 {
                     canvas.DrawPath(squircle, contact);

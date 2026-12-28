@@ -1,5 +1,4 @@
 using Avalonia.Threading;
-using Winstinct.Core.Search;
 using Winstinct.Core.WindowManagement;
 using Winstinct.Launcher;
 using Winstinct.Palette;
@@ -26,6 +25,7 @@ public sealed class WindowSwitcherScreen : IPaletteScreen
     private bool _needsRefresh = true;
     private long _currentWindowHandle;
     private long _previousWindowHandle;
+    private DispatcherTimer? _closeRefreshTimer;
 
     public WindowSwitcherScreen(AppCore core, IPaletteHost host, bool backwards = false)
     {
@@ -37,7 +37,6 @@ public sealed class WindowSwitcherScreen : IPaletteScreen
     }
 
     public string Placeholder => L.SwitchWindowsPlaceholder;
-    public bool IsRoot => false;
     public string? EmptyMessage => L.T("No matching windows", "未找到匹配的窗口");
     public string? TabHintText => L.T("Refresh", "刷新");
     public Action? TabHintAction => RefreshWindows;
@@ -113,6 +112,8 @@ public sealed class WindowSwitcherScreen : IPaletteScreen
     public void Deactivate()
     {
         _needsRefresh = true;
+        _closeRefreshTimer?.Stop();
+        _closeRefreshTimer = null;
     }
 
     private void ReloadSnapshot()
@@ -128,8 +129,6 @@ public sealed class WindowSwitcherScreen : IPaletteScreen
     private void RefreshWindows()
     {
         _needsRefresh = true;
-        ReloadSnapshot();
-        Rows = BuildRows(_query);
         _host.Rerender();
     }
 
@@ -191,7 +190,8 @@ public sealed class WindowSwitcherScreen : IPaletteScreen
 
         foreach (var w in displayOrder)
         {
-            var processLabel = FormatProcessLabel(w);
+            var processKey = Win32WindowController.NormalizeProcessKey(w.ProcessName, w.ExecutablePath);
+            var processLabel = processKey.Length > 0 ? processKey : null;
             string? trailing = null;
             if (w.IsMinimized)
             {
@@ -247,35 +247,25 @@ public sealed class WindowSwitcherScreen : IPaletteScreen
             _host.ShowNotice(L.T($"Closing \"{window.Title}\"", $"正在关闭“{window.Title}”"));
             // Immediately remove from snapshot and perform a short follow-up sync once the app finishes closing.
             _snapshot = _snapshot.Where(w => w.Handle != window.Handle).ToList();
-            Rows = BuildRows(_query);
             _host.Rerender();
 
+            _closeRefreshTimer?.Stop();
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
             timer.Tick += (_, _) =>
             {
                 timer.Stop();
+                if (_closeRefreshTimer == timer) _closeRefreshTimer = null;
                 if (_needsRefresh) return;
                 ReloadSnapshot();
                 Rows = BuildRows(_query);
                 RowsChanged?.Invoke();
             };
+            _closeRefreshTimer = timer;
             timer.Start();
         }
         else
         {
             _host.ShowNotice(L.T("Could not close window", "无法关闭该窗口"), isError: true);
         }
-    }
-
-    private static string? FormatProcessLabel(WindowInfo window)
-    {
-        var clean = EntryNaming.StrippingExecutableExtension(window.ProcessName?.Trim() ?? string.Empty);
-        if (clean.Length > 0) return clean;
-        if (!string.IsNullOrWhiteSpace(window.ExecutablePath))
-        {
-            var stem = EntryNaming.StrippingExecutableExtension(Path.GetFileName(window.ExecutablePath.Trim()));
-            if (stem.Length > 0) return stem;
-        }
-        return null;
     }
 }

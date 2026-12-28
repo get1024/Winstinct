@@ -11,7 +11,7 @@ public sealed class WindowActionMemory
 {
     private readonly record struct CycleEntry(WindowCommandId Command, int Step);
 
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly Dictionary<long, CycleEntry> _cycles = [];
     private readonly Dictionary<long, SavedWindowBounds> _restorePoints = [];
 
@@ -52,28 +52,11 @@ public sealed class WindowActionMemory
         }
     }
 
-    public int AdvanceCycle(nint handle, WindowCommandId command) => AdvanceCycle((long)handle, command);
-
-    /// <summary>Peeks what the next cycle step would be without mutating state.</summary>
-    public int PeekNextCycleStep(long handle, WindowCommandId command)
-    {
-        lock (_gate)
-        {
-            return _cycles.TryGetValue(handle, out var current) && current.Command == command
-                ? current.Step + 1
-                : 0;
-        }
-    }
-
-    public int PeekNextCycleStep(nint handle, WindowCommandId command) => PeekNextCycleStep((long)handle, command);
-
     /// <summary>Resets only the command cycling counter for <paramref name="handle"/>.</summary>
     public void ResetCycle(long handle)
     {
         lock (_gate) _cycles.Remove(handle);
     }
-
-    public void ResetCycle(nint handle) => ResetCycle((long)handle);
 
     /// <summary>
     /// Saves <paramref name="currentBounds"/> as the single-level restore point if none is already saved for <paramref name="handle"/>.
@@ -90,22 +73,15 @@ public sealed class WindowActionMemory
         }
     }
 
-    public bool TrySaveRestorePoint(nint handle, WindowRect currentBounds, string? displayId = null) =>
-        TrySaveRestorePoint((long)handle, currentBounds, displayId);
-
     public bool HasRestorePoint(long handle)
     {
         lock (_gate) return _restorePoints.ContainsKey(handle);
     }
 
-    public bool HasRestorePoint(nint handle) => HasRestorePoint((long)handle);
-
     public SavedWindowBounds? GetRestorePoint(long handle)
     {
         lock (_gate) return _restorePoints.TryGetValue(handle, out var saved) ? saved : null;
     }
-
-    public SavedWindowBounds? GetRestorePoint(nint handle) => GetRestorePoint((long)handle);
 
     /// <summary>
     /// Pops and returns the saved pre-tiled bounds for <paramref name="handle"/> and clears its cycle state.
@@ -115,15 +91,9 @@ public sealed class WindowActionMemory
         lock (_gate)
         {
             _cycles.Remove(handle);
-            if (_restorePoints.Remove(handle, out var saved))
-            {
-                return saved;
-            }
-            return null;
+            return _restorePoints.Remove(handle, out var saved) ? saved : null;
         }
     }
-
-    public SavedWindowBounds? ConsumeRestorePoint(nint handle) => ConsumeRestorePoint((long)handle);
 
     /// <summary>Removes both cycle state and restore point for a closed window handle.</summary>
     public void Forget(long handle)
@@ -132,18 +102,6 @@ public sealed class WindowActionMemory
         {
             _cycles.Remove(handle);
             _restorePoints.Remove(handle);
-        }
-    }
-
-    public void Forget(nint handle) => Forget((long)handle);
-
-    /// <summary>Clears all remembered cycling and restore state across all windows.</summary>
-    public void Clear()
-    {
-        lock (_gate)
-        {
-            _cycles.Clear();
-            _restorePoints.Clear();
         }
     }
 }

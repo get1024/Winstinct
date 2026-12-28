@@ -66,6 +66,8 @@ namespace Winstinct;
 /// </summary>
 public sealed class AppCore
 {
+    private static readonly Func<DateTimeOffset> UtcNow = () => DateTimeOffset.UtcNow;
+
     private readonly List<IDisposable> _disposables = [];
     private string? _everythingPath;
     private WinstinctSettings _lastSavedSnapshot;
@@ -222,46 +224,46 @@ public sealed class AppCore
         Ranking = new LauncherRankingStore(AppPaths.Ranking, () => DateTimeOffset.Now);
         Favorites = new FavoritesStore();
         Customization = new LauncherCustomizationStore(AppPaths.Customization);
-        Clipboard = new ClipboardStore(AppPaths.ClipboardDb, () => DateTimeOffset.UtcNow);
-        Snippets = new SnippetStore(SnippetsDirectory, () => DateTimeOffset.UtcNow);
+        Clipboard = new ClipboardStore(AppPaths.ClipboardDb, UtcNow);
+        Snippets = new SnippetStore(SnippetsDirectory, UtcNow);
 
         var quicklinksExisted = File.Exists(AppPaths.Quicklinks);
-        Quicklinks = new QuicklinkStore(AppPaths.Quicklinks, () => DateTimeOffset.UtcNow);
+        Quicklinks = new QuicklinkStore(AppPaths.Quicklinks, UtcNow);
         if (!quicklinksExisted && Quicklinks.IsAvailable)
         {
             Quicklinks.SeedDefaultsIfEmpty();
         }
 
-        CalculatorHistory = new CalculatorHistoryStore(AppPaths.CalculatorHistory, () => DateTimeOffset.UtcNow);
-        EmojiUsage = new EmojiUsageStore(AppPaths.EmojiUsage, () => DateTimeOffset.UtcNow);
+        CalculatorHistory = new CalculatorHistoryStore(AppPaths.CalculatorHistory, UtcNow);
+        EmojiUsage = new EmojiUsageStore(AppPaths.EmojiUsage, UtcNow);
         if (EmojiUsage.PreferredSkinTone != Settings.Emoji.SkinTone)
         {
             EmojiUsage.SetSkinTone(Settings.Emoji.SkinTone);
         }
 
-        WindowLayouts = new WindowLayoutStore(AppPaths.WindowLayouts, () => DateTimeOffset.UtcNow);
-        RoomParking = new RoomParkingLedger(AppPaths.RoomParking, () => DateTimeOffset.UtcNow);
-        Notes = new NoteStore(NotesDirectory, () => DateTimeOffset.UtcNow);
+        WindowLayouts = new WindowLayoutStore(AppPaths.WindowLayouts, UtcNow);
+        RoomParking = new RoomParkingLedger(AppPaths.RoomParking, UtcNow);
+        Notes = new NoteStore(NotesDirectory, UtcNow);
         Dictionary = new DictionaryEngine(AppPaths.DictionaryDir);
 
         var cmdsExisted = File.Exists(AppPaths.CustomCommands);
-        CustomCommands = new CustomCommandStore(AppPaths.CustomCommands, () => DateTimeOffset.UtcNow);
+        CustomCommands = new CustomCommandStore(AppPaths.CustomCommands, UtcNow);
         if (!cmdsExisted && CustomCommands.IsAvailable)
         {
             CustomCommands.SeedExamplesIfEmpty();
         }
 
-        DeepLinkConsents = new DeepLinkConsentStore(AppPaths.DeepLinkConsents, () => DateTimeOffset.UtcNow);
+        DeepLinkConsents = new DeepLinkConsentStore(AppPaths.DeepLinkConsents, UtcNow);
         Onboarding = new OnboardingStore(AppPaths.Onboarding);
 
         // Wave 3 Stores
         Directory.CreateDirectory(AppPaths.ExtensionsDir);
-        AIChats = new AIChatStore(AppPaths.AIChatsDb, () => DateTimeOffset.UtcNow);
-        MCPTrust = new MCPTrustStore(AppPaths.MCPTrust, () => DateTimeOffset.UtcNow);
+        AIChats = new AIChatStore(AppPaths.AIChatsDb, UtcNow);
+        MCPTrust = new MCPTrustStore(AppPaths.MCPTrust, UtcNow);
         QuickActions = new QuickActionStore(AppPaths.QuickActions);
-        Calendar = new LocalCalendarStore(AppPaths.Calendar, () => DateTimeOffset.UtcNow);
+        Calendar = new LocalCalendarStore(AppPaths.Calendar, UtcNow);
         WidgetLayouts = new WidgetLayoutStore(AppPaths.Widgets);
-        DictationVolume = new DictationVolumeLedger(AppPaths.DictationLedger, () => DateTimeOffset.UtcNow);
+        DictationVolume = new DictationVolumeLedger(AppPaths.DictationLedger, UtcNow);
         Extensions = new ExtensionRegistryStore(AppPaths.ExtensionsDir, AppPaths.ExtensionsState, Settings.Extensions.DevModeFolder);
         SyncState = new SyncStateStore(AppPaths.CloudSyncState);
 
@@ -476,6 +478,18 @@ public sealed class AppCore
         _disposables.Add(disposable);
     }
 
+    public void RegisterDisposable(Action onDispose)
+    {
+        ArgumentNullException.ThrowIfNull(onDispose);
+        _disposables.Add(new ActionDisposable(onDispose));
+    }
+
+    private sealed class ActionDisposable(Action onDispose) : IDisposable
+    {
+        private Action? _onDispose = onDispose;
+        public void Dispose() => Interlocked.Exchange(ref _onDispose, null)?.Invoke();
+    }
+
     /// <summary>Applies a modified settings snapshot, saves atomically if requested, and notifies all listeners.</summary>
     public SettingsDiff ApplySettings(WinstinctSettings updated, bool save = true)
     {
@@ -494,8 +508,8 @@ public sealed class AppCore
         if (save) SettingsStore.Save(Settings);
         if (languageChanged) L.SetLanguage(Settings.Language);
         if (loginChanged) LoginItem.Apply(Settings.LaunchAtLogin);
-        if (snippetsPathChanged) Snippets = new SnippetStore(SnippetsDirectory, () => DateTimeOffset.UtcNow);
-        if (notesPathChanged) Notes = new NoteStore(NotesDirectory, () => DateTimeOffset.UtcNow);
+        if (snippetsPathChanged) Snippets = new SnippetStore(SnippetsDirectory, UtcNow);
+        if (notesPathChanged) Notes = new NoteStore(NotesDirectory, UtcNow);
         if (extDevChanged) Extensions = new ExtensionRegistryStore(AppPaths.ExtensionsDir, AppPaths.ExtensionsState, Settings.Extensions.DevModeFolder);
         if (EmojiUsage.PreferredSkinTone != Settings.Emoji.SkinTone) EmojiUsage.SetSkinTone(Settings.Emoji.SkinTone);
 
@@ -509,9 +523,6 @@ public sealed class AppCore
         return diff;
     }
 
-    /// <summary>Saves the current in-memory <see cref="Settings"/> instance and broadcasts any changes.</summary>
-    public SettingsDiff SaveSettings() => ApplySettings(Settings, save: true);
-
     /// <summary>Reloads settings.json from disk and applies any differences live.</summary>
     public SettingsDiff ReloadSettingsFromDisk()
     {
@@ -524,19 +535,31 @@ public sealed class AppCore
 
     private static string? RunningEverything()
     {
+        var processes = Process.GetProcessesByName("Everything");
         try
         {
-            return Process.GetProcessesByName("Everything").Select(p => p.MainModule?.FileName).FirstOrDefault(p => p is not null);
-        }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
-        {
+            foreach (var process in processes)
+            {
+                try
+                {
+                    if (process.MainModule?.FileName is { } fileName) return fileName;
+                }
+                catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+                {
+                    // Skip elevated or exiting processes.
+                }
+            }
             return null;
+        }
+        finally
+        {
+            foreach (var process in processes) process.Dispose();
         }
     }
 
     public void StartEverything(string path)
     {
-        Process.Start(new ProcessStartInfo(path, "-startup") { UseShellExecute = true });
+        using var _ = Process.Start(new ProcessStartInfo(path, "-startup") { UseShellExecute = true });
         Palette.ShowNotice(L.StartEverything);
     }
 
@@ -547,7 +570,7 @@ public sealed class AppCore
         var start = new ProcessStartInfo(path) { UseShellExecute = true };
         start.ArgumentList.Add("-search");
         start.ArgumentList.Add(query);
-        Process.Start(start);
+        using var _ = Process.Start(start);
     }
 
     public void OpenSettings(string? tabId = null)
@@ -564,21 +587,21 @@ public sealed class AppCore
 
     public void Quit()
     {
+        static void TryDispose(IDisposable resource)
+        {
+            try { resource.Dispose(); }
+            catch { /* shutting down */ }
+        }
+
         for (var i = _disposables.Count - 1; i >= 0; i--)
         {
-            try { _disposables[i].Dispose(); }
-            catch { /* shutting down */ }
+            TryDispose(_disposables[i]);
         }
         _disposables.Clear();
 
-        try { Clipboard.Dispose(); }
-        catch { /* shutting down */ }
-
-        try { Dictionary.Dispose(); }
-        catch { /* shutting down */ }
-
-        try { AIChats.Dispose(); }
-        catch { /* shutting down */ }
+        TryDispose(Clipboard);
+        TryDispose(Dictionary);
+        TryDispose(AIChats);
 
         Palette.Shutdown();
         if (Avalonia.Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)

@@ -135,11 +135,13 @@ public static class AutomationsFeature
             catch (OperationCanceledException)
             {
                 try { process.Kill(entireProcessTree: true); } catch { /* timeout cleanup */ }
+                _ = stdoutTask.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                _ = stderrTask.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
                 return [];
             }
 
             var csv = await stdoutTask.ConfigureAwait(false);
-            _ = stderrTask;
+            await stderrTask.ConfigureAwait(false);
 
             if (string.IsNullOrWhiteSpace(csv)) return [];
             var discovered = ParseSchtasksCsv(csv);
@@ -208,7 +210,7 @@ public static class AutomationsFeature
         return results;
     }
 
-    private static int FindColumn(IReadOnlyList<string> header, string[] candidates, int fallback)
+    private static int FindColumn(IReadOnlyList<string> header, ReadOnlySpan<string> candidates, int fallback)
     {
         for (var i = 0; i < header.Count; i++)
         {

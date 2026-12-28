@@ -1,6 +1,4 @@
-using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Winstinct.Core.Launcher;
 using Winstinct.Core.Search;
 
@@ -26,17 +24,6 @@ public sealed class QuicklinkStorageException(string message, Exception? innerEx
 /// </summary>
 public sealed class QuicklinkStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
-
     private readonly string? _filePath;
     private readonly Func<DateTimeOffset> _clock;
     private readonly List<QuicklinkEntry> _entries = [];
@@ -68,8 +55,7 @@ public sealed class QuicklinkStore
             foreach (var entry in loaded)
             {
                 if (string.IsNullOrWhiteSpace(entry.Name) || string.IsNullOrWhiteSpace(entry.Link)) continue;
-                var normalized = NormalizeEntry(entry, isNew: string.IsNullOrWhiteSpace(entry.Id));
-                _entries.Add(normalized);
+                _entries.Add(NormalizeEntry(entry));
             }
             SortAndRebuildProfiles();
         }
@@ -116,7 +102,7 @@ public sealed class QuicklinkStore
             CreatedAt = entry.CreatedAt == default ? now : entry.CreatedAt,
             UpdatedAt = now,
             PinnedAt = entry.IsPinned ? (entry.PinnedAt ?? now) : null,
-        }, isNew: false);
+        });
 
         _entries.Add(created);
         Commit();
@@ -142,7 +128,7 @@ public sealed class QuicklinkStore
             CreatedAt = existing.CreatedAt,
             UpdatedAt = now,
             PinnedAt = entry.IsPinned ? (existing.PinnedAt ?? entry.PinnedAt ?? now) : null,
-        }, isNew: false);
+        });
 
         _entries[index] = updated;
         Commit();
@@ -203,7 +189,7 @@ public sealed class QuicklinkStore
     public string ExportJson()
     {
         var archive = new QuicklinkArchive(1, _entries);
-        return JsonSerializer.Serialize(archive, JsonOptions);
+        return JsonSerializer.Serialize(archive, CoreJsonOptions.IndentedIgnoreNull);
     }
 
     /// <summary>
@@ -264,7 +250,7 @@ public sealed class QuicklinkStore
                 CreatedAt = raw.CreatedAt == default ? now : raw.CreatedAt,
                 UpdatedAt = now,
                 PinnedAt = raw.IsPinned ? (raw.PinnedAt ?? now) : null,
-            }, isNew: false);
+            });
 
             _entries.Add(entry);
             imported.Add(entry);
@@ -310,104 +296,31 @@ public sealed class QuicklinkStore
         var now = timestamp ?? DateTimeOffset.UtcNow;
         return
         [
-            new QuicklinkEntry
-            {
-                Id = "builtin-google",
-                Name = "Google Search",
-                Link = "https://www.google.com/search?q={argument name=\"Query\"}",
-                IconGlyph = "\uE721",
-                IconTint = "#4285F4",
-                Keyword = "g",
-                ShowInLauncher = true,
-                CreatedAt = now,
-                UpdatedAt = now,
-            },
-            new QuicklinkEntry
-            {
-                Id = "builtin-github",
-                Name = "GitHub Search",
-                Link = "https://github.com/search?q={argument name=\"Query\"}",
-                IconGlyph = "\uE943",
-                IconTint = "#8B949E",
-                Keyword = "gh",
-                ShowInLauncher = true,
-                CreatedAt = now,
-                UpdatedAt = now,
-            },
-            new QuicklinkEntry
-            {
-                Id = "builtin-bing",
-                Name = "Bing Search",
-                Link = "https://www.bing.com/search?q={argument name=\"Query\"}",
-                IconGlyph = "\uE721",
-                IconTint = "#008373",
-                Keyword = "b",
-                ShowInLauncher = true,
-                CreatedAt = now,
-                UpdatedAt = now,
-            },
-            new QuicklinkEntry
-            {
-                Id = "builtin-youtube",
-                Name = "YouTube Search",
-                Link = "https://www.youtube.com/results?search_query={argument name=\"Query\"}",
-                IconGlyph = "\uE714",
-                IconTint = "#FF0000",
-                Keyword = "yt",
-                ShowInLauncher = true,
-                CreatedAt = now,
-                UpdatedAt = now,
-            },
-            new QuicklinkEntry
-            {
-                Id = "builtin-wikipedia",
-                Name = "Wikipedia",
-                Link = "https://en.wikipedia.org/wiki/Special:Search?search={argument name=\"Topic\"}",
-                IconGlyph = "\uE736",
-                IconTint = "#A0AEC0",
-                Keyword = "wiki",
-                ShowInLauncher = true,
-                CreatedAt = now,
-                UpdatedAt = now,
-            },
-            new QuicklinkEntry
-            {
-                Id = "builtin-translate",
-                Name = "Google Translate",
-                Link = "https://translate.google.com/?sl=auto&tl=zh-CN&text={argument name=\"Text\"}",
-                IconGlyph = "\uE8C1",
-                IconTint = "#4285F4",
-                Keyword = "tr",
-                ShowInLauncher = true,
-                CreatedAt = now,
-                UpdatedAt = now,
-            },
-            new QuicklinkEntry
-            {
-                Id = "builtin-mdn",
-                Name = "MDN Web Docs",
-                Link = "https://developer.mozilla.org/en-US/search?q={argument name=\"Query\"}",
-                IconGlyph = "\uE943",
-                IconTint = "#83D0F2",
-                Keyword = "mdn",
-                ShowInLauncher = true,
-                CreatedAt = now,
-                UpdatedAt = now,
-            },
-            new QuicklinkEntry
-            {
-                Id = "builtin-stackoverflow",
-                Name = "Stack Overflow",
-                Link = "https://stackoverflow.com/search?q={argument name=\"Query\"}",
-                IconGlyph = "\uE897",
-                IconTint = "#F48024",
-                Keyword = "so",
-                ShowInLauncher = true,
-                CreatedAt = now,
-                UpdatedAt = now,
-            },
+            BuiltIn("builtin-google", "Google Search", "https://www.google.com/search?q={argument name=\"Query\"}", "\uE721", "#4285F4", "g", now),
+            BuiltIn("builtin-github", "GitHub Search", "https://github.com/search?q={argument name=\"Query\"}", "\uE943", "#8B949E", "gh", now),
+            BuiltIn("builtin-bing", "Bing Search", "https://www.bing.com/search?q={argument name=\"Query\"}", "\uE721", "#008373", "b", now),
+            BuiltIn("builtin-youtube", "YouTube Search", "https://www.youtube.com/results?search_query={argument name=\"Query\"}", "\uE714", "#FF0000", "yt", now),
+            BuiltIn("builtin-wikipedia", "Wikipedia", "https://en.wikipedia.org/wiki/Special:Search?search={argument name=\"Topic\"}", "\uE736", "#A0AEC0", "wiki", now),
+            BuiltIn("builtin-translate", "Google Translate", "https://translate.google.com/?sl=auto&tl=zh-CN&text={argument name=\"Text\"}", "\uE8C1", "#4285F4", "tr", now),
+            BuiltIn("builtin-mdn", "MDN Web Docs", "https://developer.mozilla.org/en-US/search?q={argument name=\"Query\"}", "\uE943", "#83D0F2", "mdn", now),
+            BuiltIn("builtin-stackoverflow", "Stack Overflow", "https://stackoverflow.com/search?q={argument name=\"Query\"}", "\uE897", "#F48024", "so", now),
         ];
     }
+
+    private static QuicklinkEntry BuiltIn(
+        string id, string name, string link, string iconGlyph, string iconTint, string keyword, DateTimeOffset now) =>
+        new()
+        {
+            Id = id,
+            Name = name,
+            Link = link,
+            IconGlyph = iconGlyph,
+            IconTint = iconTint,
+            Keyword = keyword,
+            ShowInLauncher = true,
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
 
     private void EnsureAvailable()
     {
@@ -430,23 +343,25 @@ public sealed class QuicklinkStore
         }
     }
 
-    private QuicklinkEntry NormalizeEntry(QuicklinkEntry entry, bool isNew)
+    private QuicklinkEntry NormalizeEntry(QuicklinkEntry entry)
     {
         var now = _clock();
         return entry with
         {
-            Id = isNew || string.IsNullOrWhiteSpace(entry.Id) ? Guid.NewGuid().ToString("N") : entry.Id.Trim(),
+            Id = string.IsNullOrWhiteSpace(entry.Id) ? Guid.NewGuid().ToString("N") : entry.Id.Trim(),
             Name = entry.Name.Trim(),
             Link = entry.Link.Trim(),
-            OpenWith = string.IsNullOrWhiteSpace(entry.OpenWith) ? null : entry.OpenWith.Trim(),
-            IconGlyph = string.IsNullOrWhiteSpace(entry.IconGlyph) ? null : entry.IconGlyph.Trim(),
-            IconTint = string.IsNullOrWhiteSpace(entry.IconTint) ? null : entry.IconTint.Trim(),
-            Keyword = string.IsNullOrWhiteSpace(entry.Keyword) ? null : entry.Keyword.Trim(),
-            Alias = string.IsNullOrWhiteSpace(entry.Alias) ? null : entry.Alias.Trim(),
+            OpenWith = TrimOrNull(entry.OpenWith),
+            IconGlyph = TrimOrNull(entry.IconGlyph),
+            IconTint = TrimOrNull(entry.IconTint),
+            Keyword = TrimOrNull(entry.Keyword),
+            Alias = TrimOrNull(entry.Alias),
             CreatedAt = entry.CreatedAt == default ? now : entry.CreatedAt,
             UpdatedAt = entry.UpdatedAt == default ? now : entry.UpdatedAt,
         };
     }
+
+    private static string? TrimOrNull(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static IReadOnlyList<QuicklinkEntry> DecodeEntries(string json)
     {
@@ -458,7 +373,7 @@ public sealed class QuicklinkStore
 
         if (doc.RootElement.ValueKind == JsonValueKind.Array)
         {
-            return doc.RootElement.Deserialize<List<QuicklinkEntry>>(JsonOptions) ?? [];
+            return doc.RootElement.Deserialize<List<QuicklinkEntry>>(CoreJsonOptions.IndentedIgnoreNull) ?? [];
         }
 
         if (doc.RootElement.ValueKind == JsonValueKind.Object)
@@ -466,7 +381,7 @@ public sealed class QuicklinkStore
             if (doc.RootElement.TryGetProperty("quicklinks", out var prop)
                 || doc.RootElement.TryGetProperty("Quicklinks", out prop))
             {
-                return prop.Deserialize<List<QuicklinkEntry>>(JsonOptions) ?? [];
+                return prop.Deserialize<List<QuicklinkEntry>>(CoreJsonOptions.IndentedIgnoreNull) ?? [];
             }
 
             throw new JsonException("Expected a JSON array or an object with a 'quicklinks' property.");

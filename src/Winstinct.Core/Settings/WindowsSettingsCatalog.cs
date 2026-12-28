@@ -53,9 +53,6 @@ public static class WindowsSettingsCatalog
     public static WindowsSettingsEntry? Find(string id) =>
         !string.IsNullOrWhiteSpace(id) && ByIdLazy.Value.TryGetValue(id.Trim(), out var entry) ? entry : null;
 
-    public static IReadOnlyList<WindowsSettingsEntry> ByCategory(WindowsSettingsCategory category) =>
-        All.Where(e => e.Category == category).ToList();
-
     /// <summary>Builds a <see cref="SearchProfile"/> covering English name, Chinese name, and bilingual keywords.</summary>
     public static SearchProfile ProfileFor(WindowsSettingsEntry entry) =>
         ProfilesLazy.Value.TryGetValue(entry.Id, out var profile) ? profile : BuildProfile(entry);
@@ -78,22 +75,13 @@ public static class WindowsSettingsCatalog
             e => new LauncherOrder.Signals(null, LauncherUsage.Unused, 1, e.Name));
     }
 
-    private static SearchProfile BuildProfile(WindowsSettingsEntry e)
-    {
-        // Title is English name; Chinese name is included in both AlternateTitles (direct Han match)
-        // and Keywords (so ScriptRomanization indexes its Pinyin reading too!).
-        var alternates = new List<string> { e.ChineseName };
-        var keywords = new List<string> { e.ChineseName };
-        keywords.AddRange(e.Keywords);
-        keywords.AddRange(e.ChineseKeywords);
-
-        return EntryNaming.Profile(new EntryNaming.Sources(e.Name)
+    private static SearchProfile BuildProfile(WindowsSettingsEntry e) =>
+        EntryNaming.Profile(new EntryNaming.Sources(e.Name)
         {
-            AlternateTitles = alternates,
+            AlternateTitles = [e.ChineseName],
             Subtitle = e.ChineseName,
-            Keywords = keywords,
+            Keywords = [.. e.Keywords, .. e.ChineseKeywords],
         });
-    }
 
     private static WindowsSettingsEntry S(
         string id,

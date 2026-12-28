@@ -1,6 +1,4 @@
-using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Winstinct.Core.Launcher;
 
 namespace Winstinct.Core.Emoji;
@@ -11,17 +9,6 @@ public sealed record EmojiUsageRecord(string Glyph, int Count, DateTimeOffset La
 /// <summary>Tracks emoji usage counts and recency, persisted as JSON via atomic writes.</summary>
 public sealed class FrequentEmojiStore
 {
-    internal static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
-
     private readonly string? _filePath;
     private readonly Func<DateTimeOffset> _clock;
     private readonly int _maxEntries;
@@ -56,7 +43,7 @@ public sealed class FrequentEmojiStore
 
         try
         {
-            var loaded = JsonSerializer.Deserialize<List<EmojiUsageRecord>>(File.ReadAllText(filePath), JsonOptions);
+            var loaded = JsonSerializer.Deserialize<List<EmojiUsageRecord>>(File.ReadAllText(filePath), CoreJsonOptions.IndentedWithCamelEnums);
             if (loaded is not null) LoadRecords(loaded);
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
@@ -90,12 +77,6 @@ public sealed class FrequentEmojiStore
         return _records.TryGetValue(NormalizeKey(glyph), out var rec) ? rec.Count : 0;
     }
 
-    public EmojiUsageRecord? GetRecord(string glyph)
-    {
-        if (string.IsNullOrWhiteSpace(glyph)) return null;
-        return _records.TryGetValue(NormalizeKey(glyph), out var rec) ? rec : null;
-    }
-
     /// <summary>Ordered by highest usage count first, then most recently used.</summary>
     public IReadOnlyList<EmojiUsageRecord> MostFrequent(int limit = 24) =>
         _records.Values
@@ -116,13 +97,6 @@ public sealed class FrequentEmojiStore
     public IReadOnlyList<string> TopGlyphs(int limit = 100) =>
         MostFrequent(limit).Select(r => r.Glyph).ToList();
 
-    public void Clear()
-    {
-        if (_records.Count == 0) return;
-        _records.Clear();
-        Commit();
-    }
-
     internal List<EmojiUsageRecord> SnapshotRecords() => MostRecent(_maxEntries).ToList();
 
     internal void LoadRecords(IEnumerable<EmojiUsageRecord> records)
@@ -137,11 +111,7 @@ public sealed class FrequentEmojiStore
         TrimToCapacity();
     }
 
-    private static string NormalizeKey(string glyph)
-    {
-        var trimmed = glyph.Trim();
-        return EmojiSkinTones.SupportsSkinTone(trimmed) ? EmojiSkinTones.StripSkinTone(trimmed) : trimmed;
-    }
+    internal static string NormalizeKey(string glyph) => EmojiSkinTones.StripSkinTone(glyph.Trim());
 
     private void TrimToCapacity()
     {
@@ -164,7 +134,7 @@ public sealed class FrequentEmojiStore
         }
         else if (!string.IsNullOrWhiteSpace(_filePath))
         {
-            AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(SnapshotRecords(), JsonOptions));
+            AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(SnapshotRecords(), CoreJsonOptions.IndentedWithCamelEnums));
         }
     }
 }
@@ -194,7 +164,7 @@ public sealed class PinnedEmojiStore
 
         try
         {
-            var loaded = JsonSerializer.Deserialize<List<string>>(File.ReadAllText(filePath), FrequentEmojiStore.JsonOptions);
+            var loaded = JsonSerializer.Deserialize<List<string>>(File.ReadAllText(filePath), CoreJsonOptions.IndentedWithCamelEnums);
             if (loaded is not null) LoadGlyphs(loaded);
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
@@ -206,14 +176,14 @@ public sealed class PinnedEmojiStore
     public bool IsPinned(string glyph)
     {
         if (string.IsNullOrWhiteSpace(glyph)) return false;
-        var key = NormalizeKey(glyph);
+        var key = FrequentEmojiStore.NormalizeKey(glyph);
         return _pinned.Contains(key, StringComparer.Ordinal);
     }
 
     public bool Pin(string glyph)
     {
         if (string.IsNullOrWhiteSpace(glyph)) return false;
-        var key = NormalizeKey(glyph);
+        var key = FrequentEmojiStore.NormalizeKey(glyph);
         if (_pinned.Contains(key, StringComparer.Ordinal)) return false;
         _pinned.Add(key);
         Commit();
@@ -223,7 +193,7 @@ public sealed class PinnedEmojiStore
     public bool Unpin(string glyph)
     {
         if (string.IsNullOrWhiteSpace(glyph)) return false;
-        var key = NormalizeKey(glyph);
+        var key = FrequentEmojiStore.NormalizeKey(glyph);
         var removed = _pinned.Remove(key);
         if (removed) Commit();
         return removed;
@@ -235,20 +205,13 @@ public sealed class PinnedEmojiStore
     public bool Move(string glyph, int offset)
     {
         if (string.IsNullOrWhiteSpace(glyph) || offset == 0) return false;
-        var key = NormalizeKey(glyph);
+        var key = FrequentEmojiStore.NormalizeKey(glyph);
         var index = _pinned.IndexOf(key);
         var target = index + offset;
         if (index < 0 || target < 0 || target >= _pinned.Count) return false;
         (_pinned[index], _pinned[target]) = (_pinned[target], _pinned[index]);
         Commit();
         return true;
-    }
-
-    public void Clear()
-    {
-        if (_pinned.Count == 0) return;
-        _pinned.Clear();
-        Commit();
     }
 
     internal List<string> SnapshotGlyphs() => [.. _pinned];
@@ -260,15 +223,9 @@ public sealed class PinnedEmojiStore
         foreach (var raw in glyphs)
         {
             if (string.IsNullOrWhiteSpace(raw)) continue;
-            var key = NormalizeKey(raw);
+            var key = FrequentEmojiStore.NormalizeKey(raw);
             if (seen.Add(key)) _pinned.Add(key);
         }
-    }
-
-    private static string NormalizeKey(string glyph)
-    {
-        var trimmed = glyph.Trim();
-        return EmojiSkinTones.SupportsSkinTone(trimmed) ? EmojiSkinTones.StripSkinTone(trimmed) : trimmed;
     }
 
     private void Commit()
@@ -280,7 +237,7 @@ public sealed class PinnedEmojiStore
         }
         else if (!string.IsNullOrWhiteSpace(_filePath))
         {
-            AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(_pinned, FrequentEmojiStore.JsonOptions));
+            AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(_pinned, CoreJsonOptions.IndentedWithCamelEnums));
         }
     }
 }
@@ -321,7 +278,7 @@ public sealed class EmojiUsageStore
 
         try
         {
-            var state = JsonSerializer.Deserialize<PersistedState>(File.ReadAllText(filePath), FrequentEmojiStore.JsonOptions);
+            var state = JsonSerializer.Deserialize<PersistedState>(File.ReadAllText(filePath), CoreJsonOptions.IndentedWithCamelEnums);
             if (state is null) return;
             _skinTone = state.SkinTone;
             Pinned.LoadGlyphs(state.Pinned);
@@ -365,7 +322,7 @@ public sealed class EmojiUsageStore
     public int GetUsageBonus(string glyph)
     {
         if (string.IsNullOrWhiteSpace(glyph)) return 0;
-        var key = EmojiSkinTones.SupportsSkinTone(glyph) ? EmojiSkinTones.StripSkinTone(glyph) : glyph;
+        var key = FrequentEmojiStore.NormalizeKey(glyph);
         var top = Frequent.TopGlyphs(100);
         for (var i = 0; i < top.Count; i++)
         {
@@ -375,6 +332,17 @@ public sealed class EmojiUsageStore
             }
         }
         return 0;
+    }
+
+    internal Dictionary<string, int> BuildUsageBonusMap()
+    {
+        var top = Frequent.TopGlyphs(100);
+        var map = new Dictionary<string, int>(top.Count, StringComparer.Ordinal);
+        for (var i = 0; i < top.Count; i++)
+        {
+            map[top[i]] = 100 - i;
+        }
+        return map;
     }
 
     private void OnChildMutated()
@@ -388,6 +356,6 @@ public sealed class EmojiUsageStore
             Pinned = Pinned.SnapshotGlyphs(),
             Frequent = Frequent.SnapshotRecords(),
         };
-        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(state, FrequentEmojiStore.JsonOptions));
+        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(state, CoreJsonOptions.IndentedWithCamelEnums));
     }
 }

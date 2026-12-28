@@ -188,11 +188,19 @@ public static class MCPSlug
         return results;
     }
 
-    private static bool IsLowerAlphaNum(char ch) =>
-        (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9');
+    internal static string RequireValidHandle(string serverHandle, string paramName = "serverHandle")
+    {
+        var normalized = NormalizeHandle(serverHandle);
+        if (!IsValidHandle(normalized))
+        {
+            throw new ArgumentException($"Invalid MCP server handle '{serverHandle}'.", paramName);
+        }
+        return normalized;
+    }
 
-    private static bool IsAsciiAlphaNum(char ch) =>
-        (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9');
+    private static bool IsLowerAlphaNum(char ch) => char.IsAsciiLetterLower(ch) || char.IsAsciiDigit(ch);
+
+    private static bool IsAsciiAlphaNum(char ch) => char.IsAsciiLetterOrDigit(ch);
 
     private static bool IsMentionTokenChar(char ch) =>
         IsAsciiAlphaNum(ch) || ch == '-' || ch == '_';

@@ -1,6 +1,4 @@
-using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Winstinct.Core.Launcher;
 
 namespace Winstinct.Core.MCP;
@@ -36,17 +34,6 @@ public sealed class MCPTrustStore
 
     private readonly record struct ToolKey(string ServerHandle, string NormalizedToolName);
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
-
     private readonly string? _filePath;
     private readonly Func<DateTimeOffset> _clock;
     private readonly Lock _gate = new();
@@ -65,7 +52,7 @@ public sealed class MCPTrustStore
 
         try
         {
-            var doc = JsonSerializer.Deserialize<PersistedDocument>(File.ReadAllText(_filePath), JsonOptions);
+            var doc = JsonSerializer.Deserialize<PersistedDocument>(File.ReadAllText(_filePath), CoreJsonOptions.IndentedWithCamelEnums);
             if (doc?.Rules is null) return;
 
             foreach (var rule in doc.Rules)
@@ -226,24 +213,19 @@ public sealed class MCPTrustStore
                 _persistedAlwaysAllow.Remove(k);
             }
 
-            var ephemeralKeys = _ephemeralAllowOnce
-                .Where(k => string.Equals(k.ServerHandle, normalizedHandle, StringComparison.Ordinal))
-                .ToList();
-            foreach (var k in ephemeralKeys)
-            {
-                _ephemeralAllowOnce.Remove(k);
-            }
+            var ephemeralRemoved = _ephemeralAllowOnce.RemoveWhere(
+                k => string.Equals(k.ServerHandle, normalizedHandle, StringComparison.Ordinal));
 
             if (persistedKeys.Count > 0)
             {
                 CommitUnsafe();
             }
-            else if (ephemeralKeys.Count > 0)
+            else if (ephemeralRemoved > 0)
             {
                 Revision++;
             }
 
-            return persistedKeys.Count + ephemeralKeys.Count;
+            return persistedKeys.Count + ephemeralRemoved;
         }
     }
 
@@ -281,12 +263,7 @@ public sealed class MCPTrustStore
 
     private static (ToolKey Key, string Handle, string ToolName) BuildRequiredKey(string serverHandle, string toolName)
     {
-        var normalizedHandle = MCPSlug.NormalizeHandle(serverHandle);
-        if (!MCPSlug.IsValidHandle(normalizedHandle))
-        {
-            throw new ArgumentException($"Invalid MCP server handle '{serverHandle}'.", nameof(serverHandle));
-        }
-
+        var normalizedHandle = MCPSlug.RequireValidHandle(serverHandle);
         ArgumentException.ThrowIfNullOrWhiteSpace(toolName);
         var cleanTool = toolName.Trim();
         return (MakeKey(normalizedHandle, cleanTool), normalizedHandle, cleanTool);
@@ -330,6 +307,6 @@ public sealed class MCPTrustStore
             Version = 1,
             Rules = BuildSortedRulesUnsafe(),
         };
-        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, JsonOptions));
+        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, CoreJsonOptions.IndentedWithCamelEnums));
     }
 }

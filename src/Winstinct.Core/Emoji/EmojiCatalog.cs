@@ -33,9 +33,6 @@ public static class EmojiCatalog
     /// <summary>All built-in emoji and developer/typography symbols.</summary>
     public static IReadOnlyList<EmojiEntry> All => EntriesLazy.Value;
 
-    /// <summary>Applies a Unicode Fitzpatrick skin-tone modifier when supported, leaving non-toned emoji untouched.</summary>
-    public static string ApplySkinTone(string emoji, EmojiSkinTone tone) => EmojiSkinTones.ApplySkinTone(emoji, tone);
-
     /// <summary>Finds a catalog entry by glyph (stripping any skin-tone modifier automatically).</summary>
     public static EmojiEntry? FindByGlyph(string glyph)
     {
@@ -79,6 +76,7 @@ public static class EmojiCatalog
             return ByCategory(category, usage).Take(limit).ToList();
         }
 
+        var strippedRaw = EmojiSkinTones.StripSkinTone(raw);
         var typedQuery = new SearchText(raw, transliterated: false);
         var latinQuery = new SearchText(raw, transliterated: true);
         var foldedRaw = typedQuery.String;
@@ -92,6 +90,7 @@ public static class EmojiCatalog
             frequentFilter = new HashSet<string>(usage.MostRecent(100).Select(r => r.Glyph), StringComparer.Ordinal);
         }
 
+        var bonusMap = usage?.BuildUsageBonusMap();
         var matches = new List<(EmojiEntry Entry, int Tier, int Score, int UsageBonus, int Order)>();
 
         foreach (var item in IndexLazy.Value)
@@ -105,9 +104,11 @@ public static class EmojiCatalog
                 continue;
             }
 
-            if (TryScore(item, raw, typedQuery, latinQuery, foldedRaw, compactFolded, queryWords, out var tier, out var score))
+            if (TryScore(item, raw, strippedRaw, typedQuery, latinQuery, foldedRaw, compactFolded, queryWords, out var tier, out var score))
             {
-                var bonus = usage?.GetUsageBonus(item.Entry.Glyph) ?? 0;
+                var bonus = bonusMap is not null
+                    ? bonusMap.GetValueOrDefault(EmojiSkinTones.StripSkinTone(item.Entry.Glyph))
+                    : 0;
                 matches.Add((item.Entry, tier, score, bonus, item.CatalogOrder));
             }
         }
@@ -129,6 +130,7 @@ public static class EmojiCatalog
     private static bool TryScore(
         IndexedEmoji item,
         string rawQuery,
+        string strippedRawQuery,
         SearchText typedQuery,
         SearchText latinQuery,
         string foldedRaw,
@@ -139,7 +141,7 @@ public static class EmojiCatalog
     {
         // Tier 0: Exact glyph match (including skin-tone stripped match).
         if (string.Equals(item.Entry.Glyph, rawQuery, StringComparison.Ordinal)
-            || string.Equals(item.Entry.Glyph, EmojiSkinTones.StripSkinTone(rawQuery), StringComparison.Ordinal))
+            || string.Equals(item.Entry.Glyph, strippedRawQuery, StringComparison.Ordinal))
         {
             tier = 0;
             score = int.MaxValue;
@@ -190,10 +192,10 @@ public static class EmojiCatalog
         // Multi-word query: every word must start a word in name or keywords (in any order).
         if (queryWords.Length > 1)
         {
-            if (MatchesAllWordPrefixes(queryWords, item.AllSearchWords, out var nameWordHits))
+            if (MatchesAllWordPrefixes(queryWords, item.AllSearchWords))
             {
-                tier = nameWordHits == queryWords.Length ? 3 : 5;
-                score = 500 + nameWordHits * 50 - item.EnglishName.Units.Length;
+                tier = 3;
+                score = 500 + queryWords.Length * 50 - item.EnglishName.Units.Length;
                 return true;
             }
             tier = 0;
@@ -211,7 +213,7 @@ public static class EmojiCatalog
         }
 
         // Tier 6: Fuzzy LauncherMatch on English/Chinese/Pinyin name.
-        var nameFuzzy = BestFuzzy(typedQuery, latinQuery, item.EnglishName, item.ChineseNameRaw, item.ChineseNamePinyin);
+        var nameFuzzy = BestNameFuzzy(item, typedQuery, latinQuery);
         if (nameFuzzy.HasValue)
         {
             tier = 6;
@@ -287,21 +289,17 @@ public static class EmojiCatalog
         return best;
     }
 
-    private static int? BestFuzzy(SearchText typedQuery, SearchText latinQuery, params SearchText[] targets)
+    private static int? BestNameFuzzy(IndexedEmoji item, SearchText typedQuery, SearchText latinQuery)
     {
         int? best = null;
-        foreach (var target in targets)
-        {
-            if (target.IsEmpty) continue;
-            var q = target.Units.Length > 0 && target.Units[0] < 0x80 ? latinQuery : typedQuery;
-            var outcome = LauncherMatch.Match(q, target);
-            if (outcome is { } o && SearchSensitivity.Medium.Accepts(o, q.Units.Length))
-            {
-                best = best.HasValue ? Math.Max(best.Value, o.Value) : o.Value;
-            }
-        }
+        UpdateBestFuzzy(SelectNameQuery(item.EnglishName, typedQuery, latinQuery), item.EnglishName, ref best);
+        UpdateBestFuzzy(SelectNameQuery(item.ChineseNameRaw, typedQuery, latinQuery), item.ChineseNameRaw, ref best);
+        UpdateBestFuzzy(SelectNameQuery(item.ChineseNamePinyin, typedQuery, latinQuery), item.ChineseNamePinyin, ref best);
         return best;
     }
+
+    private static SearchText SelectNameQuery(SearchText target, SearchText typedQuery, SearchText latinQuery) =>
+        target.Units.Length > 0 && target.Units[0] < 0x80 ? latinQuery : typedQuery;
 
     private static int? BestKeywordFuzzy(IndexedEmoji item, SearchText typedQuery, SearchText latinQuery)
     {
@@ -310,12 +308,7 @@ public static class EmojiCatalog
         {
             foreach (var kw in list)
             {
-                if (kw.IsEmpty) continue;
-                var outcome = LauncherMatch.Match(q, kw);
-                if (outcome is { } o && SearchSensitivity.Medium.Accepts(o, q.Units.Length))
-                {
-                    best = best.HasValue ? Math.Max(best.Value, o.Value) : o.Value;
-                }
+                UpdateBestFuzzy(q, kw, ref best);
             }
         }
 
@@ -325,9 +318,18 @@ public static class EmojiCatalog
         return best;
     }
 
-    private static bool MatchesAllWordPrefixes(string[] queryWords, IReadOnlyList<string> candidateWords, out int matchedCount)
+    private static void UpdateBestFuzzy(SearchText query, SearchText target, ref int? best)
     {
-        matchedCount = 0;
+        if (target.IsEmpty) return;
+        var outcome = LauncherMatch.Match(query, target);
+        if (outcome is { } o && SearchSensitivity.Medium.Accepts(o, query.Units.Length))
+        {
+            best = best.HasValue ? Math.Max(best.Value, o.Value) : o.Value;
+        }
+    }
+
+    private static bool MatchesAllWordPrefixes(string[] queryWords, IReadOnlyList<string> candidateWords)
+    {
         foreach (var qWord in queryWords)
         {
             var found = false;
@@ -340,7 +342,6 @@ public static class EmojiCatalog
                 }
             }
             if (!found) return false;
-            matchedCount++;
         }
         return true;
     }

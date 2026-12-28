@@ -14,13 +14,4 @@ public static class MenuSearchFeature
         var targetHwnd = core.Palette?.PreviousForegroundHwnd ?? IntPtr.Zero;
         return new MenuSearchScreen(core, host, targetHwnd);
     }
-
-    /// <summary>Creates a Menu Search screen inspecting a specific target window handle.</summary>
-    public static IPaletteScreen CreateScreen(AppCore core, IPaletteHost host, IntPtr targetHwnd)
-    {
-        ArgumentNullException.ThrowIfNull(core);
-        ArgumentNullException.ThrowIfNull(host);
-
-        return new MenuSearchScreen(core, host, targetHwnd);
-    }
 }

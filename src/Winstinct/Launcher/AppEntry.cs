@@ -1,4 +1,3 @@
-using Winstinct.Core.Launcher;
 using Winstinct.Core.Search;
 using Winstinct.Core.Settings;
 using Winstinct.Core.SystemActions;
@@ -174,7 +173,7 @@ public static class CommandCatalog
     /// and launcher visibility live inside that feature's own Settings page. Returns <see langword="null"/>
     /// for standalone/general commands listed under Settings › Built-in Commands.
     /// </summary>
-    public static string? OwnerTab(CommandId id) => id switch
+    private static string? OwnerTab(CommandId id) => id switch
     {
         CommandId.ClipboardHistory or CommandId.PasteSequentially => "clipboard",
         CommandId.SearchSnippets or CommandId.CreateSnippet => "snippets",
@@ -214,12 +213,6 @@ public static class CommandCatalog
         return list;
     }
 
-    /// <summary>Returns all built-in commands owned by <paramref name="tabId"/>.</summary>
-    public static IReadOnlyList<AppEntry> EntriesForOwner(string tabId) =>
-        BuildAll()
-            .Where(e => e.Command is { } cmd && string.Equals(OwnerTab(cmd), tabId, StringComparison.OrdinalIgnoreCase))
-            .ToList();
-
     /// <summary>Returns standalone built-in commands that do not belong to a dedicated feature settings page.</summary>
     public static IReadOnlyList<AppEntry> UnownedBuiltInEntries() =>
         BuildAll()
@@ -242,74 +235,41 @@ public static class CommandCatalog
         }),
     };
 
-    public static AppEntry OpenInBrowser(Uri url) => new()
-    {
-        Id = "contextual:browser",
-        Name = L.OpenInBrowser,
-        Subtitle = url.ToString(),
-        Kind = EntryKind.Command,
-        Command = CommandId.OpenInBrowser,
-        Glyph = "\uE774",
-        Tint = IconTint.Blue,
-        Argument = url.ToString(),
-    };
+    public static AppEntry OpenInBrowser(Uri url) =>
+        ActionEntry("contextual:browser", L.OpenInBrowser, CommandId.OpenInBrowser, "\uE774", IconTint.Blue, url.ToString(), subtitle: url.ToString());
 
-    public static AppEntry SearchFilesFallback(string query) => new()
-    {
-        Id = "fallback:searchFiles",
-        Name = L.SearchFiles,
-        Kind = EntryKind.Command,
-        Command = CommandId.SearchFiles,
-        Glyph = "\uE721",
-        Tint = IconTint.Blue,
-        Argument = query,
-    };
+    public static AppEntry SearchFilesFallback(string query) =>
+        ActionEntry("fallback:searchFiles", L.SearchFiles, CommandId.SearchFiles, "\uE721", IconTint.Blue, query);
 
-    public static AppEntry OpenInEverythingFallback(string query) => new()
-    {
-        Id = "fallback:everything",
-        Name = L.OpenInEverything,
-        Kind = EntryKind.Command,
-        Command = CommandId.OpenInEverything,
-        Glyph = "\uE8B7",
-        Tint = IconTint.Orange,
-        Argument = query,
-    };
+    public static AppEntry OpenInEverythingFallback(string query) =>
+        ActionEntry("fallback:everything", L.OpenInEverything, CommandId.OpenInEverything, "\uE8B7", IconTint.Orange, query);
 
-    public static AppEntry DefineWordFallback(string query) => new()
-    {
-        Id = "fallback:define",
-        Name = L.DefineWord,
-        Subtitle = query,
-        Kind = EntryKind.Command,
-        Command = CommandId.DefineWord,
-        Glyph = "\uE82D",
-        Tint = IconTint.Green,
-        Argument = query,
-    };
+    public static AppEntry DefineWordFallback(string query) =>
+        ActionEntry("fallback:define", L.DefineWord, CommandId.DefineWord, "\uE82D", IconTint.Green, query, subtitle: query);
 
-    public static AppEntry RunShellFallback(string query) => new()
-    {
-        Id = "fallback:shell",
-        Name = L.RunShellCommand,
-        Subtitle = query,
-        Kind = EntryKind.Command,
-        Command = CommandId.RunShellCommand,
-        Glyph = "\uE756",
-        Tint = IconTint.Orange,
-        Argument = query,
-    };
+    public static AppEntry RunShellFallback(string query) =>
+        ActionEntry("fallback:shell", L.RunShellCommand, CommandId.RunShellCommand, "\uE756", IconTint.Orange, query, subtitle: query);
 
-    public static AppEntry QuickAIFallback(string query) => new()
+    public static AppEntry QuickAIFallback(string query) =>
+        ActionEntry("fallback:quickAi", L.QuickAI, CommandId.QuickAI, "\uE99A", IconTint.Purple, query, subtitle: query);
+
+    private static AppEntry ActionEntry(
+        string id,
+        string name,
+        CommandId command,
+        string glyph,
+        IconTint tint,
+        string argument,
+        string? subtitle = null) => new()
     {
-        Id = "fallback:quickAi",
-        Name = L.QuickAI,
-        Subtitle = query,
+        Id = id,
+        Name = name,
+        Subtitle = subtitle,
         Kind = EntryKind.Command,
-        Command = CommandId.QuickAI,
-        Glyph = "\uE99A",
-        Tint = IconTint.Purple,
-        Argument = query,
+        Command = command,
+        Glyph = glyph,
+        Tint = tint,
+        Argument = argument,
     };
 
     public static AppEntry FromApp(AppRecord app) => new()

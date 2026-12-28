@@ -1,7 +1,5 @@
-using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
 using Winstinct.Core.AI;
 using Winstinct.Core.Calendar;
 using Winstinct.Core.CloudSync;
@@ -246,14 +244,6 @@ public static class SettingsSerializer
         AllowTrailingCommas = true,
     };
 
-    private static readonly JsonSerializerOptions WriteOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
-    };
-
     /// <summary>Deserializes settings safely, returning both the parsed settings, any issues, and the raw object tree for preserving unknown fields.</summary>
     public static SettingsLoadResult Deserialize(string json)
     {
@@ -321,19 +311,13 @@ public static class SettingsSerializer
     public static string Serialize(WinstinctSettings settings, JsonObject? preservedDocument = null)
     {
         var normalized = settings.Clone().Normalize();
-        var rendered = (JsonObject)JsonSerializer.SerializeToNode(normalized, WriteOptions)!;
+        var rendered = (JsonObject)JsonSerializer.SerializeToNode(normalized, CoreJsonOptions.IndentedWithCamelEnums)!;
 
-        JsonObject output;
-        if (preservedDocument is not null)
-        {
-            output = MergePreservingUnknown(rendered, preservedDocument);
-        }
-        else
-        {
-            output = rendered;
-        }
+        var output = preservedDocument is not null
+            ? MergePreservingUnknown(rendered, preservedDocument)
+            : rendered;
 
-        return output.ToJsonString(WriteOptions) + Environment.NewLine;
+        return output.ToJsonString(CoreJsonOptions.IndentedWithCamelEnums) + Environment.NewLine;
     }
 
     /// <summary>Loads settings from <paramref name="path"/> safely without modifying a missing or corrupted file.</summary>
@@ -594,7 +578,7 @@ public static class SettingsSerializer
         {
             try
             {
-                var parsed = provNode.Deserialize<List<AIProviderConfig>>(WriteOptions);
+                var parsed = provNode.Deserialize<List<AIProviderConfig>>(CoreJsonOptions.IndentedWithCamelEnums);
                 if (parsed is { Count: > 0 }) ai.Providers = parsed;
             }
             catch (JsonException) { issues.Add(new SettingsIssue("ai.providers", "Invalid providers array.")); }
@@ -603,7 +587,7 @@ public static class SettingsSerializer
         {
             try
             {
-                var parsed = mcpNode.Deserialize<List<MCPServerConfig>>(WriteOptions);
+                var parsed = mcpNode.Deserialize<List<MCPServerConfig>>(CoreJsonOptions.IndentedWithCamelEnums);
                 if (parsed is not null) ai.McpServers = parsed;
             }
             catch (JsonException) { issues.Add(new SettingsIssue("ai.mcpServers", "Invalid MCP servers array.")); }
@@ -688,44 +672,33 @@ public static class SettingsSerializer
         return false;
     }
 
-    private static bool TryReadBool(JsonObject obj, string key, string prefix, List<SettingsIssue> issues, out bool value)
+    private static bool TryReadValue<T>(
+        JsonObject obj,
+        string key,
+        string prefix,
+        List<SettingsIssue> issues,
+        string expectedType,
+        out T value)
     {
-        value = false;
+        value = default!;
         if (!TryGetNode(obj, key, out var node)) return false;
-        if (node is JsonValue jv && jv.TryGetValue(out bool b))
+        if (node is JsonValue jv && jv.TryGetValue(out T? parsed) && parsed is not null)
         {
-            value = b;
+            value = parsed;
             return true;
         }
-        issues.Add(new SettingsIssue($"{prefix}{key}", "Expected boolean value."));
+        issues.Add(new SettingsIssue($"{prefix}{key}", $"Expected {expectedType} value."));
         return false;
     }
 
-    private static bool TryReadInt(JsonObject obj, string key, string prefix, List<SettingsIssue> issues, out int value)
-    {
-        value = 0;
-        if (!TryGetNode(obj, key, out var node)) return false;
-        if (node is JsonValue jv && jv.TryGetValue(out int i))
-        {
-            value = i;
-            return true;
-        }
-        issues.Add(new SettingsIssue($"{prefix}{key}", "Expected integer value."));
-        return false;
-    }
+    private static bool TryReadBool(JsonObject obj, string key, string prefix, List<SettingsIssue> issues, out bool value) =>
+        TryReadValue(obj, key, prefix, issues, "boolean", out value);
 
-    private static bool TryReadString(JsonObject obj, string key, string prefix, List<SettingsIssue> issues, out string value)
-    {
-        value = string.Empty;
-        if (!TryGetNode(obj, key, out var node)) return false;
-        if (node is JsonValue jv && jv.TryGetValue(out string? s) && s is not null)
-        {
-            value = s;
-            return true;
-        }
-        issues.Add(new SettingsIssue($"{prefix}{key}", "Expected string value."));
-        return false;
-    }
+    private static bool TryReadInt(JsonObject obj, string key, string prefix, List<SettingsIssue> issues, out int value) =>
+        TryReadValue(obj, key, prefix, issues, "integer", out value);
+
+    private static bool TryReadString(JsonObject obj, string key, string prefix, List<SettingsIssue> issues, out string value) =>
+        TryReadValue(obj, key, prefix, issues, "string", out value);
 
     private static bool TryReadNullableString(JsonObject obj, string key, string prefix, List<SettingsIssue> issues, out string? value)
     {

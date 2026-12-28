@@ -17,7 +17,11 @@ public static class UpdatesFeature
         _ = Task.Run(UpdateService.CleanupOldDownloads);
 
         var cts = new CancellationTokenSource();
-        core.RegisterDisposable(new BackgroundCheckCleanup(cts));
+        core.RegisterDisposable(() =>
+        {
+            try { cts.Cancel(); } catch { /* shutting down */ }
+            try { cts.Dispose(); } catch { /* shutting down */ }
+        });
 
         core.CheckForUpdatesHandler = manual => UpdateService.CheckForUpdatesAsync(core, manual, cts.Token);
 
@@ -49,15 +53,6 @@ public static class UpdatesFeature
         catch (OperationCanceledException)
         {
             // Clean shutdown.
-        }
-    }
-
-    private sealed class BackgroundCheckCleanup(CancellationTokenSource cts) : IDisposable
-    {
-        public void Dispose()
-        {
-            try { cts.Cancel(); } catch { /* shutting down */ }
-            try { cts.Dispose(); } catch { /* shutting down */ }
         }
     }
 }

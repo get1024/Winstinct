@@ -61,12 +61,13 @@ public sealed class CalculatorBannerView : Border
         ToolTip.SetTip(expressionText, result.Expression);
         left.Children.Add(expressionText);
 
-        var metaRow = new StackPanel
+        var metaRow = new Grid
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
+            ColumnSpacing = 6,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         var kindPill = new Border
         {
@@ -75,6 +76,7 @@ public sealed class CalculatorBannerView : Border
             Background = theme.ControlSurface,
             BorderBrush = theme.Border,
             BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
             Child = new TextBlock
             {
                 Text = FormatKindLabel(result.Kind),
@@ -84,11 +86,12 @@ public sealed class CalculatorBannerView : Border
                 VerticalAlignment = VerticalAlignment.Center,
             },
         };
+        Grid.SetColumn(kindPill, 0);
         metaRow.Children.Add(kindPill);
 
         if (FormatConversionHint(result) is { } hint)
         {
-            metaRow.Children.Add(new TextBlock
+            var hintText = new TextBlock
             {
                 Text = hint,
                 FontSize = 11.5,
@@ -96,7 +99,9 @@ public sealed class CalculatorBannerView : Border
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxLines = 1,
-            });
+            };
+            Grid.SetColumn(hintText, 1);
+            metaRow.Children.Add(hintText);
         }
 
         left.Children.Add(metaRow);

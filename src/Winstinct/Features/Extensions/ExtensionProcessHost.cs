@@ -1,12 +1,13 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Avalonia.Threading;
+using Winstinct.Core;
 using Winstinct.Core.Extensions;
 using Winstinct.Features.TextInjection;
+using Winstinct.Native;
 using Winstinct.Services;
 
 namespace Winstinct.Features.Extensions;
@@ -31,11 +32,9 @@ public sealed class ExtensionProcessHost : IDisposable
 {
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(8);
 
-    private const uint JobObjectExtendedLimitInformation = 9;
-    private const uint JobObjectLimitKillOnJobClose = 0x00002000;
     private const int MaxCapturedStderrLines = 32;
 
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+    private static readonly IReadOnlyDictionary<string, string> EmptyArguments = new Dictionary<string, string>(StringComparer.Ordinal);
 
     private readonly AppCore _core;
     private readonly ExtensionManifest _manifest;
@@ -47,8 +46,6 @@ public sealed class ExtensionProcessHost : IDisposable
     private Process? _process;
     private IntPtr _jobHandle;
     private CancellationTokenSource? _sessionCts;
-    private Task? _stdoutPump;
-    private Task? _stderrPump;
     private long _nextRequestId;
     private bool _disposed;
 
@@ -91,7 +88,7 @@ public sealed class ExtensionProcessHost : IDisposable
         {
             command = commandName,
             query = query ?? string.Empty,
-            arguments = arguments ?? (IReadOnlyDictionary<string, string>)new Dictionary<string, string>(StringComparer.Ordinal),
+            arguments = arguments ?? EmptyArguments,
             preferences = state.Preferences,
         };
 
@@ -242,23 +239,7 @@ public sealed class ExtensionProcessHost : IDisposable
                     ex);
             }
 
-            var jobHandle = CreateKillOnCloseJob();
-            if (jobHandle != IntPtr.Zero)
-            {
-                try
-                {
-                    if (!AssignProcessToJobObject(jobHandle, process.Handle))
-                    {
-                        CloseHandle(jobHandle);
-                        jobHandle = IntPtr.Zero;
-                    }
-                }
-                catch
-                {
-                    CloseHandle(jobHandle);
-                    jobHandle = IntPtr.Zero;
-                }
-            }
+            var jobHandle = Win32.AttachKillOnCloseJob(process);
 
             var sessionCts = new CancellationTokenSource();
             _process = process;
@@ -266,8 +247,8 @@ public sealed class ExtensionProcessHost : IDisposable
             _sessionCts = sessionCts;
             _stderrTail.Clear();
 
-            _stdoutPump = Task.Run(() => PumpStdoutAsync(process, sessionCts.Token));
-            _stderrPump = Task.Run(() => PumpStderrAsync(process, sessionCts.Token));
+            _ = Task.Run(() => PumpStdoutAsync(process, sessionCts.Token));
+            _ = Task.Run(() => PumpStderrAsync(process, sessionCts.Token));
         }
     }
 
@@ -292,9 +273,7 @@ public sealed class ExtensionProcessHost : IDisposable
         }
 
         var rootDir = Path.GetFullPath(_manifest.DirectoryPath);
-        var rootWithSep = rootDir.EndsWith(Path.DirectorySeparatorChar)
-            ? rootDir
-            : rootDir + Path.DirectorySeparatorChar;
+        var rootWithSep = FileSystemSafety.EnsureTrailingSeparator(rootDir);
         var resolved = Path.GetFullPath(Path.Combine(rootDir, _manifest.EntryPoint));
 
         if (!resolved.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
@@ -343,7 +322,10 @@ public sealed class ExtensionProcessHost : IDisposable
                 break;
 
             case ExtensionRuntimeKind.PowerShell:
-                fileName = FindExecutableOnPath("pwsh.exe") ?? "powershell.exe";
+                var resolvedPwsh = AppLauncher.ResolveExecutable("pwsh.exe");
+                fileName = !string.Equals(resolvedPwsh, "pwsh.exe", StringComparison.OrdinalIgnoreCase)
+                    ? resolvedPwsh
+                    : "powershell.exe";
                 args.Add("-NoLogo");
                 args.Add("-NoProfile");
                 args.Add("-NonInteractive");
@@ -370,7 +352,7 @@ public sealed class ExtensionProcessHost : IDisposable
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            StandardInputEncoding = Utf8NoBom,
+            StandardInputEncoding = FileSystemSafety.Utf8NoBom,
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
         };
@@ -634,18 +616,18 @@ public sealed class ExtensionProcessHost : IDisposable
     {
         if (string.IsNullOrWhiteSpace(replyId)) return;
         var okElement = JsonSerializer.SerializeToElement(new { ok = true });
-        var line = ExtensionWireProtocol.EncodeResponse(new ExtRpcResponse(replyId, Result: okElement));
-        _ = Task.Run(async () =>
-        {
-            try { await WriteLineAsync(line, CancellationToken.None).ConfigureAwait(false); }
-            catch { /* best-effort reply */ }
-        });
+        EnqueueHostResponse(new ExtRpcResponse(replyId, Result: okElement));
     }
 
     private void SendHostErrorIfRequested(string? replyId, int code, string message)
     {
         if (string.IsNullOrWhiteSpace(replyId)) return;
-        var line = ExtensionWireProtocol.EncodeResponse(new ExtRpcResponse(replyId, Error: new ExtRpcError(code, message)));
+        EnqueueHostResponse(new ExtRpcResponse(replyId, Error: new ExtRpcError(code, message)));
+    }
+
+    private void EnqueueHostResponse(ExtRpcResponse response)
+    {
+        var line = ExtensionWireProtocol.EncodeResponse(response);
         _ = Task.Run(async () =>
         {
             try { await WriteLineAsync(line, CancellationToken.None).ConfigureAwait(false); }
@@ -655,7 +637,7 @@ public sealed class ExtensionProcessHost : IDisposable
 
     private void FailAllPending(Exception exception)
     {
-        foreach (var (id, tcs) in _pending)
+        foreach (var id in _pending.Keys)
         {
             if (_pending.TryRemove(id, out var removed))
             {
@@ -682,8 +664,6 @@ public sealed class ExtensionProcessHost : IDisposable
         _process = null;
         var job = _jobHandle;
         _jobHandle = IntPtr.Zero;
-        _stdoutPump = null;
-        _stderrPump = null;
 
         try { cts?.Cancel(); } catch { /* shutting down */ }
 
@@ -693,10 +673,7 @@ public sealed class ExtensionProcessHost : IDisposable
         }
 
         // Closing the Win32 Job Object terminates the extension and every child process it spawned.
-        if (job != IntPtr.Zero)
-        {
-            CloseHandle(job);
-        }
+        Win32.CloseJobHandle(job);
 
         if (proc is not null)
         {
@@ -718,160 +695,45 @@ public sealed class ExtensionProcessHost : IDisposable
         try { cts?.Dispose(); } catch { /* best-effort */ }
     }
 
-    private static JsonElement? TryUnwrapViewElement(JsonElement obj)
+    private static bool TryGetPropertyIgnoreCase(JsonElement? element, string propertyName, out JsonElement value)
     {
-        if (obj.ValueKind != JsonValueKind.Object) return null;
-        foreach (var prop in obj.EnumerateObject())
+        if (element is { ValueKind: JsonValueKind.Object } obj)
         {
-            if (prop.Name.Equals("view", StringComparison.OrdinalIgnoreCase)
-                || prop.Name.Equals("viewTree", StringComparison.OrdinalIgnoreCase))
+            foreach (var prop in obj.EnumerateObject())
             {
-                if (prop.Value.ValueKind == JsonValueKind.Object)
+                if (prop.Name.Equals(propertyName, StringComparison.OrdinalIgnoreCase))
                 {
-                    return prop.Value;
+                    value = prop.Value;
+                    return true;
                 }
             }
         }
-        return null;
-    }
-
-    private static string? ReadOptionalString(JsonElement? element, string propertyName)
-    {
-        if (element is not { ValueKind: JsonValueKind.Object } obj) return null;
-        foreach (var prop in obj.EnumerateObject())
-        {
-            if (prop.Name.Equals(propertyName, StringComparison.OrdinalIgnoreCase)
-                && prop.Value.ValueKind == JsonValueKind.String)
-            {
-                return prop.Value.GetString();
-            }
-        }
-        return null;
-    }
-
-    private static bool ReadOptionalBool(JsonElement? element, string propertyName)
-    {
-        if (element is not { ValueKind: JsonValueKind.Object } obj) return false;
-        foreach (var prop in obj.EnumerateObject())
-        {
-            if (prop.Name.Equals(propertyName, StringComparison.OrdinalIgnoreCase)
-                && prop.Value.ValueKind is JsonValueKind.True or JsonValueKind.False)
-            {
-                return prop.Value.GetBoolean();
-            }
-        }
+        value = default;
         return false;
     }
+
+    private static JsonElement? TryUnwrapViewElement(JsonElement obj)
+    {
+        if ((TryGetPropertyIgnoreCase(obj, "view", out var value) || TryGetPropertyIgnoreCase(obj, "viewTree", out value))
+            && value.ValueKind == JsonValueKind.Object)
+        {
+            return value;
+        }
+        return null;
+    }
+
+    private static string? ReadOptionalString(JsonElement? element, string propertyName) =>
+        TryGetPropertyIgnoreCase(element, propertyName, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    private static bool ReadOptionalBool(JsonElement? element, string propertyName) =>
+        TryGetPropertyIgnoreCase(element, propertyName, out var value)
+        && value.ValueKind is JsonValueKind.True or JsonValueKind.False
+        && value.GetBoolean();
 
     private static bool IsSafeHttpUri(string value) =>
         Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri)
         && (uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
             || uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase));
-
-    private static string? FindExecutableOnPath(string exeName)
-    {
-        var pathEnv = Environment.GetEnvironmentVariable("PATH");
-        if (string.IsNullOrWhiteSpace(pathEnv)) return null;
-
-        foreach (var rawDir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            try
-            {
-                var candidate = Path.Combine(rawDir.Trim('"'), exeName);
-                if (File.Exists(candidate)) return candidate;
-            }
-            catch
-            {
-                // Skip malformed PATH segments.
-            }
-        }
-
-        return null;
-    }
-
-    private static IntPtr CreateKillOnCloseJob()
-    {
-        var job = CreateJobObjectW(IntPtr.Zero, null);
-        if (job == IntPtr.Zero) return IntPtr.Zero;
-
-        var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-        {
-            BasicLimitInformation = new JOBOBJECT_BASIC_LIMIT_INFORMATION
-            {
-                LimitFlags = JobObjectLimitKillOnJobClose,
-            },
-        };
-
-        var size = (uint)Marshal.SizeOf<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>();
-        var ptr = Marshal.AllocHGlobal((int)size);
-        try
-        {
-            Marshal.StructureToPtr(info, ptr, fDeleteOld: false);
-            if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, ptr, size))
-            {
-                CloseHandle(job);
-                return IntPtr.Zero;
-            }
-            return job;
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(ptr);
-        }
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct JOBOBJECT_BASIC_LIMIT_INFORMATION
-    {
-        public long PerProcessUserTimeLimit;
-        public long PerJobUserTimeLimit;
-        public uint LimitFlags;
-        public UIntPtr MinimumWorkingSetSize;
-        public UIntPtr MaximumWorkingSetSize;
-        public uint ActiveProcessLimit;
-        public UIntPtr Affinity;
-        public uint PriorityClass;
-        public uint SchedulingClass;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct IO_COUNTERS
-    {
-        public ulong ReadOperationCount;
-        public ulong WriteOperationCount;
-        public ulong OtherOperationCount;
-        public ulong ReadTransferCount;
-        public ulong WriteTransferCount;
-        public ulong OtherTransferCount;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-    {
-        public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
-        public IO_COUNTERS IoInfo;
-        public UIntPtr ProcessMemoryLimit;
-        public UIntPtr JobMemoryLimit;
-        public UIntPtr PeakProcessMemoryUsed;
-        public UIntPtr PeakJobMemoryUsed;
-    }
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern IntPtr CreateJobObjectW(IntPtr lpJobAttributes, string? lpName);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetInformationJobObject(
-        IntPtr hJob,
-        uint jobObjectInfoClass,
-        IntPtr lpJobObjectInfo,
-        uint cbJobObjectInfoLength);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CloseHandle(IntPtr hObject);
 }

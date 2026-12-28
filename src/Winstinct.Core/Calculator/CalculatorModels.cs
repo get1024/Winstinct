@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Winstinct.Core.Calculator;
 
 /// <summary>Classifies what kind of answer <see cref="CalculatorEngine"/> produced.</summary>
@@ -89,7 +91,7 @@ public readonly record struct RgbaColor(byte R, byte G, byte B, byte A = 255)
     private static string FormatAlpha(byte alpha)
     {
         var value = Math.Round(alpha / 255.0, 2, MidpointRounding.AwayFromZero);
-        return value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+        return value.ToString("0.##", CultureInfo.InvariantCulture);
     }
 }
 

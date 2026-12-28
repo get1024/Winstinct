@@ -1,6 +1,6 @@
-using System.Globalization;
 using System.Text;
 using System.Text.Json.Serialization;
+using Winstinct.Core.Search;
 
 namespace Winstinct.Core.CustomCommands;
 
@@ -51,8 +51,6 @@ public sealed record CustomCommandEntry(
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt)
 {
-    private static readonly CompareInfo Collation = CultureInfo.InvariantCulture.CompareInfo;
-
     /// <summary>Maximum number of positional arguments supported by a custom command.</summary>
     public const int MaxArguments = 3;
 
@@ -69,10 +67,9 @@ public sealed record CustomCommandEntry(
     {
         if (left.IsPinned != right.IsPinned) return left.IsPinned ? -1 : 1;
 
-        var nameOrder = Collation.Compare(
-            left.Name, right.Name, CompareOptions.IgnoreCase | CompareOptions.NumericOrdering);
+        var nameOrder = SearchNormalization.CompareNatural(left.Name, right.Name);
         return nameOrder != 0
-            ? Math.Sign(nameOrder)
+            ? nameOrder
             : string.Compare(left.Id, right.Id, StringComparison.Ordinal);
     }
 }
@@ -100,8 +97,6 @@ public sealed record CommandInvocation(
 /// </summary>
 public static class CommandInvocationBuilder
 {
-    public const int MaxArguments = CustomCommandEntry.MaxArguments;
-
     private static readonly char[] CmdUnsafePathChars = ['&', '|', '<', '>', '^', '%', '!', '\r', '\n'];
     private static readonly char[] ShUnsafePathChars = [';', '&', '|', '`', '$', '(', ')', '<', '>', '\r', '\n'];
 
@@ -263,15 +258,15 @@ public static class CommandInvocationBuilder
         IReadOnlyList<CustomCommandArgument> declared,
         IReadOnlyList<string?>? supplied)
     {
-        if (declared.Count > MaxArguments)
+        if (declared.Count > CustomCommandEntry.MaxArguments)
         {
-            throw new ArgumentException($"A custom command supports at most {MaxArguments} positional arguments.");
+            throw new ArgumentException($"A custom command supports at most {CustomCommandEntry.MaxArguments} positional arguments.");
         }
 
         var suppliedCount = supplied?.Count ?? 0;
-        if (suppliedCount > MaxArguments)
+        if (suppliedCount > CustomCommandEntry.MaxArguments)
         {
-            throw new ArgumentException($"At most {MaxArguments} positional argument values may be provided.");
+            throw new ArgumentException($"At most {CustomCommandEntry.MaxArguments} positional argument values may be provided.");
         }
 
         var resolved = new List<string>(Math.Max(declared.Count, suppliedCount));

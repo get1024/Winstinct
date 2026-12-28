@@ -67,7 +67,7 @@ public static class EmojiSkinTones
     /// </summary>
     public static string ApplySkinTone(string emoji, EmojiSkinTone tone)
     {
-        if (string.IsNullOrEmpty(emoji)) return emoji;
+        if (!SupportsSkinTone(emoji)) return emoji;
 
         var runes = new List<Rune>(6);
         foreach (var rune in emoji.EnumerateRunes())
@@ -75,10 +75,7 @@ public static class EmojiSkinTones
             runes.Add(rune);
         }
 
-        if (runes.Count == 0) return emoji;
-
         var baseRune = runes[0];
-        if (!IsEmojiModifierBase(baseRune.Value)) return emoji;
 
         var modifier = ModifierRune(tone);
         var builder = new StringBuilder(emoji.Length + 4);
@@ -111,9 +108,6 @@ public static class EmojiSkinTones
 
     /// <summary>Removes any Fitzpatrick skin-tone modifier from <paramref name="emoji"/>.</summary>
     public static string StripSkinTone(string emoji) => ApplySkinTone(emoji, EmojiSkinTone.Default);
-
-    /// <summary>Extension helper to apply this skin tone to an emoji string.</summary>
-    public static string ApplyTo(this EmojiSkinTone tone, string emoji) => ApplySkinTone(emoji, tone);
 
     private static bool IsSkinToneModifier(int cp) => cp is >= LightCodePoint and <= DarkCodePoint;
 

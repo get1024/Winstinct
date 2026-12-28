@@ -76,7 +76,9 @@ public sealed class SystemTelemetryService : IDisposable
     private int _weatherInFlight;
     private int _mediaInFlight;
     private int _tickCount;
-    private bool _disposed;
+    private int _disposed;
+
+    private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     /// <summary>Raised whenever fresh telemetry, media, or weather data arrives.</summary>
     public event Action? Updated;
@@ -119,7 +121,7 @@ public sealed class SystemTelemetryService : IDisposable
 
     public async Task<bool> TogglePlayPauseAsync()
     {
-        if (_disposed) return false;
+        if (IsDisposed) return false;
         try
         {
             var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
@@ -141,8 +143,7 @@ public sealed class SystemTelemetryService : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _core.SettingsChanged -= OnSettingsChanged;
         try { _timer.Dispose(); } catch { }
         try { _cts.Cancel(); } catch { }
@@ -152,19 +153,23 @@ public sealed class SystemTelemetryService : IDisposable
 
     private void OnSettingsChanged(SettingsDiff diff)
     {
-        if (_disposed) return;
-        var w = _core.Settings.Widgets;
-        var key = BuildWeatherKey(w);
-        if (!string.Equals(key, _weatherKey, StringComparison.OrdinalIgnoreCase))
+        if (IsDisposed) return;
+        var key = BuildWeatherKey(_core.Settings.Widgets);
+        bool changed;
+        lock (_gate)
         {
-            _weatherFetchedUtc = DateTimeOffset.MinValue;
+            changed = !string.Equals(key, _weatherKey, StringComparison.OrdinalIgnoreCase);
+            if (changed) _weatherFetchedUtc = DateTimeOffset.MinValue;
+        }
+        if (changed)
+        {
             _ = RefreshWeatherIfNeededAsync();
         }
     }
 
     private void OnTimerTick(object? _)
     {
-        if (_disposed) return;
+        if (IsDisposed) return;
         if (!_core.Settings.Widgets.Enabled) return;
 
         SampleCpuAndMemoryAndNetwork();
@@ -175,7 +180,9 @@ public sealed class SystemTelemetryService : IDisposable
             _ = PollMediaAsync();
         }
 
-        if (tick == 1 || DateTimeOffset.UtcNow - _weatherFetchedUtc >= WeatherCacheDuration)
+        DateTimeOffset lastWeatherUtc;
+        lock (_gate) lastWeatherUtc = _weatherFetchedUtc;
+        if (tick == 1 || DateTimeOffset.UtcNow - lastWeatherUtc >= WeatherCacheDuration)
         {
             _ = RefreshWeatherIfNeededAsync();
         }
@@ -307,7 +314,7 @@ public sealed class SystemTelemetryService : IDisposable
 
     private async Task PollMediaAsync()
     {
-        if (_disposed || Interlocked.CompareExchange(ref _mediaInFlight, 1, 0) != 0) return;
+        if (IsDisposed || Interlocked.CompareExchange(ref _mediaInFlight, 1, 0) != 0) return;
         try
         {
             var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
@@ -352,14 +359,17 @@ public sealed class SystemTelemetryService : IDisposable
 
     private async Task RefreshWeatherIfNeededAsync()
     {
-        if (_disposed) return;
+        if (IsDisposed) return;
 
         var w = _core.Settings.Widgets;
         var key = BuildWeatherKey(w);
-        if (string.Equals(key, _weatherKey, StringComparison.OrdinalIgnoreCase)
-            && DateTimeOffset.UtcNow - _weatherFetchedUtc < WeatherCacheDuration)
+        lock (_gate)
         {
-            return;
+            if (string.Equals(key, _weatherKey, StringComparison.OrdinalIgnoreCase)
+                && DateTimeOffset.UtcNow - _weatherFetchedUtc < WeatherCacheDuration)
+            {
+                return;
+            }
         }
 
         if (Interlocked.CompareExchange(ref _weatherInFlight, 1, 0) != 0) return;
@@ -372,7 +382,7 @@ public sealed class SystemTelemetryService : IDisposable
             using var resp = await _http.GetAsync(url, _cts.Token);
             if (!resp.IsSuccessStatusCode)
             {
-                _weatherFetchedUtc = DateTimeOffset.UtcNow - WeatherCacheDuration + TimeSpan.FromMinutes(3);
+                lock (_gate) _weatherFetchedUtc = DateTimeOffset.UtcNow - WeatherCacheDuration + TimeSpan.FromMinutes(3);
                 return;
             }
 
@@ -391,7 +401,7 @@ public sealed class SystemTelemetryService : IDisposable
         catch
         {
             // Silent offline fallback; retry modestly later without spamming network.
-            _weatherFetchedUtc = DateTimeOffset.UtcNow - WeatherCacheDuration + TimeSpan.FromMinutes(5);
+            lock (_gate) _weatherFetchedUtc = DateTimeOffset.UtcNow - WeatherCacheDuration + TimeSpan.FromMinutes(5);
         }
         finally
         {
@@ -404,7 +414,7 @@ public sealed class SystemTelemetryService : IDisposable
 
     private void NotifyUpdated()
     {
-        if (_disposed) return;
+        if (IsDisposed) return;
         try { Updated?.Invoke(); } catch { }
     }
 

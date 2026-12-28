@@ -16,6 +16,7 @@ public static class Program
 #else
     private const string InstanceName = "Winstinct";
 #endif
+    private const int MaxIpcMessageBytes = 65536;
 
     public static event Action? ShowRequested;
     public static event Action<string>? DeepLinkReceived;
@@ -63,14 +64,13 @@ public static class Program
             return;
         }
 
-        var ack = showAck;
         var listener = new Thread(() =>
         {
             while (showSignal.WaitOne())
             {
                 ShowRequested?.Invoke();
                 Thread.Sleep(40);
-                ack.Set();
+                showAck.Set();
             }
         })
         { IsBackground = true, Name = "Winstinct instance listener" };
@@ -98,7 +98,7 @@ public static class Program
             using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.Out);
             client.Connect(800);
             var bytes = Encoding.UTF8.GetBytes(message);
-            client.Write(bytes, 0, Math.Min(bytes.Length, 65536));
+            client.Write(bytes, 0, Math.Min(bytes.Length, MaxIpcMessageBytes));
             client.Flush();
         }
         catch
@@ -109,7 +109,7 @@ public static class Program
 
     private static void RunPipeServer(string pipeName)
     {
-        var buffer = new byte[65536];
+        var buffer = new byte[MaxIpcMessageBytes];
         while (true)
         {
             try
@@ -121,7 +121,7 @@ public static class Program
                 while ((read = server.Read(buffer, 0, buffer.Length)) > 0)
                 {
                     ms.Write(buffer, 0, read);
-                    if (ms.Length >= 65536) break;
+                    if (ms.Length >= MaxIpcMessageBytes) break;
                 }
                 var uri = Encoding.UTF8.GetString(ms.ToArray()).Trim();
                 if (!string.IsNullOrWhiteSpace(uri))

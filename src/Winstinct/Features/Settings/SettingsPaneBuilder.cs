@@ -11,17 +11,16 @@ using Winstinct.Core.AI;
 using Winstinct.Core.Calendar;
 using Winstinct.Core.CloudSync;
 using Winstinct.Core.CustomCommands;
-using Winstinct.Core.DeepLinks;
 using Winstinct.Core.Dictation;
 using Winstinct.Core.Dictionary;
 using Winstinct.Core.Emoji;
-using Winstinct.Core.Extensions;
 using Winstinct.Core.MCP;
 using Winstinct.Core.Search;
 using Winstinct.Core.Settings;
 using Winstinct.Core.Updates;
 using Winstinct.Core.Widgets;
 using Winstinct.Core.WindowManagement;
+using Winstinct.Features.CloudSync;
 using Winstinct.Features.Updates;
 using Winstinct.Launcher;
 using Winstinct.Services;
@@ -90,15 +89,7 @@ internal sealed class SettingsPaneBuilder(
         var s = core.Settings;
         var theme = Theme;
 
-        var mainHotkey = new ShortcutRecorder(theme, s.Hotkey, allowClear: false)
-        {
-            ConflictChecker = chord => CheckGlobalConflict(chord, excludingMain: true),
-        };
-        mainHotkey.ShortcutChanged += chord =>
-        {
-            if (string.IsNullOrWhiteSpace(chord)) return;
-            mutateSettings(next => next.Hotkey = chord, L.T($"Hotkey updated to {chord}", $"快捷键已更新为 {chord}"));
-        };
+        var mainHotkey = BuildMainHotkeyRecorder(theme, chord => L.T($"Hotkey updated to {chord}", $"快捷键已更新为 {chord}"));
 
         var langOptions = new (string Value, string Label)[]
         {
@@ -408,15 +399,7 @@ internal sealed class SettingsPaneBuilder(
         var s = core.Settings;
         var theme = Theme;
 
-        var mainRecorder = new ShortcutRecorder(theme, s.Hotkey, allowClear: false)
-        {
-            ConflictChecker = chord => CheckGlobalConflict(chord, excludingMain: true),
-        };
-        mainRecorder.ShortcutChanged += chord =>
-        {
-            if (string.IsNullOrWhiteSpace(chord)) return;
-            mutateSettings(next => next.Hotkey = chord, L.T($"Launcher hotkey set to {chord}", $"主快捷键已设为 {chord}"));
-        };
+        var mainRecorder = BuildMainHotkeyRecorder(theme, chord => L.T($"Launcher hotkey set to {chord}", $"主快捷键已设为 {chord}"));
 
         var hyperSources = new (HyperKeySource Value, string Label)[]
         {
@@ -434,16 +417,11 @@ internal sealed class SettingsPaneBuilder(
 
         if (merged.Count == 0)
         {
-            boundRows.Add(new TextBlock
-            {
-                Text = L.T(
+            boundRows.Add(BuildEmptyNote(
+                L.T(
                     "No per-app or per-command hotkeys assigned yet. Record shortcuts directly inside Applications, Windows Settings, or Commands.",
                     "尚未为单个应用或命令绑定快捷键。可在「应用程序」「Windows 设置」或「内置命令」页直接录制。"),
-                FontSize = 12.5,
-                Foreground = theme.TextSecondary,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(14, 12),
-            });
+                theme));
         }
         else
         {
@@ -451,20 +429,14 @@ internal sealed class SettingsPaneBuilder(
             {
                 var entry = core.Index.Find(entryId);
                 var label = entry?.Name ?? entryId;
-                var rec = new ShortcutRecorder(theme, chord, allowClear: true)
-                {
-                    ConflictChecker = next => CheckGlobalConflict(next, excludingEntryId: entryId),
-                };
-                rec.ShortcutChanged += next =>
-                {
-                    core.Customization.SetHotkey(entryId, next);
-                    mutateSettings(cfg =>
-                    {
-                        if (string.IsNullOrWhiteSpace(next)) cfg.CommandHotkeys.Remove(entryId);
-                        else cfg.CommandHotkeys[entryId] = next;
-                    }, next is null ? L.T("Shortcut cleared", "快捷键已清除") : L.T($"Bound {label} → {next}", $"已绑定 {label} → {next}"));
-                    refreshCurrentPane();
-                };
+                var rec = BuildItemShortcutRecorder(
+                    entryId,
+                    label,
+                    theme,
+                    width: null,
+                    initialChord: chord,
+                    clearedToast: L.T("Shortcut cleared", "快捷键已清除"),
+                    afterChange: refreshCurrentPane);
                 boundRows.Add(SettingsUiKit.Row(label, entry?.KindLabel ?? entryId, rec, theme));
             }
         }
@@ -533,6 +505,19 @@ internal sealed class SettingsPaneBuilder(
         };
 
         // Fallback ordering rows with Up/Down reorder.
+        void MoveFallback(int from, int to)
+        {
+            mutateSettings(next =>
+            {
+                if (from >= 0 && from < next.FallbackCommandIds.Count && to >= 0 && to < next.FallbackCommandIds.Count)
+                {
+                    (next.FallbackCommandIds[to], next.FallbackCommandIds[from]) =
+                        (next.FallbackCommandIds[from], next.FallbackCommandIds[to]);
+                }
+            }, null);
+            refreshCurrentPane();
+        }
+
         var fallbackRows = new List<Control>();
         var fallbacks = s.FallbackCommandIds;
         for (var i = 0; i < fallbacks.Count; i++)
@@ -543,35 +528,11 @@ internal sealed class SettingsPaneBuilder(
             var title = entry?.Name ?? id;
 
             var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-            var upBtn = SettingsUiKit.PillButton("↑", () =>
-            {
-                if (idx <= 0) return;
-                mutateSettings(next =>
-                {
-                    if (idx > 0 && idx < next.FallbackCommandIds.Count)
-                    {
-                        (next.FallbackCommandIds[idx - 1], next.FallbackCommandIds[idx]) =
-                            (next.FallbackCommandIds[idx], next.FallbackCommandIds[idx - 1]);
-                    }
-                }, null);
-                refreshCurrentPane();
-            }, theme);
+            var upBtn = SettingsUiKit.PillButton("↑", () => { if (idx > 0) MoveFallback(idx, idx - 1); }, theme);
             upBtn.IsEnabled = idx > 0;
             upBtn.Padding = new Thickness(8, 4);
 
-            var downBtn = SettingsUiKit.PillButton("↓", () =>
-            {
-                if (idx >= fallbacks.Count - 1) return;
-                mutateSettings(next =>
-                {
-                    if (idx >= 0 && idx + 1 < next.FallbackCommandIds.Count)
-                    {
-                        (next.FallbackCommandIds[idx + 1], next.FallbackCommandIds[idx]) =
-                            (next.FallbackCommandIds[idx], next.FallbackCommandIds[idx + 1]);
-                    }
-                }, null);
-                refreshCurrentPane();
-            }, theme);
+            var downBtn = SettingsUiKit.PillButton("↓", () => { if (idx < fallbacks.Count - 1) MoveFallback(idx, idx + 1); }, theme);
             downBtn.IsEnabled = idx < fallbacks.Count - 1;
             downBtn.Padding = new Thickness(8, 4);
 
@@ -589,21 +550,19 @@ internal sealed class SettingsPaneBuilder(
         }
 
         // Add fallback helper row.
-        var fallbackInput = new TextBox
-        {
-            PlaceholderText = L.T("Add fallback ID (e.g. command:search-files)", "添加回退 ID（如 command:search-files）"),
-            Width = 240,
-            FontSize = 12.5,
-        };
-        var addFallbackPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        addFallbackPanel.Children.Add(fallbackInput);
-        addFallbackPanel.Children.Add(SettingsUiKit.PillButton(L.T("Add", "添加"), () =>
-        {
-            var text = fallbackInput.Text?.Trim();
-            if (string.IsNullOrWhiteSpace(text)) return;
-            mutateSettings(next => next.FallbackCommandIds.Add(text), L.T("Fallback added", "已添加回退项"));
-            refreshCurrentPane();
-        }, theme, accent: true));
+        var addFallbackPanel = BuildInlineTextAction(
+            "",
+            L.T("Add fallback ID (e.g. command:search-files)", "添加回退 ID（如 command:search-files）"),
+            240,
+            12.5,
+            L.T("Add", "添加"),
+            text =>
+            {
+                if (string.IsNullOrWhiteSpace(text)) return;
+                mutateSettings(next => next.FallbackCommandIds.Add(text), L.T("Fallback added", "已添加回退项"));
+                refreshCurrentPane();
+            },
+            theme);
         fallbackRows.Add(SettingsUiKit.Row(L.T("Add Fallback Command", "添加回退命令"), null, addFallbackPanel, theme));
 
         // Ranking & Index maintenance.
@@ -812,20 +771,7 @@ internal sealed class SettingsPaneBuilder(
         toolbar.Children.Add(summaryText);
 
         // Column header strip
-        var headerStrip = new Grid
-        {
-            Margin = new Thickness(12, 8, 12, 8),
-            ColumnSpacing = 10,
-        };
-        headerStrip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        headerStrip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
-        headerStrip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(142) });
-        headerStrip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
-
-        headerStrip.Children.Add(ColumnHeaderLabel(L.T("Item", "项目"), theme));
-        headerStrip.Children.Add(WithColumn(ColumnHeaderLabel(L.T("Alias", "别名"), theme), 1));
-        headerStrip.Children.Add(WithColumn(ColumnHeaderLabel(L.T("Hotkey", "快捷键"), theme), 2));
-        headerStrip.Children.Add(WithColumn(ColumnHeaderLabel(L.T("Show", "显示"), theme, HorizontalAlignment.Right), 3));
+        var headerStrip = BuildEntryTableHeaderStrip(L.T("Item", "项目"), theme);
 
         var tableStack = new StackPanel { Spacing = 0 };
         tableStack.Children.Add(headerStrip);
@@ -948,43 +894,17 @@ internal sealed class SettingsPaneBuilder(
         row.Children.Add(aliasBox);
 
         // Column 2: Inline Hotkey ShortcutRecorder
-        var currentChord = core.Customization.GetHotkey(key)
-            ?? (core.Settings.CommandHotkeys.TryGetValue(key, out var fromSettings) ? fromSettings : null);
-        var recorder = new ShortcutRecorder(theme, currentChord, allowClear: true)
-        {
-            ConflictChecker = chord => CheckGlobalConflict(chord, excludingEntryId: key),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        recorder.ShortcutChanged += chord =>
-        {
-            core.Customization.SetHotkey(key, chord);
-            mutateSettings(next =>
-            {
-                if (string.IsNullOrWhiteSpace(chord)) next.CommandHotkeys.Remove(key);
-                else next.CommandHotkeys[key] = chord;
-            }, chord is null
-                ? L.T($"Shortcut cleared for {entry.Name}", $"已清除 {entry.Name} 的快捷键")
-                : L.T($"Bound {entry.Name} → {chord}", $"已绑定 {entry.Name} → {chord}"));
-        };
+        var recorder = BuildItemShortcutRecorder(key, entry.Name, theme, width: null);
         Grid.SetColumn(recorder, 2);
         row.Children.Add(recorder);
 
         // Column 3: Visible ToggleSwitch
-        var visibleToggle = new ToggleSwitch
+        var visibleToggle = SettingsUiKit.CreateToggleSwitch(!core.Customization.IsHidden(key), isOn =>
         {
-            IsChecked = !core.Customization.IsHidden(key),
-            OnContent = "",
-            OffContent = "",
-            MinWidth = 0,
-            Padding = new Thickness(0),
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        visibleToggle.IsCheckedChanged += (_, _) =>
-        {
-            core.Customization.SetHidden(key, visibleToggle.IsChecked != true);
+            core.Customization.SetHidden(key, !isOn);
             core.Index.InvalidateCustomization();
-        };
+        });
+        visibleToggle.HorizontalAlignment = HorizontalAlignment.Right;
         Grid.SetColumn(visibleToggle, 3);
         row.Children.Add(visibleToggle);
 
@@ -1034,15 +954,7 @@ internal sealed class SettingsPaneBuilder(
         return controls;
     }
 
-    /// <summary>
-    /// Reusable per-feature Commands &amp; Shortcuts card (mirroring a clean FeatureCommandsSection):
-    /// displays each owned command with inline Alias, global ShortcutRecorder, and Show-in-Launcher toggle.
-    /// </summary>
-    private Control BuildFeatureCommandsSection(
-        string title,
-        string? subtitle,
-        IReadOnlyList<AppEntry> entries,
-        PaletteTheme theme)
+    private static Grid BuildEntryTableHeaderStrip(string firstColumnTitle, PaletteTheme theme)
     {
         var headerStrip = new Grid
         {
@@ -1054,12 +966,23 @@ internal sealed class SettingsPaneBuilder(
         headerStrip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(142) });
         headerStrip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
 
-        headerStrip.Children.Add(ColumnHeaderLabel(L.T("Command", "命令"), theme));
+        headerStrip.Children.Add(ColumnHeaderLabel(firstColumnTitle, theme));
         headerStrip.Children.Add(WithColumn(ColumnHeaderLabel(L.T("Alias", "别名"), theme), 1));
         headerStrip.Children.Add(WithColumn(ColumnHeaderLabel(L.T("Hotkey", "快捷键"), theme), 2));
         headerStrip.Children.Add(WithColumn(ColumnHeaderLabel(L.T("Show", "显示"), theme, HorizontalAlignment.Right), 3));
+        return headerStrip;
+    }
 
-        var rows = new List<Control>(entries.Count + 1) { headerStrip };
+    private Control BuildFeatureCommandsSection(
+        string title,
+        string? subtitle,
+        IReadOnlyList<AppEntry> entries,
+        PaletteTheme theme)
+    {
+        var rows = new List<Control>(entries.Count + 1)
+        {
+            BuildEntryTableHeaderStrip(L.T("Command", "命令"), theme),
+        };
         foreach (var entry in entries)
         {
             rows.Add(BuildEntryTableRow(entry, showAppIcons: false, theme));
@@ -1068,17 +991,39 @@ internal sealed class SettingsPaneBuilder(
         return SettingsUiKit.Section(title, subtitle, rows, theme);
     }
 
-    /// <summary>Builds a compact inline ShortcutRecorder bound to an arbitrary customization/hotkey key (e.g. customcmd:*, quicklink:*, snippet:*).</summary>
-    private ShortcutRecorder BuildItemShortcutRecorder(string targetKey, string displayName, PaletteTheme theme)
+    private ShortcutRecorder BuildMainHotkeyRecorder(PaletteTheme theme, Func<string, string> toastForChord)
     {
-        var currentChord = core.Customization.GetHotkey(targetKey)
+        var recorder = new ShortcutRecorder(theme, core.Settings.Hotkey, allowClear: false)
+        {
+            ConflictChecker = chord => CheckGlobalConflict(chord, excludingMain: true),
+        };
+        recorder.ShortcutChanged += chord =>
+        {
+            if (string.IsNullOrWhiteSpace(chord)) return;
+            mutateSettings(next => next.Hotkey = chord, toastForChord(chord));
+        };
+        return recorder;
+    }
+
+    /// <summary>Builds an inline ShortcutRecorder bound to an arbitrary customization/hotkey key (e.g. customcmd:*, quicklink:*, snippet:*).</summary>
+    private ShortcutRecorder BuildItemShortcutRecorder(
+        string targetKey,
+        string displayName,
+        PaletteTheme theme,
+        double? width = 136,
+        string? initialChord = null,
+        string? clearedToast = null,
+        Action? afterChange = null)
+    {
+        var currentChord = initialChord
+            ?? core.Customization.GetHotkey(targetKey)
             ?? (core.Settings.CommandHotkeys.TryGetValue(targetKey, out var fromSettings) ? fromSettings : null);
         var recorder = new ShortcutRecorder(theme, currentChord, allowClear: true)
         {
             ConflictChecker = chord => CheckGlobalConflict(chord, excludingEntryId: targetKey),
             VerticalAlignment = VerticalAlignment.Center,
-            Width = 136,
         };
+        if (width is { } fixedWidth) recorder.Width = fixedWidth;
         recorder.ShortcutChanged += chord =>
         {
             core.Customization.SetHotkey(targetKey, chord);
@@ -1087,8 +1032,9 @@ internal sealed class SettingsPaneBuilder(
                 if (string.IsNullOrWhiteSpace(chord)) next.CommandHotkeys.Remove(targetKey);
                 else next.CommandHotkeys[targetKey] = chord;
             }, chord is null
-                ? L.T($"Shortcut cleared for {displayName}", $"已清除 {displayName} 的快捷键")
+                ? clearedToast ?? L.T($"Shortcut cleared for {displayName}", $"已清除 {displayName} 的快捷键")
                 : L.T($"Bound {displayName} → {chord}", $"已绑定 {displayName} → {chord}"));
+            afterChange?.Invoke();
         };
         return recorder;
     }
@@ -1119,32 +1065,26 @@ internal sealed class SettingsPaneBuilder(
         };
 
         // Excluded apps chip list + add box.
-        var chipsWrap = new WrapPanel { Margin = new Thickness(14, 8, 14, 4) };
-        foreach (var appName in c.ExcludedApps)
-        {
-            var captured = appName;
-            chipsWrap.Children.Add(SettingsUiKit.InlineChip(captured, () =>
-            {
-                mutateSettings(next => next.Clipboard.ExcludedApps.RemoveAll(a => string.Equals(a, captured, StringComparison.OrdinalIgnoreCase)), null);
-                refreshCurrentPane();
-            }, theme));
-        }
+        var chipsWrap = BuildRemovableChips(
+            c.ExcludedApps,
+            captured => mutateSettings(next => next.Clipboard.ExcludedApps.RemoveAll(a => string.Equals(a, captured, StringComparison.OrdinalIgnoreCase)), null),
+            theme);
 
-        var addAppBox = new TextBox
-        {
-            PlaceholderText = L.T("Process name (e.g. KeePassXC)", "进程名（如 KeePassXC）"),
-            Width = 210,
-            FontSize = 12.5,
-        };
-        var addAppPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        addAppPanel.Children.Add(addAppBox);
-        addAppPanel.Children.Add(SettingsUiKit.PillButton(L.T("Exclude", "排除"), () =>
-        {
-            var name = addAppBox.Text?.Trim();
-            if (string.IsNullOrWhiteSpace(name)) return;
-            mutateSettings(next => next.Clipboard.ExcludedApps.Add(name), L.T($"Excluded {name}", $"已排除 {name}"));
-            refreshCurrentPane();
-        }, theme, accent: true));
+        var addAppPanel = BuildInlineTextAction(
+            "",
+            L.T("Process name (e.g. KeePassXC)", "进程名（如 KeePassXC）"),
+            210,
+            12.5,
+            L.T("Exclude", "排除"),
+            name =>
+            {
+                if (string.IsNullOrWhiteSpace(name)) return;
+                mutateSettings(next => next.Clipboard.ExcludedApps.Add(name), L.T($"Excluded {name}", $"已排除 {name}"));
+                refreshCurrentPane();
+            },
+            theme);
+
+        var clipboardCount = core.Clipboard.Count;
 
         var clearButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         clearButtons.Children.Add(SettingsUiKit.PillButton(L.T("Clear Unpinned", "清除未固定"), () =>
@@ -1218,7 +1158,7 @@ internal sealed class SettingsPaneBuilder(
                 [
                     SettingsUiKit.Row(
                         L.T("Stored Clipboard Entries", "当前已保存记录"),
-                        L.T($"{core.Clipboard.Count} items in {AppPaths.ClipboardDb}", $"共 {core.Clipboard.Count} 条记录（{AppPaths.ClipboardDb}）"),
+                        L.T($"{clipboardCount} items in {AppPaths.ClipboardDb}", $"共 {clipboardCount} 条记录（{AppPaths.ClipboardDb}）"),
                         clearButtons,
                         theme),
                 ],
@@ -1241,27 +1181,14 @@ internal sealed class SettingsPaneBuilder(
             (SnippetDefaultAction.Copy, L.T("Copy to clipboard", "仅复制到剪贴板")),
         };
 
-        var folderBox = new TextBox
-        {
-            Text = sn.FolderPath ?? "",
-            PlaceholderText = AppPaths.SnippetsDir,
-            Width = 240,
-            FontSize = 12,
-        };
-        var folderControls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        folderControls.Children.Add(folderBox);
-        folderControls.Children.Add(SettingsUiKit.PillButton(L.T("Apply", "应用"), () =>
-        {
-            var custom = folderBox.Text?.Trim();
-            mutateSettings(next => next.Snippets.FolderPath = string.IsNullOrWhiteSpace(custom) ? null : custom,
-                L.T("Snippets folder updated", "片段目录已更新"));
-            refreshCurrentPane();
-        }, theme, accent: true));
-        folderControls.Children.Add(SettingsUiKit.PillButton(L.T("Open Folder", "打开目录"), () =>
-        {
-            Directory.CreateDirectory(core.SnippetsDirectory);
-            AppLauncher.Open(core.SnippetsDirectory);
-        }, theme));
+        var folderControls = BuildFolderPathControls(
+            sn.FolderPath,
+            AppPaths.SnippetsDir,
+            240,
+            L.T("Open Folder", "打开目录"),
+            core.SnippetsDirectory,
+            custom => mutateSettings(next => next.Snippets.FolderPath = custom, L.T("Snippets folder updated", "片段目录已更新")),
+            theme);
 
         var sections = new List<Control>
         {
@@ -1437,6 +1364,7 @@ internal sealed class SettingsPaneBuilder(
             (CalculatorNumberFormat.Plain, L.T("Plain (1234567.89)", "纯数字 (1234567.89)")),
         };
 
+        var calcHistoryCount = core.CalculatorHistory.Count;
         var clearBtn = SettingsUiKit.PillButton(L.T("Clear Unpinned History", "清除未固定历史"), () =>
         {
             core.CalculatorHistory.ClearUnpinned();
@@ -1486,7 +1414,7 @@ internal sealed class SettingsPaneBuilder(
                         theme),
                     SettingsUiKit.Row(
                         L.T("Calculation History", "计算历史记录"),
-                        L.T($"{core.CalculatorHistory.Count} saved calculations", $"当前已保存 {core.CalculatorHistory.Count} 条计算记录"),
+                        L.T($"{calcHistoryCount} saved calculations", $"当前已保存 {calcHistoryCount} 条计算记录"),
                         clearBtn,
                         theme),
                 ],
@@ -1653,16 +1581,10 @@ internal sealed class SettingsPaneBuilder(
         evButtons.Children.Add(SettingsUiKit.PillButton(L.T("Re-check", "重新检测"), ProbeEverything, theme));
 
         // Ignore patterns chips + add + restore defaults.
-        var chips = new WrapPanel { Margin = new Thickness(14, 8, 14, 4) };
-        foreach (var pat in fs.IgnorePatterns)
-        {
-            var captured = pat;
-            chips.Children.Add(SettingsUiKit.InlineChip(captured, () =>
-            {
-                mutateSettings(next => next.FileSearch.IgnorePatterns.RemoveAll(p => string.Equals(p, captured, StringComparison.OrdinalIgnoreCase)), null);
-                refreshCurrentPane();
-            }, theme));
-        }
+        var chips = BuildRemovableChips(
+            fs.IgnorePatterns,
+            captured => mutateSettings(next => next.FileSearch.IgnorePatterns.RemoveAll(p => string.Equals(p, captured, StringComparison.OrdinalIgnoreCase)), null),
+            theme);
 
         var addPatBox = new TextBox
         {
@@ -2003,32 +1925,24 @@ internal sealed class SettingsPaneBuilder(
         }, theme);
 
         // Menu Search excluded apps chips.
-        var menuChips = new WrapPanel { Margin = new Thickness(14, 8, 14, 4) };
-        foreach (var appName in ms.ExcludedApps)
-        {
-            var captured = appName;
-            menuChips.Children.Add(SettingsUiKit.InlineChip(captured, () =>
-            {
-                mutateSettings(next => next.MenuSearch.ExcludedApps.RemoveAll(a => string.Equals(a, captured, StringComparison.OrdinalIgnoreCase)), null);
-                refreshCurrentPane();
-            }, theme));
-        }
+        var menuChips = BuildRemovableChips(
+            ms.ExcludedApps,
+            captured => mutateSettings(next => next.MenuSearch.ExcludedApps.RemoveAll(a => string.Equals(a, captured, StringComparison.OrdinalIgnoreCase)), null),
+            theme);
 
-        var addMenuExcludeBox = new TextBox
-        {
-            PlaceholderText = L.T("Process name (e.g. Taskmgr)", "进程名（如 Taskmgr）"),
-            Width = 200,
-            FontSize = 12.5,
-        };
-        var addMenuExcludePanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        addMenuExcludePanel.Children.Add(addMenuExcludeBox);
-        addMenuExcludePanel.Children.Add(SettingsUiKit.PillButton(L.T("Exclude", "排除"), () =>
-        {
-            var name = addMenuExcludeBox.Text?.Trim();
-            if (string.IsNullOrWhiteSpace(name)) return;
-            mutateSettings(next => next.MenuSearch.ExcludedApps.Add(name), L.T($"Excluded {name} from Menu Search", $"已从菜单搜索排除 {name}"));
-            refreshCurrentPane();
-        }, theme, accent: true));
+        var addMenuExcludePanel = BuildInlineTextAction(
+            "",
+            L.T("Process name (e.g. Taskmgr)", "进程名（如 Taskmgr）"),
+            200,
+            12.5,
+            L.T("Exclude", "排除"),
+            name =>
+            {
+                if (string.IsNullOrWhiteSpace(name)) return;
+                mutateSettings(next => next.MenuSearch.ExcludedApps.Add(name), L.T($"Excluded {name} from Menu Search", $"已从菜单搜索排除 {name}"));
+                refreshCurrentPane();
+            },
+            theme);
 
         var controls = new List<Control>
         {
@@ -2120,27 +2034,14 @@ internal sealed class SettingsPaneBuilder(
         var theme = Theme;
         var noteCount = core.Notes.LoadAll().Count;
 
-        var folderBox = new TextBox
-        {
-            Text = notes.FolderPath ?? "",
-            PlaceholderText = AppPaths.NotesDir,
-            Width = 230,
-            FontSize = 12,
-        };
-        var folderControls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        folderControls.Children.Add(folderBox);
-        folderControls.Children.Add(SettingsUiKit.PillButton(L.T("Apply", "应用"), () =>
-        {
-            var custom = folderBox.Text?.Trim();
-            mutateSettings(next => next.Notes.FolderPath = string.IsNullOrWhiteSpace(custom) ? null : custom,
-                L.T("Notes folder updated", "便签目录已更新"));
-            refreshCurrentPane();
-        }, theme, accent: true));
-        folderControls.Children.Add(SettingsUiKit.PillButton(L.T("Open Notes Folder", "打开便签目录"), () =>
-        {
-            Directory.CreateDirectory(core.NotesDirectory);
-            AppLauncher.Open(core.NotesDirectory);
-        }, theme));
+        var folderControls = BuildFolderPathControls(
+            notes.FolderPath,
+            AppPaths.NotesDir,
+            230,
+            L.T("Open Notes Folder", "打开便签目录"),
+            core.NotesDirectory,
+            custom => mutateSettings(next => next.Notes.FolderPath = custom, L.T("Notes folder updated", "便签目录已更新")),
+            theme);
 
         var openNotesBtn = SettingsUiKit.PillButton(L.T("Open Floating Notes", "打开悬浮便签"), () =>
         {
@@ -2300,27 +2201,14 @@ internal sealed class SettingsPaneBuilder(
         var cc = core.Settings.CustomCommands;
         var theme = Theme;
 
-        var autoBox = new TextBox
-        {
-            Text = cc.AutomationsFolderPath ?? "",
-            PlaceholderText = AppPaths.AutomationsDir,
-            Width = 230,
-            FontSize = 12,
-        };
-        var autoControls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        autoControls.Children.Add(autoBox);
-        autoControls.Children.Add(SettingsUiKit.PillButton(L.T("Apply", "应用"), () =>
-        {
-            var custom = autoBox.Text?.Trim();
-            mutateSettings(next => next.CustomCommands.AutomationsFolderPath = string.IsNullOrWhiteSpace(custom) ? null : custom,
-                L.T("Automations folder updated", "自动化脚本目录已更新"));
-            refreshCurrentPane();
-        }, theme, accent: true));
-        autoControls.Children.Add(SettingsUiKit.PillButton(L.T("Open Folder", "打开目录"), () =>
-        {
-            Directory.CreateDirectory(core.AutomationsDirectory);
-            AppLauncher.Open(core.AutomationsDirectory);
-        }, theme));
+        var autoControls = BuildFolderPathControls(
+            cc.AutomationsFolderPath,
+            AppPaths.AutomationsDir,
+            230,
+            L.T("Open Folder", "打开目录"),
+            core.AutomationsDirectory,
+            custom => mutateSettings(next => next.CustomCommands.AutomationsFolderPath = custom, L.T("Automations folder updated", "自动化脚本目录已更新")),
+            theme);
 
         var commandActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         if (core.CustomCommands.All.Count == 0)
@@ -2350,16 +2238,11 @@ internal sealed class SettingsPaneBuilder(
 
         if (core.CustomCommands.All.Count == 0)
         {
-            commandRows.Add(new TextBlock
-            {
-                Text = L.T(
+            commandRows.Add(BuildEmptyNote(
+                L.T(
                     "No custom commands saved yet. Click “Create Custom Command” to add PowerShell, CMD, WSL, or executable scripts.",
                     "尚未保存自定义命令。点击「新建自定义命令」添加 PowerShell、CMD、WSL 或可执行脚本。"),
-                FontSize = 12.5,
-                Foreground = theme.TextSecondary,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(14, 12),
-            });
+                theme));
         }
         else
         {
@@ -2373,23 +2256,13 @@ internal sealed class SettingsPaneBuilder(
                 var subtitle = $"{string.Join(" · ", metaParts)}  —  {previewCmd}";
 
                 var trailing = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-                var enableToggle = new ToggleSwitch
+                var enableToggle = SettingsUiKit.CreateToggleSwitch(captured.IsEnabled, nextEnabled =>
                 {
-                    IsChecked = captured.IsEnabled,
-                    OnContent = "",
-                    OffContent = "",
-                    MinWidth = 0,
-                    Padding = new Thickness(0),
-                    VerticalAlignment = VerticalAlignment.Center,
-                };
-                enableToggle.IsCheckedChanged += (_, _) =>
-                {
-                    var nextEnabled = enableToggle.IsChecked == true;
                     var latest = core.CustomCommands.Find(captured.Id);
                     if (latest is null || nextEnabled == latest.IsEnabled) return;
                     core.CustomCommands.Update(latest with { IsEnabled = nextEnabled });
                     core.Index.InvalidateCustomization();
-                };
+                });
 
                 var delBtn = SettingsUiKit.PillButton(L.T("Delete", "删除"), () =>
                 {
@@ -2551,21 +2424,18 @@ internal sealed class SettingsPaneBuilder(
         }
 
         // Default model input
-        var modelBox = new TextBox
-        {
-            Text = ai.DefaultModel,
-            PlaceholderText = activeProvider.DefaultModel,
-            Width = 210,
-            FontSize = 12.5,
-        };
-        var modelControls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        modelControls.Children.Add(modelBox);
-        modelControls.Children.Add(SettingsUiKit.PillButton(L.T("Apply", "应用"), () =>
-        {
-            var nextModel = modelBox.Text?.Trim();
-            if (string.IsNullOrWhiteSpace(nextModel)) return;
-            mutateSettings(next => next.AI.DefaultModel = nextModel, L.T($"Default model set to {nextModel}", $"默认模型已设为 {nextModel}"));
-        }, theme, accent: true));
+        var modelControls = BuildInlineTextAction(
+            ai.DefaultModel,
+            activeProvider.DefaultModel,
+            210,
+            12.5,
+            L.T("Apply", "应用"),
+            nextModel =>
+            {
+                if (string.IsNullOrWhiteSpace(nextModel)) return;
+                mutateSettings(next => next.AI.DefaultModel = nextModel, L.T($"Default model set to {nextModel}", $"默认模型已设为 {nextModel}"));
+            },
+            theme);
 
         // System prompt editor
         var promptBox = new TextBox
@@ -2606,21 +2476,18 @@ internal sealed class SettingsPaneBuilder(
         }, theme, accent: true));
 
         // Translate target language input
-        var translateBox = new TextBox
-        {
-            Text = ai.TranslateTargetLanguage,
-            PlaceholderText = "English / 简体中文 / 日本語",
-            Width = 175,
-            FontSize = 12.5,
-        };
-        var translateControls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        translateControls.Children.Add(translateBox);
-        translateControls.Children.Add(SettingsUiKit.PillButton(L.T("Apply", "应用"), () =>
-        {
-            var lang = translateBox.Text?.Trim();
-            if (string.IsNullOrWhiteSpace(lang)) return;
-            mutateSettings(next => next.AI.TranslateTargetLanguage = lang, L.T($"Translate language set to {lang}", $"默认翻译语言已设为 {lang}"));
-        }, theme, accent: true));
+        var translateControls = BuildInlineTextAction(
+            ai.TranslateTargetLanguage,
+            "English / 简体中文 / 日本語",
+            175,
+            12.5,
+            L.T("Apply", "应用"),
+            lang =>
+            {
+                if (string.IsNullOrWhiteSpace(lang)) return;
+                mutateSettings(next => next.AI.TranslateTargetLanguage = lang, L.T($"Translate language set to {lang}", $"默认翻译语言已设为 {lang}"));
+            },
+            theme);
 
         // Monthly Token Usage summary
         var monthStartUtc = new DateTimeOffset(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1, 0, 0, 0, TimeSpan.Zero);
@@ -2649,16 +2516,12 @@ internal sealed class SettingsPaneBuilder(
         var mcpRows = new List<Control>();
         if (ai.McpServers.Count == 0)
         {
-            mcpRows.Add(new TextBlock
-            {
-                Text = L.T(
+            mcpRows.Add(BuildEmptyNote(
+                L.T(
                     "No MCP servers configured yet. Add a remote HTTP/SSE endpoint or local Stdio command below, then mention @handle in AI Chat.",
                     "尚未配置 MCP 服务器。在下方添加远程 HTTP/SSE 或本地 Stdio 服务器后，即可在 AI 对话中通过 @handle 调用工具。"),
-                FontSize = 12.5,
-                Foreground = theme.TextSecondary,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(14, 10),
-            });
+                theme,
+                verticalMargin: 10));
         }
         else
         {
@@ -2670,24 +2533,14 @@ internal sealed class SettingsPaneBuilder(
                     : $"@{capturedSrv.Handle} · Stdio · {capturedSrv.Command} {string.Join(' ', capturedSrv.Arguments)}".Trim();
 
                 var trailing = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-                var toggle = new ToggleSwitch
+                var toggle = SettingsUiKit.CreateToggleSwitch(capturedSrv.Enabled, enabled =>
                 {
-                    IsChecked = capturedSrv.Enabled,
-                    OnContent = "",
-                    OffContent = "",
-                    MinWidth = 0,
-                    Padding = new Thickness(0),
-                    VerticalAlignment = VerticalAlignment.Center,
-                };
-                toggle.IsCheckedChanged += (_, _) =>
-                {
-                    var enabled = toggle.IsChecked == true;
                     mutateSettings(next =>
                     {
                         var idx = next.AI.McpServers.FindIndex(x => string.Equals(x.Id, capturedSrv.Id, StringComparison.OrdinalIgnoreCase));
                         if (idx >= 0) next.AI.McpServers[idx] = next.AI.McpServers[idx] with { Enabled = enabled };
                     }, null);
-                };
+                });
 
                 var removeBtn = SettingsUiKit.PillButton(L.T("Remove", "移除"), () =>
                 {
@@ -2788,16 +2641,11 @@ internal sealed class SettingsPaneBuilder(
         var trustRows = new List<Control>();
         if (trustRules.Count == 0)
         {
-            trustRows.Add(new TextBlock
-            {
-                Text = L.T(
+            trustRows.Add(BuildEmptyNote(
+                L.T(
                     "No persistent MCP tool approvals saved yet. Tools prompt for Allow Once, Always Allow, or Deny before executing.",
                     "当前无持久化的 MCP 工具授权。首次调用工具时将询问「仅允许一次」「始终允许」或「拒绝」。"),
-                FontSize = 12.5,
-                Foreground = theme.TextSecondary,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(14, 12),
-            });
+                theme));
         }
         else
         {
@@ -2833,6 +2681,9 @@ internal sealed class SettingsPaneBuilder(
                     theme));
             }
         }
+
+        var aiSessionCount = core.AIChats.ListSessions(50).Count;
+        var aiPresetCount = core.AIChats.ListPresets().Count;
 
         return
         [
@@ -2893,8 +2744,8 @@ internal sealed class SettingsPaneBuilder(
                     promptStack,
                     SettingsUiKit.Row(
                         L.T("Launch AI Workspace", "快速打开 AI 工作区"),
-                        L.T($"{core.AIChats.ListSessions(50).Count} saved session(s) · {core.AIChats.ListPresets().Count} preset(s)",
-                            $"已保存 {core.AIChats.ListSessions(50).Count} 个会话 · {core.AIChats.ListPresets().Count} 个预设"),
+                        L.T($"{aiSessionCount} saved session(s) · {aiPresetCount} preset(s)",
+                            $"已保存 {aiSessionCount} 个会话 · {aiPresetCount} 个预设"),
                         aiLaunchButtons,
                         theme),
                 ],
@@ -3012,79 +2863,66 @@ internal sealed class SettingsPaneBuilder(
         }, theme));
 
         // ---- Widgets controls ----
-        var cityBox = new TextBox
-        {
-            Text = wid.WeatherCity,
-            PlaceholderText = "Shanghai",
-            Width = 155,
-            FontSize = 12.5,
-        };
-        var cityControls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        cityControls.Children.Add(cityBox);
-        cityControls.Children.Add(SettingsUiKit.PillButton(L.T("Apply", "应用"), () =>
-        {
-            var city = cityBox.Text?.Trim();
-            if (string.IsNullOrWhiteSpace(city)) return;
-            mutateSettings(next =>
+        var cityControls = BuildInlineTextAction(
+            wid.WeatherCity,
+            "Shanghai",
+            155,
+            12.5,
+            L.T("Apply", "应用"),
+            city =>
             {
-                next.Widgets.WeatherCity = city;
-                if (TryLookupMajorCityCoords(city, out var lat, out var lon))
+                if (string.IsNullOrWhiteSpace(city)) return;
+                mutateSettings(next =>
                 {
-                    next.Widgets.WeatherLatitude = lat;
-                    next.Widgets.WeatherLongitude = lon;
-                }
-            }, L.T($"Weather city updated to {city}", $"天气城市已更新为 {city}"));
-        }, theme, accent: true));
+                    next.Widgets.WeatherCity = city;
+                    if (TryLookupMajorCityCoords(city, out var lat, out var lon))
+                    {
+                        next.Widgets.WeatherLatitude = lat;
+                        next.Widgets.WeatherLongitude = lon;
+                    }
+                }, L.T($"Weather city updated to {city}", $"天气城市已更新为 {city}"));
+            },
+            theme);
 
-        var flightBox = new TextBox
-        {
-            Text = wid.FlightNumber,
-            PlaceholderText = L.T("e.g. UA857 / CA1234", "如 CA1234 / UA857"),
-            Width = 155,
-            FontSize = 12.5,
-        };
-        var flightControls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        flightControls.Children.Add(flightBox);
-        flightControls.Children.Add(SettingsUiKit.PillButton(L.T("Apply", "应用"), () =>
-        {
-            var code = flightBox.Text?.Trim().ToUpperInvariant() ?? "";
-            mutateSettings(next => next.Widgets.FlightNumber = code,
-                string.IsNullOrEmpty(code)
-                    ? L.T("Tracked flight cleared", "已清除航班跟踪")
-                    : L.T($"Tracking flight {code}", $"已设置跟踪航班 {code}"));
-        }, theme, accent: true));
+        var flightControls = BuildInlineTextAction(
+            wid.FlightNumber,
+            L.T("e.g. UA857 / CA1234", "如 CA1234 / UA857"),
+            155,
+            12.5,
+            L.T("Apply", "应用"),
+            raw =>
+            {
+                var code = raw.ToUpperInvariant();
+                mutateSettings(next => next.Widgets.FlightNumber = code,
+                    string.IsNullOrEmpty(code)
+                        ? L.T("Tracked flight cleared", "已清除航班跟踪")
+                        : L.T($"Tracking flight {code}", $"已设置跟踪航班 {code}"));
+            },
+            theme);
 
         // World Clock timezone chips
-        var tzChips = new WrapPanel { Margin = new Thickness(14, 8, 14, 4) };
-        foreach (var tz in wid.WorldClockZones)
-        {
-            var capturedTz = tz;
-            tzChips.Children.Add(SettingsUiKit.InlineChip(capturedTz, () =>
+        var tzChips = BuildRemovableChips(
+            wid.WorldClockZones,
+            capturedTz => mutateSettings(next => next.Widgets.WorldClockZones.RemoveAll(z => string.Equals(z, capturedTz, StringComparison.OrdinalIgnoreCase)), null),
+            theme);
+        var addTzPanel = BuildInlineTextAction(
+            "",
+            L.T("IANA or Windows TZ (e.g. Asia/Shanghai)", "时区 ID（如 Asia/Shanghai）"),
+            225,
+            12.5,
+            L.T("Add Zone", "添加时区"),
+            tz =>
             {
-                mutateSettings(next => next.Widgets.WorldClockZones.RemoveAll(z => string.Equals(z, capturedTz, StringComparison.OrdinalIgnoreCase)), null);
+                if (string.IsNullOrWhiteSpace(tz)) return;
+                if (!WorldClockFormatter.TryResolveTimeZone(tz, out _))
+                {
+                    showToast(L.T($"Unrecognized timezone “{tz}”", $"无法识别时区「{tz}」"), true);
+                    return;
+                }
+                mutateSettings(next => next.Widgets.WorldClockZones.Add(tz), L.T($"Added timezone {tz}", $"已添加时区 {tz}"));
                 refreshCurrentPane();
-            }, theme));
-        }
-        var addTzBox = new TextBox
-        {
-            PlaceholderText = L.T("IANA or Windows TZ (e.g. Asia/Shanghai)", "时区 ID（如 Asia/Shanghai）"),
-            Width = 225,
-            FontSize = 12.5,
-        };
-        var addTzPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        addTzPanel.Children.Add(addTzBox);
-        addTzPanel.Children.Add(SettingsUiKit.PillButton(L.T("Add Zone", "添加时区"), () =>
-        {
-            var tz = addTzBox.Text?.Trim();
-            if (string.IsNullOrWhiteSpace(tz)) return;
-            if (!WorldClockFormatter.TryResolveTimeZone(tz, out _))
-            {
-                showToast(L.T($"Unrecognized timezone “{tz}”", $"无法识别时区「{tz}」"), true);
-                return;
-            }
-            mutateSettings(next => next.Widgets.WorldClockZones.Add(tz), L.T($"Added timezone {tz}", $"已添加时区 {tz}"));
-            refreshCurrentPane();
-        }, theme, accent: true));
+            },
+            theme);
 
         var slotsSummary = string.Join(" · ", core.WidgetLayouts.Slots.Select(s => $"{WidgetCatalog.GetDefaultTitle(s.Kind)}({s.SpanColumns})"));
 
@@ -3125,27 +2963,14 @@ internal sealed class SettingsPaneBuilder(
         }, theme, accent: true);
 
         // ---- Extensions controls ----
-        var devFolderBox = new TextBox
-        {
-            Text = ext.DevModeFolder ?? "",
-            PlaceholderText = L.T("Optional local extension dev folder…", "可选的本地开发扩展目录…"),
-            Width = 225,
-            FontSize = 12,
-        };
-        var devFolderControls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        devFolderControls.Children.Add(devFolderBox);
-        devFolderControls.Children.Add(SettingsUiKit.PillButton(L.T("Apply", "应用"), () =>
-        {
-            var path = devFolderBox.Text?.Trim();
-            mutateSettings(next => next.Extensions.DevModeFolder = string.IsNullOrWhiteSpace(path) ? null : path,
-                L.T("Extension dev folder updated", "扩展开发目录已更新"));
-            refreshCurrentPane();
-        }, theme, accent: true));
-        devFolderControls.Children.Add(SettingsUiKit.PillButton(L.T("Open Extensions Folder", "打开扩展目录"), () =>
-        {
-            Directory.CreateDirectory(AppPaths.ExtensionsDir);
-            AppLauncher.Open(AppPaths.ExtensionsDir);
-        }, theme));
+        var devFolderControls = BuildFolderPathControls(
+            ext.DevModeFolder,
+            L.T("Optional local extension dev folder…", "可选的本地开发扩展目录…"),
+            225,
+            L.T("Open Extensions Folder", "打开扩展目录"),
+            AppPaths.ExtensionsDir,
+            path => mutateSettings(next => next.Extensions.DevModeFolder = path, L.T("Extension dev folder updated", "扩展开发目录已更新")),
+            theme);
 
         var extRows = new List<Control>
         {
@@ -3188,22 +3013,17 @@ internal sealed class SettingsPaneBuilder(
                 var meta = $"{capturedExt.Manifest.Version} · {capturedExt.Manifest.Runtime} · {capturedExt.Manifest.Commands.Count} cmd(s)";
                 if (capturedExt.IsDevMode) meta = $"[DEV] {meta}";
 
-                var extToggle = new ToggleSwitch
-                {
-                    IsChecked = capturedExt.IsEnabled,
-                    OnContent = "",
-                    OffContent = "",
-                    MinWidth = 0,
-                    Padding = new Thickness(0),
-                };
-                extToggle.IsCheckedChanged += (_, _) =>
-                {
-                    var nextEnabled = extToggle.IsChecked == true;
-                    core.Extensions.SetEnabled(capturedExt.Manifest.Id, nextEnabled);
-                };
-                extRows.Add(SettingsUiKit.Row(capturedExt.Manifest.Name, meta, extToggle, theme));
+                extRows.Add(SettingsUiKit.ToggleRow(
+                    capturedExt.Manifest.Name,
+                    meta,
+                    capturedExt.IsEnabled,
+                    nextEnabled => core.Extensions.SetEnabled(capturedExt.Manifest.Id, nextEnabled),
+                    theme));
             }
         }
+
+        var calEventCount = core.Calendar.GetEvents().Count;
+        var calFeedCount = core.Calendar.GetFeeds().Count;
 
         return
         [
@@ -3263,8 +3083,8 @@ internal sealed class SettingsPaneBuilder(
                         theme),
                     SettingsUiKit.Row(
                         L.T("Schedule & Camera Tools", "日程与相机快捷入口"),
-                        L.T($"{core.Calendar.GetEvents().Count} local event(s) · {core.Calendar.GetFeeds().Count} .ics feed(s)",
-                            $"{core.Calendar.GetEvents().Count} 条本地日程 · {core.Calendar.GetFeeds().Count} 个 .ics 订阅源"),
+                        L.T($"{calEventCount} local event(s) · {calFeedCount} .ics feed(s)",
+                            $"{calEventCount} 条本地日程 · {calFeedCount} 个 .ics 订阅源"),
                         calLaunchButtons,
                         theme),
                 ],
@@ -3537,37 +3357,25 @@ internal sealed class SettingsPaneBuilder(
             (SyncTransportKind.WebDav, L.T("WebDAV Server (HTTPS)", "WebDAV 服务器（HTTPS）")),
         };
 
-        var syncFolderBox = new TextBox
-        {
-            Text = cs.SyncFolderPath ?? "",
-            PlaceholderText = L.T(@"e.g. C:\Users\You\OneDrive\WinstinctSync", @"如 C:\Users\You\OneDrive\WinstinctSync"),
-            Width = 240,
-            FontSize = 12,
-        };
-        var syncFolderControls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        syncFolderControls.Children.Add(syncFolderBox);
-        syncFolderControls.Children.Add(SettingsUiKit.PillButton(L.T("Apply", "应用"), () =>
-        {
-            var path = syncFolderBox.Text?.Trim();
-            mutateSettings(next => next.CloudSync.SyncFolderPath = string.IsNullOrWhiteSpace(path) ? null : path,
-                L.T("Sync folder updated", "云同步文件夹已更新"));
-        }, theme, accent: true));
+        var syncFolderControls = BuildInlineTextAction(
+            cs.SyncFolderPath ?? "",
+            L.T(@"e.g. C:\Users\You\OneDrive\WinstinctSync", @"如 C:\Users\You\OneDrive\WinstinctSync"),
+            240,
+            12,
+            L.T("Apply", "应用"),
+            path => mutateSettings(next => next.CloudSync.SyncFolderPath = string.IsNullOrWhiteSpace(path) ? null : path,
+                L.T("Sync folder updated", "云同步文件夹已更新")),
+            theme);
 
-        var webdavUrlBox = new TextBox
-        {
-            Text = cs.WebDavUrl ?? "",
-            PlaceholderText = "https://dav.example.com/winstinct/",
-            Width = 240,
-            FontSize = 12,
-        };
-        var webdavUrlControls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        webdavUrlControls.Children.Add(webdavUrlBox);
-        webdavUrlControls.Children.Add(SettingsUiKit.PillButton(L.T("Apply", "应用"), () =>
-        {
-            var url = webdavUrlBox.Text?.Trim();
-            mutateSettings(next => next.CloudSync.WebDavUrl = string.IsNullOrWhiteSpace(url) ? null : url,
-                L.T("WebDAV URL updated", "WebDAV 地址已更新"));
-        }, theme, accent: true));
+        var webdavUrlControls = BuildInlineTextAction(
+            cs.WebDavUrl ?? "",
+            "https://dav.example.com/winstinct/",
+            240,
+            12,
+            L.T("Apply", "应用"),
+            url => mutateSettings(next => next.CloudSync.WebDavUrl = string.IsNullOrWhiteSpace(url) ? null : url,
+                L.T("WebDAV URL updated", "WebDAV 地址已更新")),
+            theme);
 
         var webdavUserBox = new TextBox
         {
@@ -3576,7 +3384,7 @@ internal sealed class SettingsPaneBuilder(
             Width = 140,
             FontSize = 12,
         };
-        var hasWebDavPw = SecretVault.Has("cloudsync:webdavPassword");
+        var hasWebDavPw = SecretVault.Has(CloudSyncService.WebDavPasswordVaultKey);
         var webdavPwBox = new TextBox
         {
             PasswordChar = '•',
@@ -3594,14 +3402,14 @@ internal sealed class SettingsPaneBuilder(
             var pw = webdavPwBox.Text;
             if (!string.IsNullOrEmpty(pw))
             {
-                SecretVault.Set("cloudsync:webdavPassword", pw);
+                SecretVault.Set(CloudSyncService.WebDavPasswordVaultKey, pw);
             }
             showToast(L.T("WebDAV credentials saved", "WebDAV 凭据已保存"), false);
             refreshCurrentPane();
         }, theme, accent: true));
 
-        // E2EE Passphrase stored strictly in SecretVault ("cloudsync:passphrase").
-        var hasPassphrase = SecretVault.Has("cloudsync:passphrase");
+        // E2EE Passphrase stored strictly in SecretVault (CloudSyncService.PassphraseVaultKey).
+        var hasPassphrase = SecretVault.Has(CloudSyncService.PassphraseVaultKey);
         var passphraseBox = new TextBox
         {
             PasswordChar = '•',
@@ -3625,7 +3433,7 @@ internal sealed class SettingsPaneBuilder(
                 showToast(L.T("Passphrase should be at least 8 characters", "加密口令建议至少 8 位字符"), true);
                 return;
             }
-            SecretVault.Set("cloudsync:passphrase", pass);
+            SecretVault.Set(CloudSyncService.PassphraseVaultKey, pass);
             showToast(L.T("E2EE sync passphrase saved in DPAPI vault", "端到端加密口令已通过 DPAPI 安全保存"), false);
             refreshCurrentPane();
         }, theme, accent: true));
@@ -3633,7 +3441,7 @@ internal sealed class SettingsPaneBuilder(
         {
             passphraseControls.Children.Add(SettingsUiKit.PillButton(L.T("Clear", "清除"), () =>
             {
-                SecretVault.Remove("cloudsync:passphrase");
+                SecretVault.Remove(CloudSyncService.PassphraseVaultKey);
                 showToast(L.T("Sync passphrase cleared", "已清除同步加密口令"), false);
                 refreshCurrentPane();
             }, theme, destructive: true));
@@ -3877,16 +3685,11 @@ internal sealed class SettingsPaneBuilder(
         var deepLinkRows = new List<Control>();
         if (allowedRules.Count == 0)
         {
-            deepLinkRows.Add(new TextBlock
-            {
-                Text = L.T(
+            deepLinkRows.Add(BuildEmptyNote(
+                L.T(
                     "No persistent “Always Allow” rules saved yet. Risky winstinct:// links (system actions, custom commands, scripts) always prompt for consent before running.",
                     "当前尚无持久化的「始终允许」规则。涉及系统操作、自定义命令或脚本的高风险 winstinct:// 深度链接在执行前均会请求确认。"),
-                FontSize = 12.5,
-                Foreground = theme.TextSecondary,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(14, 12),
-            });
+                theme));
         }
         else
         {
@@ -3979,21 +3782,20 @@ internal sealed class SettingsPaneBuilder(
     private IReadOnlyList<Control> BuildAbout()
     {
         var theme = Theme;
-        var pngPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Winstinct.png");
 
         var hero = new Grid { Margin = new Thickness(18, 18), ColumnSpacing = 16 };
         hero.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         hero.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         hero.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        if (File.Exists(pngPath))
+        if (SettingsUiKit.AppLogoBitmap is { } logoBitmap)
         {
             var logo = new Image
             {
                 Width = 56,
                 Height = 56,
                 Stretch = Stretch.Uniform,
-                Source = new Bitmap(pngPath),
+                Source = logoBitmap,
             };
             RenderOptions.SetBitmapInterpolationMode(logo, BitmapInterpolationMode.HighQuality);
             hero.Children.Add(logo);
@@ -4039,8 +3841,8 @@ internal sealed class SettingsPaneBuilder(
             if (core.OpenSupportWindow is { } openSupport) openSupport();
             else LaunchPaletteCommand(CommandId.SupportWinstinct);
         }, theme));
-        heroActions.Children.Add(SettingsUiKit.PillButton("GitHub ↗", () =>
-            AppLauncher.Open("https://github.com/get1024/Winstinct"), theme, accent: true));
+        heroActions.Children.Add(SettingsUiKit.PillButton("GitHub", () =>
+            AppLauncher.Open("https://github.com/get1024/Winstinct"), theme, accent: true, trailingGlyph: "\uE8A7"));
         Grid.SetColumn(heroActions, 2);
         hero.Children.Add(heroActions);
 
@@ -4157,6 +3959,81 @@ internal sealed class SettingsPaneBuilder(
 
     // ==================== Helpers ====================
 
+    private static StackPanel BuildInlineTextAction(
+        string initialText,
+        string placeholder,
+        double width,
+        double fontSize,
+        string buttonLabel,
+        Action<string> onSubmit,
+        PaletteTheme theme)
+    {
+        var box = new TextBox
+        {
+            Text = initialText,
+            PlaceholderText = placeholder,
+            Width = width,
+            FontSize = fontSize,
+        };
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        panel.Children.Add(box);
+        panel.Children.Add(SettingsUiKit.PillButton(buttonLabel, () => onSubmit(box.Text?.Trim() ?? ""), theme, accent: true));
+        return panel;
+    }
+
+    private StackPanel BuildFolderPathControls(
+        string? currentPath,
+        string placeholder,
+        double boxWidth,
+        string openLabel,
+        string folderToOpen,
+        Action<string?> onApply,
+        PaletteTheme theme)
+    {
+        var panel = BuildInlineTextAction(
+            currentPath ?? "",
+            placeholder,
+            boxWidth,
+            12,
+            L.T("Apply", "应用"),
+            custom =>
+            {
+                onApply(string.IsNullOrWhiteSpace(custom) ? null : custom);
+                refreshCurrentPane();
+            },
+            theme);
+        panel.Children.Add(SettingsUiKit.PillButton(openLabel, () =>
+        {
+            Directory.CreateDirectory(folderToOpen);
+            AppLauncher.Open(folderToOpen);
+        }, theme));
+        return panel;
+    }
+
+    private WrapPanel BuildRemovableChips(IEnumerable<string> items, Action<string> onRemove, PaletteTheme theme)
+    {
+        var chips = new WrapPanel { Margin = new Thickness(14, 8, 14, 4) };
+        foreach (var item in items)
+        {
+            var captured = item;
+            chips.Children.Add(SettingsUiKit.InlineChip(captured, () =>
+            {
+                onRemove(captured);
+                refreshCurrentPane();
+            }, theme));
+        }
+        return chips;
+    }
+
+    private static TextBlock BuildEmptyNote(string text, PaletteTheme theme, double verticalMargin = 12) => new()
+    {
+        Text = text,
+        FontSize = 12.5,
+        Foreground = theme.TextSecondary,
+        TextWrapping = TextWrapping.Wrap,
+        Margin = new Thickness(14, verticalMargin),
+    };
+
     private void LaunchPaletteCommand(CommandId command)
     {
         if (core.Palette is null) return;
@@ -4166,7 +4043,7 @@ internal sealed class SettingsPaneBuilder(
 
     private string? CheckGlobalConflict(string chord, bool excludingMain = false, string? excludingEntryId = null)
     {
-        if (!excludingMain && string.Equals(NormalizeChordSimple(chord), NormalizeChordSimple(core.Settings.Hotkey), StringComparison.OrdinalIgnoreCase))
+        if (!excludingMain && string.Equals(LauncherCustomizationStore.NormalizeChord(chord), LauncherCustomizationStore.NormalizeChord(core.Settings.Hotkey), StringComparison.OrdinalIgnoreCase))
         {
             return L.T("Used by Winstinct Hotkey", "与主唤起快捷键冲突");
         }
@@ -4177,17 +4054,6 @@ internal sealed class SettingsPaneBuilder(
             return L.T($"Used by {name}", $"与 {name} 冲突");
         }
         return null;
-    }
-
-    private static string NormalizeChordSimple(string chord)
-    {
-        var tokens = chord.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(t => t.ToLowerInvariant())
-            .ToList();
-        if (tokens.Count <= 1) return tokens.FirstOrDefault() ?? "";
-        var key = tokens[^1];
-        var mods = tokens.Take(tokens.Count - 1).Distinct().OrderBy(x => x, StringComparer.Ordinal);
-        return string.Join('+', mods.Append(key));
     }
 
     private static bool IsProcessElevated()

@@ -8,7 +8,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
-using SkiaSharp;
+using Winstinct.Core;
 using Winstinct.Core.Clipboard;
 using Winstinct.Launcher;
 using Winstinct.Native;
@@ -178,6 +178,8 @@ internal static class ClipboardFileKinds
 /// <summary>Color notation converters exposed in the Actions menu for color clipboard entries.</summary>
 internal static class ClipboardColorFormats
 {
+    public const uint DefaultArgb = 0xFF888888u;
+
     public static string ToHex(ColorValue c) => c.ToHex(includeAlpha: c.HasAlpha);
 
     public static string ToRgb(ColorValue c)
@@ -223,10 +225,7 @@ internal static class ClipboardColorFormats
 
         if (!c.HasAlpha) return $"hsl({hInt}deg, {sInt}%, {lInt}%)";
 
-        var a = Math.Round(c.Alpha, 3);
-        var alphaText = a == Math.Truncate(a)
-            ? ((int)a).ToString(CultureInfo.InvariantCulture)
-            : a.ToString("0.###", CultureInfo.InvariantCulture);
+        var alphaText = Math.Round(c.Alpha, 3).ToString("0.###", CultureInfo.InvariantCulture);
         return $"hsl({hInt}deg, {sInt}%, {lInt}%, {alphaText})";
     }
 }
@@ -259,12 +258,12 @@ internal static class ClipboardRowBuilder
             Glyph: glyph,
             Tint: tint,
             Slot: slotOverride,
-            ColorSwatchArgb: entry.Kind == ClipboardContentKind.Color ? (entry.ColorArgb ?? 0xFF888888u) : null,
+            ColorSwatchArgb: entry.Kind == ClipboardContentKind.Color ? (entry.ColorArgb ?? ClipboardColorFormats.DefaultArgb) : null,
             ImagePath: imagePath,
             Tag: tagOverride ?? entry);
     }
 
-    public static (string Glyph, IconTint Tint) ResolveArtworkGlyph(ClipboardEntry entry)
+    private static (string Glyph, IconTint Tint) ResolveArtworkGlyph(ClipboardEntry entry)
     {
         if (entry.Kind == ClipboardContentKind.Files && entry.FilePaths.Count > 0)
         {
@@ -323,42 +322,11 @@ internal static class ClipboardRowBuilder
         }
     }
 
-    public static string FormatRelativeTime(DateTimeOffset timestamp)
-    {
-        var elapsed = DateTimeOffset.UtcNow - timestamp.ToUniversalTime();
-        if (elapsed.TotalSeconds < 60) return L.T("now", "刚刚");
-        if (elapsed.TotalMinutes < 60)
-        {
-            var m = (int)elapsed.TotalMinutes;
-            return L.T($"{m}m", $"{m}分");
-        }
-        if (elapsed.TotalHours < 24)
-        {
-            var h = (int)elapsed.TotalHours;
-            return L.T($"{h}h", $"{h}时");
-        }
-        if (elapsed.TotalDays < 30)
-        {
-            var d = (int)elapsed.TotalDays;
-            return L.T($"{d}d", $"{d}天");
-        }
-        return L.IsChinese
-            ? timestamp.LocalDateTime.ToString("M/d", CultureInfo.InvariantCulture)
-            : timestamp.LocalDateTime.ToString("MMM d", CultureInfo.InvariantCulture);
-    }
+    public static string FormatRelativeTime(DateTimeOffset timestamp) =>
+        PreviewUi.FormatRelativeTime(timestamp.ToUniversalTime());
 
-    public static string FormatFileSize(long bytes)
-    {
-        string[] units = ["B", "KB", "MB", "GB", "TB"];
-        double value = bytes;
-        var unit = 0;
-        while (value >= 1024 && unit < units.Length - 1)
-        {
-            value /= 1024;
-            unit++;
-        }
-        return unit == 0 ? $"{bytes} B" : $"{value:0.#} {units[unit]}";
-    }
+    public static string FormatFileSize(long bytes) =>
+        CoreFormatting.FormatBytes(bytes);
 
     public static string AbbreviatePath(string path)
     {
@@ -440,11 +408,15 @@ internal sealed class PreviewBitmapCache
     private int _sourceWidth;
     private int _sourceHeight;
 
+    public int Generation { get; private set; }
+
+    public int NextGeneration() => ++Generation;
+
     public (Bitmap? Bitmap, int SourceWidth, int SourceHeight) GetOrLoad(string? fullPath)
     {
         if (string.IsNullOrWhiteSpace(fullPath) || !File.Exists(fullPath))
         {
-            Clear();
+            ClearBitmap();
             return (null, 0, 0);
         }
         if (string.Equals(_path, fullPath, StringComparison.OrdinalIgnoreCase) && _bitmap is not null)
@@ -452,62 +424,27 @@ internal sealed class PreviewBitmapCache
             return (_bitmap, _sourceWidth, _sourceHeight);
         }
 
-        Clear();
-        try
+        ClearBitmap();
+        var (bmp, srcW, srcH) = RowThumbnailCache.DecodeDownsampledWithSize(fullPath, MaxPreviewPixel, fitLongEdge: true);
+        if (bmp is null)
         {
-            byte[] bytes;
-            using (var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-            {
-                if (fs.Length <= 0 || fs.Length > 64 * 1024 * 1024) return (null, 0, 0);
-                bytes = new byte[fs.Length];
-                var readTotal = 0;
-                while (readTotal < bytes.Length)
-                {
-                    var n = fs.Read(bytes, readTotal, bytes.Length - readTotal);
-                    if (n == 0) break;
-                    readTotal += n;
-                }
-                if (readTotal != bytes.Length) return (null, 0, 0);
-            }
-
-            int srcW = 0, srcH = 0;
-            using (var probeStream = new MemoryStream(bytes, writable: false))
-            using (var codec = SKCodec.Create(probeStream))
-            {
-                if (codec is not null)
-                {
-                    srcW = codec.Info.Width;
-                    srcH = codec.Info.Height;
-                }
-            }
-
-            using var ms = new MemoryStream(bytes, writable: false);
-            Bitmap bmp;
-            if (srcW > MaxPreviewPixel || srcH > MaxPreviewPixel)
-            {
-                bmp = srcW >= srcH
-                    ? Bitmap.DecodeToWidth(ms, MaxPreviewPixel, BitmapInterpolationMode.HighQuality)
-                    : Bitmap.DecodeToHeight(ms, MaxPreviewPixel, BitmapInterpolationMode.HighQuality);
-            }
-            else
-            {
-                bmp = new Bitmap(ms);
-            }
-
-            _bitmap = bmp;
-            _path = fullPath;
-            _sourceWidth = srcW > 0 ? srcW : bmp.PixelSize.Width;
-            _sourceHeight = srcH > 0 ? srcH : bmp.PixelSize.Height;
-            return (_bitmap, _sourceWidth, _sourceHeight);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or NotSupportedException)
-        {
-            Clear();
             return (null, 0, 0);
         }
+
+        _bitmap = bmp;
+        _path = fullPath;
+        _sourceWidth = srcW;
+        _sourceHeight = srcH;
+        return (_bitmap, _sourceWidth, _sourceHeight);
     }
 
     public void Clear()
+    {
+        Generation++;
+        ClearBitmap();
+    }
+
+    private void ClearBitmap()
     {
         _bitmap?.Dispose();
         _bitmap = null;
@@ -518,50 +455,16 @@ internal sealed class PreviewBitmapCache
 }
 
 /// <summary>
-/// Builds ultra-clean split-pane previews matching our minimalist design:
-/// flexible top preview stage (Row 0 = *) over a pinned bottom Information block (Row 1 = Auto),
-/// with zero nested boxes or double borders.
+/// Builds split-pane previews: flexible top preview stage (Row 0 = *) over a pinned bottom Information block (Row 1 = Auto).
 /// </summary>
 internal static class ClipboardPreviewBuilder
 {
     private const int MaxPreviewTextChars = 16_000;
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Segoe UI");
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+    internal static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Segoe UI");
     private static readonly IBrush CheckerboardBrush = ItemView.CreateCheckerboardBrush(6);
 
-    public static Control BuildEmptyState(string message, PaletteTheme theme) => new Grid
-    {
-        HorizontalAlignment = HorizontalAlignment.Stretch,
-        VerticalAlignment = VerticalAlignment.Stretch,
-        Children =
-        {
-            new StackPanel
-            {
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                Spacing = 8,
-                Children =
-                {
-                    new TextBlock
-                    {
-                        Text = "\uE77F",
-                        FontFamily = GlyphFont,
-                        FontSize = 28,
-                        Foreground = theme.TextTertiary,
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                    },
-                    new TextBlock
-                    {
-                        Text = message,
-                        FontSize = 13,
-                        Foreground = theme.TextSecondary,
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                        TextAlignment = TextAlignment.Center,
-                    },
-                },
-            },
-        },
-    };
+    public static Control BuildEmptyState(string message, PaletteTheme theme) =>
+        PreviewUi.BuildEmptyPreview(message, theme);
 
     public static Control BuildEntryPreview(
         ClipboardEntry entry,
@@ -600,6 +503,7 @@ internal static class ClipboardPreviewBuilder
             stageRow = 1;
         }
 
+        var previewGen = bitmapCache.NextGeneration();
         int? resolvedImageW = entry.ImageWidth;
         int? resolvedImageH = entry.ImageHeight;
         Control stage;
@@ -616,7 +520,7 @@ internal static class ClipboardPreviewBuilder
                 break;
 
             case ClipboardContentKind.Files:
-                stage = BuildFilesStage(entry, theme, bitmapCache, icons);
+                stage = BuildFilesStage(entry, theme, bitmapCache, icons, previewGen);
                 break;
 
             default:
@@ -673,7 +577,7 @@ internal static class ClipboardPreviewBuilder
 
     private static Control BuildColorStage(ClipboardEntry entry, PaletteTheme theme)
     {
-        var argb = entry.ColorArgb ?? 0xFF888888u;
+        var argb = entry.ColorArgb ?? ClipboardColorFormats.DefaultArgb;
         var colorValue = ColorValue.FromArgb(argb);
         var a = (byte)((argb >> 24) & 0xFF);
         var r = (byte)((argb >> 16) & 0xFF);
@@ -720,7 +624,7 @@ internal static class ClipboardPreviewBuilder
         var label = new SelectableTextBlock
         {
             Text = copiedText,
-            FontFamily = MonoFont,
+            FontFamily = PaletteTheme.MonoFont,
             FontSize = 13,
             Foreground = theme.TextPrimary,
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -765,7 +669,8 @@ internal static class ClipboardPreviewBuilder
         ClipboardEntry entry,
         PaletteTheme theme,
         PreviewBitmapCache bitmapCache,
-        IconCache? icons)
+        IconCache? icons,
+        int previewGen)
     {
         if (entry.FilePaths.Count == 0)
         {
@@ -803,6 +708,8 @@ internal static class ClipboardPreviewBuilder
             var exists = isDir || File.Exists(firstPath);
             Dispatcher.UIThread.Post(() =>
             {
+                // Ignore stale probes if selection moved or the screen deactivated while waiting on the network.
+                if (bitmapCache.Generation != previewGen) return;
                 host.Children.Clear();
                 PopulateFileStage(host, firstPath, exists, isDir, extraCount, theme, bitmapCache, icons);
             });
@@ -851,7 +758,7 @@ internal static class ClipboardPreviewBuilder
 
                     var caption = new TextBlock
                     {
-                        Text = L.T($"+{extraCount} more items", $"以及另外 {extraCount} 项"),
+                        Text = FormatExtraItems(extraCount),
                         FontSize = 12,
                         Foreground = theme.TextSecondary,
                         HorizontalAlignment = HorizontalAlignment.Center,
@@ -890,7 +797,7 @@ internal static class ClipboardPreviewBuilder
         var fallbackGlyph = new TextBlock
         {
             Text = glyph,
-            FontFamily = GlyphFont,
+            FontFamily = PaletteTheme.GlyphFont,
             FontSize = 38,
             Foreground = theme.TextTertiary,
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -951,7 +858,7 @@ internal static class ClipboardPreviewBuilder
         {
             stack.Children.Add(new TextBlock
             {
-                Text = L.T($"+{extraCount} more items", $"以及另外 {extraCount} 项"),
+                Text = FormatExtraItems(extraCount),
                 FontSize = 12,
                 Foreground = theme.TextTertiary,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -1019,7 +926,7 @@ internal static class ClipboardPreviewBuilder
                 new TextBlock
                 {
                     Text = glyph,
-                    FontFamily = GlyphFont,
+                    FontFamily = PaletteTheme.GlyphFont,
                     FontSize = 34,
                     Foreground = theme.TextTertiary,
                     HorizontalAlignment = HorizontalAlignment.Center,
@@ -1055,11 +962,11 @@ internal static class ClipboardPreviewBuilder
         switch (entry.Kind)
         {
             case ClipboardContentKind.Color:
-                rows.Add((L.Type, L.T("Color", "颜色"), null));
+                rows.Add((L.Type, ClipboardRowBuilder.KindLabel(entry.Kind), null));
                 break;
 
             case ClipboardContentKind.Image:
-                rows.Add((L.Type, L.T("Image", "图片"), null));
+                rows.Add((L.Type, ClipboardRowBuilder.KindLabel(entry.Kind), null));
                 if (imageW is > 0 && imageH is > 0)
                 {
                     rows.Add((L.T("Dimensions", "尺寸"), $"{imageW}×{imageH}", null));
@@ -1178,6 +1085,9 @@ internal static class ClipboardPreviewBuilder
             },
         };
     }
+
+    private static string FormatExtraItems(int extraCount) =>
+        L.T($"+{extraCount} more items", $"以及另外 {extraCount} 项");
 
     private static string FormatSourceAppName(string raw)
     {

@@ -81,20 +81,10 @@ public sealed record ExtViewTree(
         var keywords = new List<string>();
         if (!string.IsNullOrWhiteSpace(item.Accessory)) keywords.Add(item.Accessory);
 
-        var profile = EntryNaming.Profile(new EntryNaming.Sources(item.Title)
+        return EntryNaming.Profile(new EntryNaming.Sources(item.Title)
         {
             Subtitle = item.Subtitle,
             Keywords = keywords,
-        });
-
-        var directTitle = new SearchText(item.Title, transliterated: false);
-        if (!directTitle.IsEmpty && !directTitle.Equals(profile.Title))
-        {
-            var expanded = new List<SearchText>(profile.AlternateTitles.Count + 1) { directTitle };
-            expanded.AddRange(profile.AlternateTitles);
-            return profile with { AlternateTitles = expanded };
-        }
-
-        return profile;
+        }).WithDirectTitle(item.Title);
     }
 }

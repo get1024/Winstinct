@@ -18,8 +18,6 @@ namespace Winstinct.Features.CustomCommands;
 /// </summary>
 public sealed class CustomCommandEditorScreen : IPaletteScreen
 {
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
-
     private static readonly CustomCommandShell[] ShellOrder =
     [
         CustomCommandShell.PowerShell,
@@ -47,6 +45,7 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
     private readonly List<TextBlock> _fieldLabels = [];
     private readonly List<TextBlock> _placeholders = [];
     private readonly List<Border> _inputFrames = [];
+    private readonly List<TextBox> _textBoxes = [];
     private readonly List<Control> _focusOrder = [];
 
     private readonly TextBox _nameBox;
@@ -66,7 +65,6 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
     private bool _initialized;
 
     public string Placeholder => "";
-    public bool IsRoot => false;
     public bool ShowSearchBox => false;
     public IReadOnlyList<Row> Rows => [];
     public Control CustomBody => _root;
@@ -129,7 +127,10 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
         _shellCombo = new ComboBox
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
+            Height = 32,
             FontSize = 13,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
             ItemsSource = ShellOrder.Select(CustomCommandsFeature.DescribeShell).ToList(),
             SelectedIndex = Math.Max(0, Array.IndexOf(ShellOrder, existing?.Shell ?? CustomCommandShell.PowerShell)),
         };
@@ -138,7 +139,10 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
         _outputModeCombo = new ComboBox
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
+            Height = 32,
             FontSize = 13,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
             ItemsSource = OutputModeOrder.Select(CustomCommandsFeature.DescribeOutputMode).ToList(),
             SelectedIndex = Math.Max(0, Array.IndexOf(OutputModeOrder, existing?.OutputMode ?? CustomCommandOutputMode.FullOutput)),
         };
@@ -226,33 +230,18 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
 
         var buttonRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         _cancelLabel = new TextBlock { Text = L.Cancel, FontSize = 13, FontWeight = FontWeight.SemiBold };
-        _cancelButton = new Button
-        {
-            Height = 32,
-            Padding = new Thickness(14, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = _cancelLabel,
-        };
-        _cancelButton.Click += (_, _) => Cancel();
+        _cancelButton = MakeFooterButton(_cancelLabel, 14, Cancel);
 
-        _saveButton = new Button
-        {
-            Height = 32,
-            Padding = new Thickness(16, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = new TextBlock
+        _saveButton = MakeFooterButton(
+            new TextBlock
             {
                 Text = L.Save,
                 FontSize = 13,
                 FontWeight = FontWeight.SemiBold,
                 Foreground = Brushes.White,
             },
-        };
-        _saveButton.Click += (_, _) => Save();
+            16,
+            Save);
 
         buttonRow.Children.Add(_cancelButton);
         buttonRow.Children.Add(_saveButton);
@@ -412,10 +401,7 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
             }
 
             _host.ShowNotice(L.T($"Saved \"{saved.Name}\"", $"已保存“{saved.Name}”"));
-            if (!_host.PopScreen())
-            {
-                _host.Dismiss();
-            }
+            Cancel();
         }
         catch (Exception ex)
         {
@@ -524,13 +510,14 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
 
         var frame = new Border
         {
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(10, 7),
             MinHeight = minHeight,
             Child = inputGrid,
         };
         _inputFrames.Add(frame);
+        _textBoxes.Add(textBox);
 
         var stack = new StackPanel { Spacing = 5 };
         stack.Children.Add(labelBlock);
@@ -541,7 +528,7 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
     private static TextBox MakeTextBox(bool mono, bool multiline = false) => new()
     {
         FontSize = mono ? 13 : 14,
-        FontFamily = mono ? MonoFont : FontFamily.Default,
+        FontFamily = mono ? PaletteTheme.MonoFont : FontFamily.Default,
         Background = Brushes.Transparent,
         BorderThickness = new Thickness(0),
         Padding = new Thickness(0),
@@ -551,6 +538,21 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
         VerticalContentAlignment = multiline ? VerticalAlignment.Top : VerticalAlignment.Center,
         Classes = { "palette-search" },
     };
+
+    private static Button MakeFooterButton(Control content, double horizontalPadding, Action onClick)
+    {
+        var button = new Button
+        {
+            Height = 32,
+            Padding = new Thickness(horizontalPadding, 0),
+            CornerRadius = new CornerRadius(9),
+            BorderThickness = new Thickness(1),
+            Cursor = new Cursor(StandardCursorType.Hand),
+            Content = content,
+        };
+        button.Click += (_, _) => onClick();
+        return button;
+    }
 
     private void ApplyTheme(PaletteTheme theme)
     {
@@ -572,22 +574,27 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
             frame.Background = theme.ControlSurface;
             frame.BorderBrush = theme.CardStroke;
         }
-        foreach (var tb in new[] { _nameBox, _commandBox, _workingDirBox, _aliasBox, _argumentsBox })
+        foreach (var tb in _textBoxes)
         {
             tb.Foreground = theme.TextPrimary;
             tb.CaretBrush = theme.TextPrimary;
         }
 
+        StyleCombo(_shellCombo, theme);
+        StyleCombo(_outputModeCombo, theme);
+
         _cancelButton.Background = theme.ControlSurface;
         _cancelButton.BorderBrush = theme.CardStroke;
 
-        var (top, bottom) = PaletteTheme.TileFill(IconTint.Blue);
-        _saveButton.Background = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-            GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-        };
+        _saveButton.Background = PaletteTheme.TileBrush(IconTint.Blue);
         _saveButton.BorderBrush = theme.SelectionStroke;
+    }
+
+    private static void StyleCombo(ComboBox combo, PaletteTheme theme)
+    {
+        combo.Background = theme.ControlSurface;
+        combo.BorderBrush = theme.CardStroke;
+        combo.Foreground = theme.TextPrimary;
+        combo.CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl);
     }
 }

@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -14,7 +15,7 @@ using PaletteMenuItem = Winstinct.Palette.MenuItem;
 namespace Winstinct.Features.Snippets;
 
 /// <summary>
-/// Clean Liquid Glass inline prompt shown when activating a snippet that declares dynamic
+/// Inline prompt shown when activating a snippet that declares dynamic
 /// <c>{argument}</c> placeholders, with live expanded preview and option chips.
 /// </summary>
 public sealed class SnippetArgumentScreen : IPaletteScreen
@@ -23,7 +24,6 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
     private readonly IPaletteHost _host;
     private readonly SnippetEntry _snippet;
     private readonly IReadOnlyList<SnippetEntry> _allSnippets;
-    private readonly IReadOnlyList<TemplateArgument> _arguments;
     private readonly bool _paste;
 
     private readonly List<(TemplateArgument Arg, TextBox Input, TextBlock Label, List<Button> OptionChips)> _fields = [];
@@ -43,9 +43,7 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
     private readonly Button _submitButton;
 
     public string Placeholder => string.Empty;
-    public bool IsRoot => false;
     public bool ShowSearchBox => false;
-    public bool UsesSplitPane => false;
     public IReadOnlyList<Row> Rows => [];
     public Control? CustomBody => _body;
     public string? CustomPrimaryTitle => _paste ? L.Paste : L.Copy;
@@ -70,7 +68,6 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
         _host = host;
         _snippet = snippet;
         _allSnippets = allSnippets;
-        _arguments = arguments;
         _paste = paste;
 
         var root = new StackPanel
@@ -223,7 +220,8 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
             FontWeight = FontWeight.SemiBold,
             Foreground = Brushes.White,
             CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(0),
+            BorderThickness = new Thickness(1),
+            BorderBrush = PaletteTheme.Transparent,
             Cursor = new Cursor(StandardCursorType.Hand),
         };
         _submitButton.Click += (_, _) => Submit(_paste);
@@ -234,8 +232,8 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
 
         _body = new ScrollViewer
         {
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Content = root,
         };
 
@@ -317,11 +315,15 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
         return values;
     }
 
-    private void UpdatePreview()
+    private ExpandedTemplate ExpandCurrent()
     {
         var context = SnippetTemplateHelper.BuildContext(_core, _allSnippets, CollectArguments());
-        var expanded = TemplateEngine.Expand(_snippet.Content, context);
-        _previewText.Text = expanded.Text;
+        return TemplateEngine.Expand(_snippet.Content, context);
+    }
+
+    private void UpdatePreview()
+    {
+        _previewText.Text = ExpandCurrent().Text;
     }
 
     private void Submit(bool paste)
@@ -337,8 +339,7 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
             }
         }
 
-        var context = SnippetTemplateHelper.BuildContext(_core, _allSnippets, CollectArguments());
-        var expanded = TemplateEngine.Expand(_snippet.Content, context);
+        var expanded = ExpandCurrent();
         if (!paste)
         {
             _host.PopScreen();
@@ -368,22 +369,12 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
         _cancelButton.BorderBrush = theme.CardStroke;
         _cancelButton.Foreground = theme.TextPrimary;
 
-        var (top, bottom) = PaletteTheme.TileFill(IconTint.Purple);
-        _submitButton.Background = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-            GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-        };
+        _submitButton.Background = PaletteTheme.TileBrush(IconTint.Purple);
 
         foreach (var (_, input, label, chips) in _fields)
         {
             label.Foreground = theme.TextPrimary;
-            input.Background = theme.ControlSurface;
-            input.BorderBrush = theme.CardStroke;
-            input.Foreground = theme.TextPrimary;
-            input.CaretBrush = theme.TextPrimary;
-            input.PlaceholderForeground = theme.TextTertiary;
+            SnippetEditorScreen.StyleTextBox(input, theme);
 
             foreach (var chip in chips)
             {

@@ -8,12 +8,10 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.Threading;
-using Winstinct.Core.Settings;
 using Winstinct.Features.Updates;
 using Winstinct.Launcher;
 using Winstinct.Services;
 using Winstinct.UI;
-using Path = System.IO.Path;
 
 namespace Winstinct.Features.Onboarding;
 
@@ -25,7 +23,8 @@ public sealed class WelcomeWizardWindow : Window
 {
     private const int TotalSteps = 4;
 
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+    private static readonly IBrush NeutralBadgeDark = new SolidColorBrush(Color.FromRgb(148, 163, 184));
+    private static readonly IBrush NeutralBadgeLight = new SolidColorBrush(Color.FromRgb(100, 116, 139));
 
     private readonly AppCore _core;
     private readonly Grid _windowRoot;
@@ -45,13 +44,9 @@ public sealed class WelcomeWizardWindow : Window
     private PaletteTheme _theme = PaletteTheme.Dark;
     private int _stepIndex;
     private bool _syncingTheme;
-    private bool _isOpen = true;
     private EverythingStatus? _everythingStatus;
 
-    public bool IsOpen => _isOpen;
-
-    /// <summary>Root visual captured by <see cref="RenderPreviewPngAsync"/>.</summary>
-    internal Control CaptureRoot => _windowRoot;
+    public bool IsOpen { get; private set; } = true;
 
     public WelcomeWizardWindow(AppCore core)
     {
@@ -66,14 +61,13 @@ public sealed class WelcomeWizardWindow : Window
         TransparencyLevelHint = [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.None];
         Background = Brushes.Transparent;
 
-        var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Winstinct.ico");
-        if (File.Exists(icoPath)) Icon = new WindowIcon(icoPath);
+        SubWindowChrome.ApplyWindowIcon(this);
 
-        // Top draggable chrome (height 40 & right margin 152 clear top-right Windows caption controls cleanly).
+        // Top draggable chrome (height 40 & CaptionButtonsRightMargin clear top-right Windows caption controls cleanly).
         _topChrome = new Grid
         {
             Height = 40,
-            Margin = new Thickness(20, 0, 152, 0),
+            Margin = new Thickness(20, 0, SubWindowChrome.CaptionButtonsRightMargin, 0),
             ColumnSpacing = 10,
             Background = Brushes.Transparent,
         };
@@ -83,12 +77,11 @@ public sealed class WelcomeWizardWindow : Window
         _topChrome.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var brandRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        var pngPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Winstinct.png");
-        if (File.Exists(pngPath))
+        if (SubWindowChrome.AppLogoBitmap is { } logoBitmap)
         {
             var logo = new Image
             {
-                Source = new Bitmap(pngPath),
+                Source = logoBitmap,
                 Width = 20,
                 Height = 20,
                 Stretch = Stretch.Uniform,
@@ -143,6 +136,8 @@ public sealed class WelcomeWizardWindow : Window
             CornerRadius = new CornerRadius(9),
             BorderThickness = new Thickness(1),
             HorizontalAlignment = HorizontalAlignment.Left,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
             Cursor = new Cursor(StandardCursorType.Hand),
             Content = _backLabel,
         };
@@ -243,7 +238,7 @@ public sealed class WelcomeWizardWindow : Window
         ApplyChromeTheme();
     }
 
-    internal void GoToStep(int index)
+    private void GoToStep(int index)
     {
         var clamped = Math.Clamp(index, 0, TotalSteps - 1);
         if (clamped == _stepIndex && _stepHost.Content is not null) return;
@@ -252,56 +247,34 @@ public sealed class WelcomeWizardWindow : Window
         ApplyChromeTheme();
     }
 
-    internal void ForceThemeRefresh(bool isDark)
+    private void ForceThemeRefresh(bool isDark)
     {
         _syncingTheme = true;
-        RequestedThemeVariant = isDark ? ThemeVariant.Dark : ThemeVariant.Light;
-        _syncingTheme = false;
+        try
+        {
+            RequestedThemeVariant = isDark ? ThemeVariant.Dark : ThemeVariant.Light;
+        }
+        finally
+        {
+            _syncingTheme = false;
+        }
         _theme = isDark ? PaletteTheme.Dark : PaletteTheme.Light;
         RenderCurrentStep();
         ApplyChromeTheme();
     }
 
-    /// <summary>
-    /// Renders a crisp verification PNG of the Welcome Guide window in Dark or Light mode
-    /// without stealing foreground activation.
-    /// </summary>
-    public static async Task RenderPreviewPngAsync(AppCore core, string path, bool isDark)
+    public static Task RenderPreviewPngAsync(AppCore core, string path, bool isDark)
     {
         ArgumentNullException.ThrowIfNull(core);
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
 
         var win = new WelcomeWizardWindow(core)
         {
             ShowActivated = false,
             ShowInTaskbar = false,
-            RequestedThemeVariant = isDark ? ThemeVariant.Dark : ThemeVariant.Light,
         };
         win.ForceThemeRefresh(isDark);
 
-        try
-        {
-            win.Show();
-            await Task.Delay(280);
-            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
-
-            var scale = win.RenderScaling > 0 ? win.RenderScaling : 1.0;
-            var root = win.CaptureRoot;
-            var dipW = root.Bounds.Width > 0 ? root.Bounds.Width : win.Width;
-            var dipH = root.Bounds.Height > 0 ? root.Bounds.Height : win.Height;
-            var pxW = Math.Max(1, (int)Math.Round(dipW * scale));
-            var pxH = Math.Max(1, (int)Math.Round(dipH * scale));
-
-            using var rtb = new RenderTargetBitmap(new PixelSize(pxW, pxH), new Vector(96 * scale, 96 * scale));
-            rtb.Render(root);
-
-            using var stream = File.Create(path);
-            rtb.Save(stream, new PngBitmapEncoderOptions());
-        }
-        finally
-        {
-            win.Close();
-        }
+        return SubWindowChrome.CapturePreviewPngAsync(win, win._windowRoot, path, settleDelayMs: 280);
     }
 
     private void WireEvents()
@@ -342,7 +315,7 @@ public sealed class WelcomeWizardWindow : Window
             }
         }, RoutingStrategies.Tunnel);
 
-        Closed += (_, _) => _isOpen = false;
+        Closed += (_, _) => IsOpen = false;
     }
 
     private void ProbeEverythingStatusAsync()
@@ -355,7 +328,7 @@ public sealed class WelcomeWizardWindow : Window
                 var answer = await _core.Everything.SearchAsync("", 1, newestFirst: true, cts.Token).ConfigureAwait(false);
                 Dispatcher.UIThread.Post(() =>
                 {
-                    if (!_isOpen) return;
+                    if (!IsOpen) return;
                     _everythingStatus = answer.Status;
                     if (_stepIndex == 3) RenderCurrentStep();
                 });
@@ -425,9 +398,18 @@ public sealed class WelcomeWizardWindow : Window
         };
 
         var heroStack = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
-        var pngPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Winstinct.png");
-        if (File.Exists(pngPath))
+        if (SubWindowChrome.AppLogoBitmap is { } logoBitmap)
         {
+            var heroLogo = new Image
+            {
+                Source = logoBitmap,
+                Width = 48,
+                Height = 48,
+                Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            RenderOptions.SetBitmapInterpolationMode(heroLogo, BitmapInterpolationMode.HighQuality);
             heroStack.Children.Add(new Border
             {
                 Width = 68,
@@ -437,15 +419,7 @@ public sealed class WelcomeWizardWindow : Window
                 BorderBrush = theme.CardStroke,
                 BorderThickness = new Thickness(1),
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Child = new Image
-                {
-                    Source = new Bitmap(pngPath),
-                    Width = 48,
-                    Height = 48,
-                    Stretch = Stretch.Uniform,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                },
+                Child = heroLogo,
             });
         }
 
@@ -599,7 +573,7 @@ public sealed class WelcomeWizardWindow : Window
         var isReady = _everythingStatus == EverythingStatus.Ready;
         var isIndexing = _everythingStatus == EverythingStatus.Indexing;
 
-        Color badgeColor;
+        IBrush badgeBrush;
         string statusTitle;
         string statusDesc;
         string? actionText = null;
@@ -607,21 +581,21 @@ public sealed class WelcomeWizardWindow : Window
 
         if (isReady)
         {
-            badgeColor = theme.IsDark ? Color.FromRgb(74, 222, 128) : Color.FromRgb(22, 163, 74);
+            badgeBrush = theme.Success;
             statusTitle = L.T("Everything Connected & Ready", "Everything 已连接并就绪");
             statusDesc = L.T("Instant file search and code/image previews are active inside Winstinct.",
                 "即时文件搜索以及代码、图片预览已在 Winstinct 中激活。");
         }
         else if (isIndexing)
         {
-            badgeColor = theme.IsDark ? Color.FromRgb(77, 163, 255) : Color.FromRgb(26, 111, 235);
+            badgeBrush = theme.Accent;
             statusTitle = L.T("Everything is Indexing…", "Everything 正在建立索引…");
             statusDesc = L.T("File results will appear automatically as soon as indexing completes.",
                 "索引完成后文件搜索结果将自动出现。");
         }
         else if (!string.IsNullOrWhiteSpace(installedPath))
         {
-            badgeColor = theme.IsDark ? Color.FromRgb(251, 191, 36) : Color.FromRgb(217, 119, 6);
+            badgeBrush = theme.Warning;
             statusTitle = L.T("Everything Installed (Not Running)", "已安装 Everything（未启动）");
             statusDesc = L.T("Start Everything in the background to enable instant file search.",
                 "在后台启动 Everything 即可开启毫秒级文件搜索。");
@@ -642,7 +616,7 @@ public sealed class WelcomeWizardWindow : Window
         }
         else
         {
-            badgeColor = theme.IsDark ? Color.FromRgb(148, 163, 184) : Color.FromRgb(100, 116, 139);
+            badgeBrush = theme.IsDark ? NeutralBadgeDark : NeutralBadgeLight;
             statusTitle = L.T("Everything Not Detected (Optional)", "未检测到 Everything（可选）");
             statusDesc = L.T("Winstinct works great right away. Install voidtools Everything anytime for instant file search.",
                 "Winstinct 现已可直接使用；如需极速文件搜索，可随时下载安装 voidtools Everything。");
@@ -676,7 +650,7 @@ public sealed class WelcomeWizardWindow : Window
         {
             Width = 8,
             Height = 8,
-            Fill = new SolidColorBrush(badgeColor),
+            Fill = badgeBrush,
             VerticalAlignment = VerticalAlignment.Center,
         });
         evInfo.Children.Add(titleRow);
@@ -831,7 +805,7 @@ public sealed class WelcomeWizardWindow : Window
     {
         _dotsHost.Children.Clear();
         var theme = _theme;
-        var accentColor = theme.IsDark ? Color.FromRgb(77, 163, 255) : Color.FromRgb(26, 111, 235);
+        var accentBrush = theme.Accent;
 
         for (var i = 0; i < TotalSteps; i++)
         {
@@ -842,7 +816,7 @@ public sealed class WelcomeWizardWindow : Window
                 Width = active ? 20 : 7,
                 Height = 7,
                 CornerRadius = new CornerRadius(3.5),
-                Background = active ? new SolidColorBrush(accentColor) : theme.Border,
+                Background = active ? accentBrush : theme.Border,
                 Cursor = new Cursor(StandardCursorType.Hand),
             };
             dot.PointerPressed += (_, _) => GoToStep(captured);
@@ -874,7 +848,7 @@ public sealed class WelcomeWizardWindow : Window
         row.Children.Add(new TextBlock
         {
             Text = glyph,
-            FontFamily = GlyphFont,
+            FontFamily = PaletteTheme.GlyphFont,
             FontSize = 11.5,
             Foreground = theme.TextSecondary,
             VerticalAlignment = VerticalAlignment.Center,
@@ -903,12 +877,7 @@ public sealed class WelcomeWizardWindow : Window
         _syncingTheme = true;
         try
         {
-            RequestedThemeVariant = _core.Settings.ThemeMode switch
-            {
-                ThemeMode.Dark => ThemeVariant.Dark,
-                ThemeMode.Light => ThemeVariant.Light,
-                _ => ThemeVariant.Default,
-            };
+            RequestedThemeVariant = SubWindowChrome.ToThemeVariant(_core.Settings.ThemeMode);
         }
         finally
         {
@@ -916,12 +885,7 @@ public sealed class WelcomeWizardWindow : Window
         }
     }
 
-    private PaletteTheme ResolveTheme()
-    {
-        if (RequestedThemeVariant == ThemeVariant.Dark) return PaletteTheme.Dark;
-        if (RequestedThemeVariant == ThemeVariant.Light) return PaletteTheme.Light;
-        return PaletteTheme.For(ActualThemeVariant);
-    }
+    private PaletteTheme ResolveTheme() => SubWindowChrome.ResolveWindowTheme(this);
 
     private void ApplyChromeTheme()
     {

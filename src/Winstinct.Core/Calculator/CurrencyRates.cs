@@ -497,7 +497,7 @@ internal static class CurrencyCatalog
 
     private static Dictionary<string, CurrencyDefinition> BuildCatalog()
     {
-        var table = new Dictionary<string, CurrencyDefinition>(StringComparer.Ordinal);
+        var table = new Dictionary<string, CurrencyDefinition>(StringComparer.OrdinalIgnoreCase);
         foreach (var (code, name, aliases) in Definitions)
         {
             var def = new CurrencyDefinition(code, name);

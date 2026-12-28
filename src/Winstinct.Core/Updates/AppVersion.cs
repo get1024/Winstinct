@@ -76,7 +76,7 @@ public sealed class AppVersion : IComparable<AppVersion>, IComparable, IEquatabl
         if (string.IsNullOrWhiteSpace(input)) return false;
 
         var span = input.AsSpan().Trim();
-        if (span.Length > 0 && (span[0] == 'v' || span[0] == 'V'))
+        if (span[0] is 'v' or 'V')
         {
             span = span[1..];
         }
@@ -220,12 +220,7 @@ public sealed class AppVersion : IComparable<AppVersion>, IComparable, IEquatabl
     private static bool TryParseNumericIdentifier(ReadOnlySpan<char> span, out int value)
     {
         value = 0;
-        if (span.IsEmpty) return false;
-        if (span.Length > 1 && span[0] == '0') return false;
-        foreach (var c in span)
-        {
-            if (!char.IsAsciiDigit(c)) return false;
-        }
+        if (!IsAllAsciiDigits(span) || (span.Length > 1 && span[0] == '0')) return false;
         return int.TryParse(span, NumberStyles.None, CultureInfo.InvariantCulture, out value);
     }
 
@@ -264,9 +259,9 @@ public sealed class AppVersion : IComparable<AppVersion>, IComparable, IEquatabl
         return true;
     }
 
-    private static bool IsAllAsciiDigits(string identifier)
+    private static bool IsAllAsciiDigits(ReadOnlySpan<char> identifier)
     {
-        if (identifier.Length == 0) return false;
+        if (identifier.IsEmpty) return false;
         foreach (var c in identifier)
         {
             if (!char.IsAsciiDigit(c)) return false;

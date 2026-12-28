@@ -20,10 +20,7 @@ public sealed class KeywordExpander
 {
     public const int DefaultMaxBufferLength = 256;
 
-    private sealed record ActiveKeyword(
-        SnippetEntry Snippet,
-        string NormalizedKeyword,
-        bool IsSymbolPrefixed);
+    private sealed record ActiveKeyword(SnippetEntry Snippet, string NormalizedKeyword);
 
     private readonly StringBuilder _buffer = new();
     private readonly int _maxBufferLength;
@@ -32,18 +29,13 @@ public sealed class KeywordExpander
 
     public KeywordExpander(IEnumerable<SnippetEntry>? snippets = null, int maxBufferLength = DefaultMaxBufferLength)
     {
-        if (maxBufferLength <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(maxBufferLength), "Maximum buffer length must be positive.");
-        }
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBufferLength);
         _maxBufferLength = maxBufferLength;
         if (snippets is not null)
         {
             SetSnippets(snippets);
         }
     }
-
-    public int MaxBufferLength => _maxBufferLength;
 
     /// <summary>Current contents of the rolling keystroke buffer.</summary>
     public string CurrentBuffer => _buffer.ToString();
@@ -62,13 +54,10 @@ public sealed class KeywordExpander
             if (string.IsNullOrWhiteSpace(snippet.Keyword)) continue;
 
             var trimmed = snippet.Keyword.Trim();
-            if (trimmed.Length == 0 || trimmed.Length > _maxBufferLength) continue;
+            if (trimmed.Length > _maxBufferLength) continue;
 
-            var normalized = trimmed.ToLowerInvariant();
-            var isSymbolPrefixed = !char.IsLetterOrDigit(trimmed[0]);
-            var entry = new ActiveKeyword(snippet, normalized, isSymbolPrefixed);
-
-            if (isSymbolPrefixed)
+            var entry = new ActiveKeyword(snippet, trimmed.ToLowerInvariant());
+            if (!char.IsLetterOrDigit(trimmed[0]))
             {
                 immediate.Add(entry);
             }

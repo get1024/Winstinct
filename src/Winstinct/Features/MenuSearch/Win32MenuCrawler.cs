@@ -10,13 +10,18 @@ namespace Winstinct.Features.MenuSearch;
 public sealed record MenuCrawlResult(
     IntPtr TargetHwnd,
     string AppName,
-    string WindowTitle,
-    string ProcessName,
     bool HasTargetWindow,
     bool IsExcluded,
     bool HasMenuBar,
-    bool TimedOut,
-    IReadOnlyList<MenuItemRecord> Items);
+    IReadOnlyList<MenuItemRecord> Items)
+{
+    internal static MenuCrawlResult Empty(
+        IntPtr targetHwnd,
+        string appName = "",
+        bool hasTargetWindow = false,
+        bool isExcluded = false) =>
+        new(targetHwnd, appName, hasTargetWindow, isExcluded, HasMenuBar: false, Items: []);
+}
 
 /// <summary>
 /// Safely crawls a target window's classic Win32 menu hierarchy (<c>GetMenu</c>, <c>GetMenuItemCount</c>,
@@ -25,8 +30,8 @@ public sealed record MenuCrawlResult(
 /// </summary>
 public static class Win32MenuCrawler
 {
-    public const int MaxDepth = 6;
-    public const int TimeBudgetMs = 800;
+    private const int MaxDepth = 6;
+    private const int TimeBudgetMs = 800;
     private const int MaxItemsPerMenu = 256;
     private const int MaxTotalNodes = 2500;
 
@@ -41,12 +46,8 @@ public static class Win32MenuCrawler
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
     private const int SW_RESTORE = 9;
 
-    /// <summary>Crawls <paramref name="targetHwnd"/>'s Win32 menu bar and returns deduplicated menu items.</summary>
-    public static IReadOnlyList<MenuItemRecord> Crawl(IntPtr targetHwnd, bool includeDisabled = false) =>
-        CrawlWithMetadata(targetHwnd, excludedApps: null, includeDisabled).Items;
-
     /// <summary>
-    /// Crawls <paramref name="targetHwnd"/>'s Win32 menu bar and returns rich diagnostic metadata
+    /// Crawls <paramref name="targetHwnd"/>'s Win32 menu bar and returns metadata
     /// alongside flattened, deduplicated <see cref="MenuItemRecord"/> items.
     /// </summary>
     public static MenuCrawlResult CrawlWithMetadata(
@@ -57,16 +58,7 @@ public static class Win32MenuCrawler
         var resolvedHwnd = ResolveTopLevelWindow(targetHwnd);
         if (resolvedHwnd == IntPtr.Zero)
         {
-            return new MenuCrawlResult(
-                IntPtr.Zero,
-                AppName: string.Empty,
-                WindowTitle: string.Empty,
-                ProcessName: string.Empty,
-                HasTargetWindow: false,
-                IsExcluded: false,
-                HasMenuBar: false,
-                TimedOut: false,
-                Items: []);
+            return MenuCrawlResult.Empty(IntPtr.Zero);
         }
 
         var windowTitle = ReadWindowTitle(resolvedHwnd);
@@ -78,47 +70,15 @@ public static class Win32MenuCrawler
         var combinedExclusions = BuildExclusionList(excludedApps);
         if (MenuSearchEngine.IsAppExcluded(processName, combinedExclusions))
         {
-            return new MenuCrawlResult(
-                resolvedHwnd,
-                appName,
-                windowTitle,
-                processName,
-                HasTargetWindow: true,
-                IsExcluded: true,
-                HasMenuBar: false,
-                TimedOut: false,
-                Items: []);
+            return MenuCrawlResult.Empty(resolvedHwnd, appName, hasTargetWindow: true, isExcluded: true);
         }
 
         // Guard against child windows where GetMenu returns a control ID instead of an HMENU.
-        var style = GetWindowLongPtr(resolvedHwnd, GWL_STYLE).ToInt64();
-        if ((style & WS_CHILD) != 0)
-        {
-            return new MenuCrawlResult(
-                resolvedHwnd,
-                appName,
-                windowTitle,
-                processName,
-                HasTargetWindow: true,
-                IsExcluded: false,
-                HasMenuBar: false,
-                TimedOut: false,
-                Items: []);
-        }
-
-        var rootMenu = GetMenu(resolvedHwnd);
+        var style = Win32.GetWindowLongPtr(resolvedHwnd, GWL_STYLE).ToInt64();
+        var rootMenu = (style & WS_CHILD) == 0 ? GetMenu(resolvedHwnd) : IntPtr.Zero;
         if (rootMenu == IntPtr.Zero)
         {
-            return new MenuCrawlResult(
-                resolvedHwnd,
-                appName,
-                windowTitle,
-                processName,
-                HasTargetWindow: true,
-                IsExcluded: false,
-                HasMenuBar: false,
-                TimedOut: false,
-                Items: []);
+            return MenuCrawlResult.Empty(resolvedHwnd, appName, hasTargetWindow: true);
         }
 
         var budget = Stopwatch.StartNew();
@@ -133,12 +93,9 @@ public static class Win32MenuCrawler
         return new MenuCrawlResult(
             resolvedHwnd,
             appName,
-            windowTitle,
-            processName,
             HasTargetWindow: true,
             IsExcluded: false,
             HasMenuBar: true,
-            TimedOut: state.TimedOut,
             Items: deduplicated);
     }
 
@@ -155,7 +112,7 @@ public static class Win32MenuCrawler
             return false;
         }
 
-        if (!TryExtractCommandId(item.RuntimeToken, out var menuItemId) || menuItemId == 0)
+        if (item.RuntimeToken is not uint menuItemId || menuItemId == 0)
         {
             return false;
         }
@@ -273,31 +230,6 @@ public static class Win32MenuCrawler
         return root != IntPtr.Zero && IsWindow(root) ? root : hwnd;
     }
 
-    private static bool TryExtractCommandId(object? token, out uint commandId)
-    {
-        switch (token)
-        {
-            case uint u:
-                commandId = u;
-                return true;
-            case int i when i > 0:
-                commandId = (uint)i;
-                return true;
-            case ushort us:
-                commandId = us;
-                return true;
-            case nint ni when ni > 0 && ni <= uint.MaxValue:
-                commandId = (uint)ni;
-                return true;
-            case nuint nui when nui > 0 && nui <= uint.MaxValue:
-                commandId = (uint)nui;
-                return true;
-            default:
-                commandId = 0;
-                return false;
-        }
-    }
-
     private static string ReadWindowTitle(IntPtr hwnd)
     {
         var len = GetWindowTextLength(hwnd);
@@ -309,7 +241,7 @@ public static class Win32MenuCrawler
 
     private static string ResolveProcessName(IntPtr hwnd)
     {
-        _ = GetWindowThreadProcessId(hwnd, out var pid);
+        _ = Win32.GetWindowThreadProcessId(hwnd, out var pid);
         if (pid == 0) return string.Empty;
 
         var hProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, bInheritHandle: false, pid);
@@ -327,7 +259,7 @@ public static class Win32MenuCrawler
             }
             finally
             {
-                _ = CloseHandle(hProcess);
+                _ = Win32.CloseHandle(hProcess);
             }
         }
 
@@ -348,22 +280,9 @@ public static class Win32MenuCrawler
         public HashSet<IntPtr> ActiveHandles { get; } = activeHandles;
         public char[] StringBuffer { get; } = stringBuffer;
         public int VisitedNodes { get; set; }
-        public bool TimedOut { get; private set; }
 
-        public bool ShouldStop()
-        {
-            if (VisitedNodes >= MaxTotalNodes)
-            {
-                TimedOut = true;
-                return true;
-            }
-            if (Stopwatch.ElapsedMilliseconds >= TimeBudgetMs)
-            {
-                TimedOut = true;
-                return true;
-            }
-            return false;
-        }
+        public bool ShouldStop() =>
+            VisitedNodes >= MaxTotalNodes || Stopwatch.ElapsedMilliseconds >= TimeBudgetMs;
     }
 
     // MARK: - Win32 Interop
@@ -402,17 +321,11 @@ public static class Win32MenuCrawler
     [DllImport("user32.dll")]
     private static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
 
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
-    private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
-
     [DllImport("user32.dll", EntryPoint = "GetWindowTextLengthW")]
     private static extern int GetWindowTextLength(IntPtr hWnd);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowTextW", CharSet = CharSet.Unicode)]
     private static extern int GetWindowText(IntPtr hWnd, [Out] char[] lpString, int nMaxCount);
-
-    [DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwProcessId);
@@ -420,8 +333,4 @@ public static class Win32MenuCrawler
     [DllImport("kernel32.dll", EntryPoint = "QueryFullProcessImageNameW", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool QueryFullProcessImageName(IntPtr hProcess, uint dwFlags, [Out] char[] lpExeName, ref uint lpdwSize);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CloseHandle(IntPtr hObject);
 }

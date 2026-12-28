@@ -27,7 +27,6 @@ public sealed class MenuSearchScreen : IPaletteScreen
     private MenuCrawlResult? _crawlResult;
 
     public string Placeholder => L.SearchMenuItemsPlaceholder;
-    public bool IsRoot { get; init; }
     public string? EmptyMessage => L.T("No matching menu items", "未找到匹配的菜单项");
     public IReadOnlyList<Row> Rows { get; private set; } = [];
     public event Action? RowsChanged;
@@ -133,16 +132,7 @@ public sealed class MenuSearchScreen : IPaletteScreen
             catch (Exception ex)
             {
                 Log.Write($"menu-search crawl failed: {ex.Message}");
-                result = new MenuCrawlResult(
-                    _targetHwnd,
-                    AppName: string.Empty,
-                    WindowTitle: string.Empty,
-                    ProcessName: string.Empty,
-                    HasTargetWindow: _targetHwnd != IntPtr.Zero,
-                    IsExcluded: false,
-                    HasMenuBar: false,
-                    TimedOut: false,
-                    Items: []);
+                result = MenuCrawlResult.Empty(_targetHwnd, hasTargetWindow: _targetHwnd != IntPtr.Zero);
             }
 
             Dispatcher.UIThread.Post(() =>
@@ -260,10 +250,7 @@ public sealed class MenuSearchScreen : IPaletteScreen
 
         if (!Win32MenuCrawler.InvokeMenuItem(hwnd, item))
         {
-            if (_core.ShowHud is { } showHud)
-            {
-                showHud("\uE783", item.Title, L.T("Could not invoke menu item", "无法执行该菜单项"));
-            }
+            _core.ShowHud?.Invoke("\uE783", item.Title, L.T("Could not invoke menu item", "无法执行该菜单项"));
         }
     }
 

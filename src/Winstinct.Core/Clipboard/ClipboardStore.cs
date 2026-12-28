@@ -260,9 +260,9 @@ public sealed class ClipboardStore : IDisposable
             }
 
             // Pass 2: Folded substring fallback so CJK infix/substrings, symbols, and full-width text always match.
-            if (results.Count < limit || requiresExactSymbolCheck || ContainsNonAscii(trimmed))
+            if (results.Count < limit || requiresExactSymbolCheck || !SearchNormalization.IsPlainAscii(trimmed))
             {
-                foreach (var candidate in QueryAllForFallbackUnsafe(kindFilter))
+                foreach (var candidate in QueryEntriesUnsafe(kindFilter, limit: null))
                 {
                     if (seenIds.Contains(candidate.Entry.Id)) continue;
                     if (!MatchesFoldedTokens(candidate.Entry, foldedTokens)) continue;
@@ -546,6 +546,8 @@ public sealed class ClipboardStore : IDisposable
         return Convert.ToInt64(cmd.ExecuteScalar());
     }
 
+    private const string DefaultOrderBy = "e.is_pinned DESC, e.last_copied_at DESC, e.bump_seq DESC";
+
     private const string SelectColumns = """
         e.id, e.kind, e.text, e.title, e.content_hash, e.source_app,
         e.image_relative_path, e.image_width, e.image_height, e.file_paths,
@@ -560,7 +562,7 @@ public sealed class ClipboardStore : IDisposable
             SELECT {SelectColumns}
             FROM entries e
             WHERE e.content_hash = $hash
-            ORDER BY e.is_pinned DESC, e.last_copied_at DESC, e.bump_seq DESC
+            ORDER BY {DefaultOrderBy}
             LIMIT 1;
             """;
         cmd.Parameters.AddWithValue("$hash", contentHash);
@@ -577,39 +579,8 @@ public sealed class ClipboardStore : IDisposable
         return reader.Read() ? ReadEntry(reader).Entry : null;
     }
 
-    private List<ClipboardEntry> QueryOrderedUnsafe(ClipboardContentKind? kindFilter, int limit)
-    {
-        using var cmd = _connection.CreateCommand();
-        if (kindFilter.HasValue)
-        {
-            cmd.CommandText = $"""
-                SELECT {SelectColumns}
-                FROM entries e
-                WHERE e.kind = $kind
-                ORDER BY e.is_pinned DESC, e.last_copied_at DESC, e.bump_seq DESC
-                LIMIT $limit;
-                """;
-            cmd.Parameters.AddWithValue("$kind", (int)kindFilter.Value);
-        }
-        else
-        {
-            cmd.CommandText = $"""
-                SELECT {SelectColumns}
-                FROM entries e
-                ORDER BY e.is_pinned DESC, e.last_copied_at DESC, e.bump_seq DESC
-                LIMIT $limit;
-                """;
-        }
-        cmd.Parameters.AddWithValue("$limit", limit);
-
-        var list = new List<ClipboardEntry>();
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
-        {
-            list.Add(ReadEntry(reader).Entry);
-        }
-        return list;
-    }
+    private List<ClipboardEntry> QueryOrderedUnsafe(ClipboardContentKind? kindFilter, int limit) =>
+        QueryEntriesUnsafe(kindFilter, limit).ConvertAll(r => r.Entry);
 
     private List<(ClipboardEntry Entry, long BumpSeq)> QueryFtsUnsafe(
         string ftsQuery, ClipboardContentKind? kindFilter, int limit)
@@ -621,7 +592,7 @@ public sealed class ClipboardStore : IDisposable
             FROM entries_fts f
             JOIN entries e ON e.rowid = f.rowid
             WHERE entries_fts MATCH $query {kindClause}
-            ORDER BY e.is_pinned DESC, e.last_copied_at DESC, e.bump_seq DESC
+            ORDER BY {DefaultOrderBy}
             LIMIT $limit;
             """;
         cmd.Parameters.AddWithValue("$query", ftsQuery);
@@ -640,26 +611,27 @@ public sealed class ClipboardStore : IDisposable
         return list;
     }
 
-    private List<(ClipboardEntry Entry, long BumpSeq)> QueryAllForFallbackUnsafe(ClipboardContentKind? kindFilter)
+    private List<(ClipboardEntry Entry, long BumpSeq)> QueryEntriesUnsafe(
+        ClipboardContentKind? kindFilter,
+        int? limit)
     {
         using var cmd = _connection.CreateCommand();
+        var whereClause = kindFilter.HasValue ? "WHERE e.kind = $kind" : string.Empty;
+        var limitClause = limit.HasValue ? "LIMIT $limit" : string.Empty;
+        cmd.CommandText = $"""
+            SELECT {SelectColumns}
+            FROM entries e
+            {whereClause}
+            ORDER BY {DefaultOrderBy}
+            {limitClause};
+            """;
         if (kindFilter.HasValue)
         {
-            cmd.CommandText = $"""
-                SELECT {SelectColumns}
-                FROM entries e
-                WHERE e.kind = $kind
-                ORDER BY e.is_pinned DESC, e.last_copied_at DESC, e.bump_seq DESC;
-                """;
             cmd.Parameters.AddWithValue("$kind", (int)kindFilter.Value);
         }
-        else
+        if (limit.HasValue)
         {
-            cmd.CommandText = $"""
-                SELECT {SelectColumns}
-                FROM entries e
-                ORDER BY e.is_pinned DESC, e.last_copied_at DESC, e.bump_seq DESC;
-                """;
+            cmd.Parameters.AddWithValue("$limit", limit.Value);
         }
 
         var list = new List<(ClipboardEntry, long)>();
@@ -797,7 +769,7 @@ public sealed class ClipboardStore : IDisposable
         {
             if (i > 0) builder.Append(' ');
             builder.Append('"');
-            builder.Append(tokens[i].Replace("\"", "\"\""));
+            builder.Append(tokens[i]);
             builder.Append("\"*");
         }
         return builder.ToString();
@@ -834,15 +806,6 @@ public sealed class ClipboardStore : IDisposable
         foreach (var c in text)
         {
             if (!char.IsLetterOrDigit(c) && !char.IsWhiteSpace(c)) return true;
-        }
-        return false;
-    }
-
-    private static bool ContainsNonAscii(string text)
-    {
-        foreach (var c in text)
-        {
-            if (c >= 0x80) return true;
         }
         return false;
     }

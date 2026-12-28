@@ -1,10 +1,9 @@
-using System.Globalization;
 using System.Runtime.InteropServices;
 using Avalonia.Threading;
-using Winstinct.Core.Clipboard;
 using Winstinct.Core.Settings;
 using Winstinct.Core.Snippets;
 using Winstinct.Features.TextInjection;
+using Winstinct.Native;
 using Winstinct.Services;
 
 namespace Winstinct.Features.Snippets;
@@ -57,7 +56,7 @@ public sealed class SnippetAutoExpanderService : IDisposable
     private const uint VK_LMENU = 0xA4;
     private const uint VK_RMENU = 0xA5;
 
-    private static readonly TimeSpan IdleResetThreshold = TimeSpan.FromSeconds(15);
+    private const long IdleResetThresholdMs = 15_000;
 
     private readonly AppCore _core;
     private readonly uint _ownProcessId = (uint)Environment.ProcessId;
@@ -111,7 +110,8 @@ public sealed class SnippetAutoExpanderService : IDisposable
         if (_disposed) return;
         _disposed = true;
         _core.SettingsChanged -= OnSettingsChanged;
-        UninstallHookSafe();
+        // UnhookWindowsHookEx is safe to call during teardown even if UI thread is already winding down.
+        UninstallHook();
     }
 
     private void OnSettingsChanged(SettingsDiff diff)
@@ -180,19 +180,6 @@ public sealed class SnippetAutoExpanderService : IDisposable
         Log.Write("snippets WH_KEYBOARD_LL uninstalled");
     }
 
-    private void UninstallHookSafe()
-    {
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            UninstallHook();
-        }
-        else
-        {
-            // UnhookWindowsHookEx is safe to call during teardown even if UI thread is already winding down.
-            UninstallHook();
-        }
-    }
-
     private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
         try
@@ -218,19 +205,19 @@ public sealed class SnippetAutoExpanderService : IDisposable
 
         // Ignore synthesized keystrokes (including our own SendInput backspaces, Ctrl+V, and Left Arrows).
         if ((info.flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) != 0
-            || info.dwExtraInfo == WindowsTextInjector.WinstinctExtraInfo)
+            || info.dwExtraInfo == Win32.WinstinctExtraInfo)
         {
             return;
         }
 
-        var fgHwnd = GetForegroundWindow();
+        var fgHwnd = Win32.GetForegroundWindow();
         if (fgHwnd == IntPtr.Zero)
         {
             ResetBuffer();
             return;
         }
 
-        var fgThreadId = GetWindowThreadProcessId(fgHwnd, out var fgPid);
+        var fgThreadId = Win32.GetWindowThreadProcessId(fgHwnd, out var fgPid);
         if (fgPid == _ownProcessId)
         {
             // Never auto-expand inside Winstinct's own palette or Settings window.
@@ -297,7 +284,7 @@ public sealed class SnippetAutoExpanderService : IDisposable
         lock (_gate)
         {
             if (_lastForegroundHwnd != fgHwnd
-                || (_lastKeystrokeTicks != 0 && nowTicks - _lastKeystrokeTicks > (long)IdleResetThreshold.TotalMilliseconds))
+                || (_lastKeystrokeTicks != 0 && nowTicks - _lastKeystrokeTicks > IdleResetThresholdMs))
             {
                 _lastForegroundHwnd = fgHwnd;
                 _expander.OnReset();
@@ -334,22 +321,9 @@ public sealed class SnippetAutoExpanderService : IDisposable
         {
             try
             {
-                var clipboardText = WindowsTextInjector.TryGetClipboardText() ?? string.Empty;
-                var clipboardHistory = ReadRecentClipboardTexts();
-
-                var context = new TemplateContext
-                {
-                    Clipboard = clipboardText,
-                    ClipboardHistory = clipboardHistory,
-                    Now = DateTimeOffset.Now,
-                    Culture = CultureInfo.CurrentCulture,
-                    Snippets = snippets,
-                };
-
+                var context = SnippetTemplateHelper.BuildContext(_core, snippets);
                 var expanded = TemplateEngine.Expand(match.Snippet.Content, context);
-                int? cursorOffsetFromStart = expanded.CursorOffsetFromEnd is { } fromEnd
-                    ? Math.Clamp(expanded.Text.Length - fromEnd, 0, expanded.Text.Length)
-                    : null;
+                var cursorOffsetFromStart = SnippetTemplateHelper.ResolveCursorOffset(expanded);
 
                 var textToInject = match.TrailingDelimiter is { } delimiter
                     ? expanded.Text + delimiter
@@ -370,28 +344,6 @@ public sealed class SnippetAutoExpanderService : IDisposable
                 Log.Write($"snippets auto-expand failed: {ex.Message}");
             }
         });
-    }
-
-    private IReadOnlyList<string>? ReadRecentClipboardTexts()
-    {
-        try
-        {
-            var entries = _core.Clipboard.Search(string.Empty, ClipboardFilter.All, limit: 15);
-            if (entries.Count == 0) return null;
-            var texts = new List<string>(entries.Count);
-            foreach (var entry in entries)
-            {
-                if (!string.IsNullOrEmpty(entry.PlainText))
-                {
-                    texts.Add(entry.PlainText);
-                }
-            }
-            return texts;
-        }
-        catch
-        {
-            return null;
-        }
     }
 
     private void ResetBuffer(IntPtr? newForegroundHwnd = null)
@@ -418,7 +370,7 @@ public sealed class SnippetAutoExpanderService : IDisposable
             or VK_PRIOR or VK_NEXT or VK_END or VK_HOME
             or VK_LEFT or VK_UP or VK_RIGHT or VK_DOWN
             or VK_INSERT or VK_DELETE
-        || (vk >= VK_F1 && vk <= VK_F24);
+            or (>= VK_F1 and <= VK_F24);
 
     private static bool IsAsyncKeyDown(uint vk) => (GetAsyncKeyState((int)vk) & 0x8000) != 0;
 
@@ -478,12 +430,6 @@ public sealed class SnippetAutoExpanderService : IDisposable
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr GetModuleHandle(string? lpModuleName);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetForegroundWindow();
-
-    [DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetKeyboardLayout(uint idThread);

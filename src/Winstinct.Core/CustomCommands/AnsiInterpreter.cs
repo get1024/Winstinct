@@ -38,8 +38,6 @@ public sealed record AnsiLine(IReadOnlyList<AnsiSpan> Spans)
             });
         }
     }
-
-    public bool IsEmpty => Spans.Count == 0;
 }
 
 /// <summary>
@@ -125,9 +123,9 @@ public sealed class AnsiInterpreter
     /// <summary>Strips ANSI/VT100 escape sequences and returns the rendered plain text.</summary>
     public static string StripAnsi(string? text)
     {
-        var lines = Parse(text);
-        if (lines.Count == 0) return string.Empty;
-        return string.Join('\n', lines.Select(l => l.PlainText));
+        var interpreter = new AnsiInterpreter();
+        interpreter.Write(text);
+        return interpreter.GetPlainText();
     }
 
     /// <summary>Resolves a standard 256-color palette index (0–255) to an opaque ARGB color.</summary>
@@ -186,7 +184,7 @@ public sealed class AnsiInterpreter
     /// <summary>Returns an immutable snapshot of all interpreted lines so far.</summary>
     public IReadOnlyList<AnsiLine> GetLines()
     {
-        if (!_hasContent && _completedLines.Count == 0 && _currentLine.Count == 0)
+        if (!_hasContent)
         {
             return [];
         }
@@ -293,16 +291,8 @@ public sealed class AnsiInterpreter
                 break;
 
             case ParseState.StringSequenceEscape:
-                if (c == '\\')
-                {
-                    _controlBuffer.Clear();
-                    _state = ParseState.Ground;
-                }
-                else
-                {
-                    _controlBuffer.Clear();
-                    _state = ParseState.Ground;
-                }
+                _controlBuffer.Clear();
+                _state = ParseState.Ground;
                 break;
         }
     }
@@ -577,11 +567,7 @@ public sealed class AnsiInterpreter
 
         if (mode == 5)
         {
-            var idx = ParseNonNegativeInt(parts[2]);
-            if (idx >= 0)
-            {
-                SetExtendedColor(GetPaletteColor(idx), isBackground);
-            }
+            ApplyPaletteIndex(parts[2], isBackground);
         }
         else if (mode == 2)
         {
@@ -589,13 +575,7 @@ public sealed class AnsiInterpreter
             var offset = parts.Length >= 6 ? 3 : 2;
             if (parts.Length >= offset + 3)
             {
-                var r = ParseNonNegativeInt(parts[offset]);
-                var g = ParseNonNegativeInt(parts[offset + 1]);
-                var b = ParseNonNegativeInt(parts[offset + 2]);
-                if (r >= 0 && g >= 0 && b >= 0)
-                {
-                    SetExtendedColor(MakeRgb((byte)Math.Clamp(r, 0, 255), (byte)Math.Clamp(g, 0, 255), (byte)Math.Clamp(b, 0, 255)), isBackground);
-                }
+                ApplyRgbColor(parts[offset], parts[offset + 1], parts[offset + 2], isBackground);
             }
         }
     }
@@ -608,33 +588,40 @@ public sealed class AnsiInterpreter
         if (mode == 5)
         {
             if (index + 2 >= segments.Length) return segments.Length - 1;
-            var paletteIndex = ParseNonNegativeInt(segments[index + 2]);
-            if (paletteIndex >= 0)
-            {
-                SetExtendedColor(GetPaletteColor(paletteIndex), isBackground);
-            }
+            ApplyPaletteIndex(segments[index + 2], isBackground);
             return index + 2;
         }
 
         if (mode == 2)
         {
             if (index + 4 >= segments.Length) return segments.Length - 1;
-            var r = ParseNonNegativeInt(segments[index + 2]);
-            var g = ParseNonNegativeInt(segments[index + 3]);
-            var b = ParseNonNegativeInt(segments[index + 4]);
-            if (r >= 0 && g >= 0 && b >= 0)
-            {
-                SetExtendedColor(
-                    MakeRgb(
-                        (byte)Math.Clamp(r, 0, 255),
-                        (byte)Math.Clamp(g, 0, 255),
-                        (byte)Math.Clamp(b, 0, 255)),
-                    isBackground);
-            }
+            ApplyRgbColor(segments[index + 2], segments[index + 3], segments[index + 4], isBackground);
             return index + 4;
         }
 
         return index;
+    }
+
+    private void ApplyPaletteIndex(string indexText, bool isBackground)
+    {
+        var idx = ParseNonNegativeInt(indexText);
+        if (idx >= 0)
+        {
+            SetExtendedColor(GetPaletteColor(idx), isBackground);
+        }
+    }
+
+    private void ApplyRgbColor(string rText, string gText, string bText, bool isBackground)
+    {
+        var r = ParseNonNegativeInt(rText);
+        var g = ParseNonNegativeInt(gText);
+        var b = ParseNonNegativeInt(bText);
+        if (r >= 0 && g >= 0 && b >= 0)
+        {
+            SetExtendedColor(
+                MakeRgb((byte)Math.Clamp(r, 0, 255), (byte)Math.Clamp(g, 0, 255), (byte)Math.Clamp(b, 0, 255)),
+                isBackground);
+        }
     }
 
     private void SetExtendedColor(uint argb, bool isBackground)

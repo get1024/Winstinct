@@ -5,17 +5,21 @@ namespace Winstinct.Services;
 /// <summary>A chord such as <c>Alt+Space</c>, parsed into RegisterHotKey's modifiers and virtual key.</summary>
 public readonly record struct HotKeyChord(uint Modifiers, uint VirtualKey, string Spelling)
 {
-    public static HotKeyChord? Parse(string text)
+    public static HotKeyChord? Parse(string text, bool hyperIncludesShift = true)
     {
         uint modifiers = 0, key = 0;
         foreach (var raw in text.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             switch (raw.ToLowerInvariant())
             {
-                case "alt": modifiers |= Win32.MOD_ALT; break;
+                case "alt" or "option" or "opt": modifiers |= Win32.MOD_ALT; break;
                 case "ctrl" or "control": modifiers |= Win32.MOD_CONTROL; break;
                 case "shift": modifiers |= Win32.MOD_SHIFT; break;
-                case "win" or "windows": modifiers |= Win32.MOD_WIN; break;
+                case "win" or "windows" or "super" or "meta": modifiers |= Win32.MOD_WIN; break;
+                case "hyper":
+                    modifiers |= Win32.MOD_CONTROL | Win32.MOD_ALT | Win32.MOD_WIN;
+                    if (hyperIncludesShift) modifiers |= Win32.MOD_SHIFT;
+                    break;
                 default:
                     if (KeyCode(raw) is not { } code) return null;
                     key = code;
@@ -40,6 +44,23 @@ public readonly record struct HotKeyChord(uint Modifiers, uint VirtualKey, strin
             "/" => 0xBF,
             "." => 0xBE,
             "," => 0xBC,
+            "-" or "MINUS" or "OEMMINUS" => 0xBD,
+            "=" or "PLUS" or "EQUALS" or "OEMPLUS" => 0xBB,
+            "[" or "OEM4" or "OEMOPENBRACKETS" => 0xDB,
+            "]" or "OEM6" or "OEMCLOSEBRACKETS" => 0xDD,
+            "\\" or "OEM5" or "OEMPIPE" => 0xDC,
+            "'" or "OEM7" or "OEMQUOTES" => 0xDE,
+            "UP" => 0x26,
+            "DOWN" => 0x28,
+            "LEFT" => 0x25,
+            "RIGHT" => 0x27,
+            "HOME" => 0x24,
+            "END" => 0x23,
+            "PAGEUP" or "PRIOR" => 0x21,
+            "PAGEDOWN" or "NEXT" => 0x22,
+            "INSERT" => 0x2D,
+            "DELETE" or "DEL" => 0x2E,
+            "BACK" or "BACKSPACE" => 0x08,
             _ => null,
         };
     }

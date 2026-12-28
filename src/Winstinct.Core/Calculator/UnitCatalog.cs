@@ -765,40 +765,42 @@ internal static class UnitCatalog
 
 internal static class CompoundUnitParser
 {
+    public static UnitDefinition FromCurrency(CurrencyDefinition currency) =>
+        new(
+            currency.Code,
+            currency.Name,
+            UnitCategory.Compound,
+            1.0,
+            DerivedDimension: new DimensionSignature(Currency: 1),
+            Currency: currency);
+
     public static UnitDefinition? Named(string name)
     {
         if (UnitCatalog.TryLookup(name, out var unit)) return unit;
-        if (CurrencyCatalog.ByName.TryGetValue(name.ToLowerInvariant(), out var currency))
-        {
-            return new UnitDefinition(
-                currency.Code,
-                currency.Name,
-                UnitCategory.Compound,
-                1.0,
-                DerivedDimension: new DimensionSignature(Currency: 1),
-                Currency: currency);
-        }
-
-        return null;
+        return CurrencyCatalog.ByName.TryGetValue(name, out var currency) ? FromCurrency(currency) : null;
     }
 
-    public static UnitDefinition? Parse(IReadOnlyList<CalcToken> tokens)
+    public static UnitDefinition? Parse(IReadOnlyList<CalcToken> tokens) =>
+        Parse(tokens, 0, tokens.Count);
+
+    public static UnitDefinition? Parse(IReadOnlyList<CalcToken> tokens, int start, int end)
     {
-        var result = ParsePrefix(tokens, 0);
-        return result.HasValue && result.Value.End == tokens.Count ? result.Value.Unit : null;
+        var pos = start;
+        var unit = ParseExpression(tokens, ref pos, end);
+        return unit is not null && pos == end ? unit : null;
     }
 
     public static (UnitDefinition Unit, int End)? ParsePrefix(IReadOnlyList<CalcToken> tokens, int start)
     {
         var pos = start;
-        var unit = ParseExpression(tokens, ref pos);
+        var unit = ParseExpression(tokens, ref pos, tokens.Count);
         return unit is null ? null : (unit, pos);
     }
 
     public static (UnitDefinition Unit, int End)? ParseFactor(IReadOnlyList<CalcToken> tokens, int start)
     {
         var pos = start;
-        var unit = ParseUnitFactor(tokens, ref pos);
+        var unit = ParseUnitFactor(tokens, ref pos, tokens.Count);
         return unit is null ? null : (unit, pos);
     }
 
@@ -849,16 +851,16 @@ internal static class CompoundUnitParser
             Currency: raised.Currency == 0 ? null : unit.Currency);
     }
 
-    private static UnitDefinition? ParseExpression(IReadOnlyList<CalcToken> tokens, ref int pos)
+    private static UnitDefinition? ParseExpression(IReadOnlyList<CalcToken> tokens, ref int pos, int end)
     {
-        var left = ParseUnitFactor(tokens, ref pos);
+        var left = ParseUnitFactor(tokens, ref pos, end);
         if (left is null) return null;
 
-        while (pos < tokens.Count && tokens[pos] is { Kind: CalcTokenKind.Op, Op: CalcOp.Multiply or CalcOp.Divide })
+        while (pos < end && tokens[pos] is { Kind: CalcTokenKind.Op, Op: CalcOp.Multiply or CalcOp.Divide })
         {
             var dividing = tokens[pos].Op == CalcOp.Divide;
             var nextPos = pos + 1;
-            var right = ParseUnitFactor(tokens, ref nextPos);
+            var right = ParseUnitFactor(tokens, ref nextPos, end);
             if (right is null) break;
             var combined = Combine(left, right, dividing);
             if (combined is null) break;
@@ -869,9 +871,9 @@ internal static class CompoundUnitParser
         return left;
     }
 
-    private static UnitDefinition? ParseUnitFactor(IReadOnlyList<CalcToken> tokens, ref int pos)
+    private static UnitDefinition? ParseUnitFactor(IReadOnlyList<CalcToken> tokens, ref int pos, int end)
     {
-        if (pos >= tokens.Count) return null;
+        if (pos >= end) return null;
 
         UnitDefinition? unit;
         if (tokens[pos].Kind == CalcTokenKind.Ident && Named(tokens[pos].Text!) is { } found)
@@ -879,11 +881,11 @@ internal static class CompoundUnitParser
             unit = found;
             pos++;
         }
-        else if (tokens[pos] is { Kind: CalcTokenKind.Op, Op: CalcOp.Open })
+        else if (tokens[pos].IsOp(CalcOp.Open))
         {
             pos++;
-            unit = ParseExpression(tokens, ref pos);
-            if (unit is null || pos >= tokens.Count || tokens[pos] is not { Kind: CalcTokenKind.Op, Op: CalcOp.Close })
+            unit = ParseExpression(tokens, ref pos, end);
+            if (unit is null || pos >= end || !tokens[pos].IsOp(CalcOp.Close))
             {
                 return null;
             }
@@ -895,17 +897,17 @@ internal static class CompoundUnitParser
             return null;
         }
 
-        if (pos < tokens.Count && tokens[pos] is { Kind: CalcTokenKind.Op, Op: CalcOp.Power })
+        if (pos < end && tokens[pos].IsOp(CalcOp.Power))
         {
             pos++;
             var negative = false;
-            if (pos < tokens.Count && tokens[pos] is { Kind: CalcTokenKind.Op, Op: CalcOp.Subtract })
+            if (pos < end && tokens[pos].IsOp(CalcOp.Subtract))
             {
                 negative = true;
                 pos++;
             }
 
-            if (pos >= tokens.Count || tokens[pos].Kind != CalcTokenKind.Number || tokens[pos].Number > 16)
+            if (pos >= end || tokens[pos].Kind != CalcTokenKind.Number || tokens[pos].Number > 16)
             {
                 return null;
             }

@@ -187,13 +187,14 @@ public sealed class LiquidGlassSurface : ContentControl
                 {
                     canvas.Save();
                     canvas.Translate(0, shadowElevation * 0.40f);
+                    using var shadowBlur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, shadowElevation * 1.15f);
                     using var shadow = new SKPaint
                     {
                         IsAntialias = true,
                         Color = isDark
                             ? new SKColor(0, 0, 0, (byte)Math.Clamp(shadowElevation * 4.2f + 6f, 10, 56))
                             : new SKColor(15, 24, 48, (byte)Math.Clamp(shadowElevation * 2.2f + 4f, 8, 32)),
-                        MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, shadowElevation * 1.15f),
+                        MaskFilter = shadowBlur,
                     };
                     canvas.DrawPath(shapePath, shadow);
                     canvas.Restore();
@@ -230,25 +231,9 @@ public sealed class LiquidGlassSurface : ContentControl
                     return;
                 }
 
-                // Clean translucent fallback when surface snapshot isn't available.
-                using var fill = new SKPaint
-                {
-                    IsAntialias = true,
-                    Color = new SKColor(
-                        tintColor.R,
-                        tintColor.G,
-                        tintColor.B,
-                        (byte)Math.Clamp(tintAlpha * 255f, isDark ? 36 : 180, 235)),
-                };
-                canvas.DrawPath(shapePath, fill);
-                using var stroke = new SKPaint
-                {
-                    IsAntialias = true,
-                    Style = SKPaintStyle.Stroke,
-                    StrokeWidth = 1f,
-                    Color = isDark ? new SKColor(255, 255, 255, 48) : new SKColor(0, 0, 0, 22),
-                };
-                canvas.DrawPath(shapePath, stroke);
+                // Live composition rendering usually exposes no SKSurface to snapshot. Without this path the
+                // glass was a faint outline over sharp rows, so icons scrolling beneath broke its silhouette.
+                RenderBackdropLayer(canvas, shapePath, w, h, r);
             }
             finally
             {
@@ -257,8 +242,68 @@ public sealed class LiquidGlassSurface : ContentControl
             }
         }
 
+        /// <summary>
+        /// Frosts whatever is already drawn beneath the shape with a Skia backdrop layer, then applies the
+        /// same tint, top sheen and directional rim the lens shader produces.
+        /// </summary>
+        private void RenderBackdropLayer(SKCanvas canvas, SKPath shapePath, float w, float h, float r)
+        {
+            var bounds = new SKRect(0, 0, w, h);
+            canvas.Save();
+            canvas.ClipPath(shapePath, SKClipOperation.Intersect, antialias: true);
+            using (var blur = SKImageFilter.CreateBlur(blurSigma, blurSigma, SKShaderTileMode.Clamp))
+            {
+                canvas.SaveLayer(new SKCanvasSaveLayerRec { Bounds = bounds, Backdrop = blur });
+                using var tint = new SKPaint
+                {
+                    Color = new SKColor(tintColor.R, tintColor.G, tintColor.B, (byte)Math.Clamp(tintAlpha * 255f, 0f, 255f)),
+                };
+                canvas.DrawRect(bounds, tint);
+                using var sheenShader = SKShader.CreateLinearGradient(
+                    new SKPoint(0, 0), new SKPoint(0, h),
+                    [new SKColor(255, 255, 255, (byte)(isDark ? 9 : 7)), SKColors.Transparent],
+                    SKShaderTileMode.Clamp);
+                using var sheen = new SKPaint { Shader = sheenShader };
+                canvas.DrawRect(bounds, sheen);
+                canvas.Restore();
+            }
+            canvas.Restore();
+
+            // Uniform 0.5px inset keeps the 1px stroke completely inside [0..w, 0..h] without
+            // clipping cardinal tangents or distorting pill end-caps into ellipses when w != h.
+            var rimW = Math.Max(1f, w - 1f);
+            var rimH = Math.Max(1f, h - 1f);
+            var rimMinHalf = Math.Min(rimW, rimH) * 0.5f;
+            var rimR = Math.Clamp(r - 0.5f, 0.5f, rimMinHalf);
+            using var rimPath = BuildSurfacePath(rimW, rimH, rimR, rimMinHalf);
+            rimPath.Offset(0.5f, 0.5f);
+
+            byte A(float v) => (byte)Math.Clamp(v * Math.Max(rimBoost, 0f) * 255f, 0f, 255f);
+            using var rimShader = SKShader.CreateLinearGradient(
+                new SKPoint(0, 0), new SKPoint(0, h),
+                isDark
+                    ? [new SKColor(240, 247, 255, A(0.37f)), new SKColor(240, 247, 255, A(0.11f)), new SKColor(240, 247, 255, A(0.19f))]
+                    : [new SKColor(255, 255, 255, A(0.65f)), new SKColor(20, 31, 51, 22), new SKColor(255, 255, 255, A(0.30f))],
+                [0f, 0.5f, 1f],
+                SKShaderTileMode.Clamp);
+            using var rim = new SKPaint
+            {
+                IsAntialias = true,
+                Style = SKPaintStyle.Stroke,
+                StrokeWidth = 1f,
+                Shader = rimShader,
+            };
+            canvas.DrawPath(rimPath, rim);
+        }
+
         private static SKPath BuildSurfacePath(float w, float h, float r, float minHalf)
         {
+            if (Math.Abs(w - h) < 0.01f && r >= minHalf - 0.01f)
+            {
+                var circle = new SKPath();
+                circle.AddOval(new SKRect(0, 0, w, h));
+                return circle;
+            }
             if (r >= minHalf * 0.92f)
             {
                 var pill = new SKPath();

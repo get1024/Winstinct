@@ -109,13 +109,16 @@ internal static class SnippetTemplateHelper
         };
     }
 
+    public static int? ResolveCursorOffset(ExpandedTemplate expanded) =>
+        expanded.CursorOffsetFromEnd is { } fromEnd
+            ? Math.Clamp(expanded.Text.Length - fromEnd, 0, expanded.Text.Length)
+            : null;
+
     public static void ExecuteExpanded(AppCore core, IPaletteHost host, ExpandedTemplate expanded, bool paste)
     {
         if (paste)
         {
-            int? cursorOffsetFromStart = expanded.CursorOffsetFromEnd is { } fromEnd
-                ? Math.Clamp(expanded.Text.Length - fromEnd, 0, expanded.Text.Length)
-                : null;
+            var cursorOffsetFromStart = ResolveCursorOffset(expanded);
 
             host.Dismiss();
             if (core.InjectText is { } inject)

@@ -14,7 +14,6 @@ using Winstinct.Features.Updates;
 using Winstinct.Launcher;
 using Winstinct.Services;
 using Winstinct.UI;
-using Path = System.IO.Path;
 
 namespace Winstinct.Features.Support;
 
@@ -25,8 +24,6 @@ namespace Winstinct.Features.Support;
 /// </summary>
 public sealed class SupportWindow : Window
 {
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
-
     private readonly AppCore _core;
     private readonly Grid _windowRoot;
     private readonly Grid _topChrome;
@@ -42,12 +39,9 @@ public sealed class SupportWindow : Window
 
     private PaletteTheme _theme = PaletteTheme.Dark;
     private bool _syncingTheme;
-    private bool _isOpen = true;
     private bool _alreadySupported;
 
-    public bool IsOpen => _isOpen;
-
-    internal Control CaptureRoot => _windowRoot;
+    public bool IsOpen { get; private set; } = true;
 
     public SupportWindow(AppCore core)
     {
@@ -63,8 +57,7 @@ public sealed class SupportWindow : Window
         TransparencyLevelHint = [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.None];
         Background = Brushes.Transparent;
 
-        var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Winstinct.ico");
-        if (File.Exists(icoPath)) Icon = new WindowIcon(icoPath);
+        SubWindowChrome.ApplyWindowIcon(this);
 
         // Top draggable chrome strip (height 36 & right margin 140 clear top-right Windows caption controls cleanly).
         _topChrome = new Grid
@@ -122,7 +115,7 @@ public sealed class SupportWindow : Window
 
         _supportedGlyph = new TextBlock
         {
-            FontFamily = GlyphFont,
+            FontFamily = PaletteTheme.GlyphFont,
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -138,6 +131,8 @@ public sealed class SupportWindow : Window
             Padding = new Thickness(12, 0),
             CornerRadius = new CornerRadius(9),
             BorderThickness = new Thickness(1),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
             Cursor = new Cursor(StandardCursorType.Hand),
             Content = new StackPanel
             {
@@ -163,6 +158,8 @@ public sealed class SupportWindow : Window
             Padding = new Thickness(16, 0),
             CornerRadius = new CornerRadius(9),
             BorderThickness = new Thickness(1),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
             Cursor = new Cursor(StandardCursorType.Hand),
             Content = _closeLabel,
         };
@@ -194,53 +191,34 @@ public sealed class SupportWindow : Window
         ApplyChromeTheme();
     }
 
-    internal void ForceThemeRefresh(bool isDark)
+    private void ForceThemeRefresh(bool isDark)
     {
         _syncingTheme = true;
-        RequestedThemeVariant = isDark ? ThemeVariant.Dark : ThemeVariant.Light;
-        _syncingTheme = false;
+        try
+        {
+            RequestedThemeVariant = isDark ? ThemeVariant.Dark : ThemeVariant.Light;
+        }
+        finally
+        {
+            _syncingTheme = false;
+        }
         _theme = isDark ? PaletteTheme.Dark : PaletteTheme.Light;
         RenderBody();
         ApplyChromeTheme();
     }
 
-    /// <summary>Renders a crisp verification PNG of the Support Winstinct window in Dark or Light mode.</summary>
-    public static async Task RenderPreviewPngAsync(AppCore core, string path, bool isDark)
+    public static Task RenderPreviewPngAsync(AppCore core, string path, bool isDark)
     {
         ArgumentNullException.ThrowIfNull(core);
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
 
         var win = new SupportWindow(core)
         {
             ShowActivated = false,
             ShowInTaskbar = false,
-            RequestedThemeVariant = isDark ? ThemeVariant.Dark : ThemeVariant.Light,
         };
         win.ForceThemeRefresh(isDark);
 
-        try
-        {
-            win.Show();
-            await Task.Delay(240);
-            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
-
-            var scale = win.RenderScaling > 0 ? win.RenderScaling : 1.0;
-            var root = win.CaptureRoot;
-            var dipW = root.Bounds.Width > 0 ? root.Bounds.Width : win.Width;
-            var dipH = root.Bounds.Height > 0 ? root.Bounds.Height : win.Height;
-            var pxW = Math.Max(1, (int)Math.Round(dipW * scale));
-            var pxH = Math.Max(1, (int)Math.Round(dipH * scale));
-
-            using var rtb = new RenderTargetBitmap(new PixelSize(pxW, pxH), new Vector(96 * scale, 96 * scale));
-            rtb.Render(root);
-
-            using var stream = File.Create(path);
-            rtb.Save(stream, new PngBitmapEncoderOptions());
-        }
-        finally
-        {
-            win.Close();
-        }
+        return SubWindowChrome.CapturePreviewPngAsync(win, win._windowRoot, path, settleDelayMs: 240);
     }
 
     private void WireEvents()
@@ -274,7 +252,7 @@ public sealed class SupportWindow : Window
 
         Closed += (_, _) =>
         {
-            _isOpen = false;
+            IsOpen = false;
             _core.SettingsChanged -= OnSettingsChanged;
         };
     }
@@ -284,7 +262,7 @@ public sealed class SupportWindow : Window
         if (!diff.Affects(SettingsSection.Appearance) && !diff.Affects(SettingsSection.General)) return;
         Dispatcher.UIThread.Post(() =>
         {
-            if (!_isOpen) return;
+            if (!IsOpen) return;
             SyncRequestedThemeFromSettings();
             _theme = ResolveTheme();
             RenderBody();
@@ -296,7 +274,6 @@ public sealed class SupportWindow : Window
     {
         _alreadySupported = true;
         SupportFeature.MarkSupported();
-        ApplyChromeTheme();
         _core.ShowHud?.Invoke(
             "\uEB51",
             L.T("Thank you for supporting Winstinct!", "感谢您支持 Winstinct！"),
@@ -449,7 +426,7 @@ public sealed class SupportWindow : Window
         var openGlyph = new TextBlock
         {
             Text = "\uE8A7",
-            FontFamily = GlyphFont,
+            FontFamily = PaletteTheme.GlyphFont,
             FontSize = 11,
             Foreground = theme.TextTertiary,
             VerticalAlignment = VerticalAlignment.Center,
@@ -504,12 +481,11 @@ public sealed class SupportWindow : Window
 
     private static Control BuildObsidianMark(double size, double cornerRadius)
     {
-        var pngPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Winstinct.png");
-        if (File.Exists(pngPath))
+        if (SubWindowChrome.AppLogoBitmap is { } logoBitmap)
         {
             var img = new Image
             {
-                Source = new Bitmap(pngPath),
+                Source = logoBitmap,
                 Width = size,
                 Height = size,
                 Stretch = Stretch.Uniform,
@@ -586,12 +562,7 @@ public sealed class SupportWindow : Window
         _syncingTheme = true;
         try
         {
-            RequestedThemeVariant = _core.Settings.ThemeMode switch
-            {
-                ThemeMode.Dark => ThemeVariant.Dark,
-                ThemeMode.Light => ThemeVariant.Light,
-                _ => ThemeVariant.Default,
-            };
+            RequestedThemeVariant = SubWindowChrome.ToThemeVariant(_core.Settings.ThemeMode);
         }
         finally
         {
@@ -599,12 +570,7 @@ public sealed class SupportWindow : Window
         }
     }
 
-    private PaletteTheme ResolveTheme()
-    {
-        if (RequestedThemeVariant == ThemeVariant.Dark) return PaletteTheme.Dark;
-        if (RequestedThemeVariant == ThemeVariant.Light) return PaletteTheme.Light;
-        return PaletteTheme.For(ActualThemeVariant);
-    }
+    private PaletteTheme ResolveTheme() => SubWindowChrome.ResolveWindowTheme(this);
 
     private void ApplyChromeTheme()
     {
@@ -639,11 +605,12 @@ public sealed class SupportWindow : Window
 
         if (_alreadySupported)
         {
+            var successBrush = theme.Success;
             var green = theme.IsDark ? Color.FromRgb(74, 222, 128) : Color.FromRgb(22, 163, 74);
             _supportedGlyph.Text = "\uE73E";
-            _supportedGlyph.Foreground = new SolidColorBrush(green);
+            _supportedGlyph.Foreground = successBrush;
             _supportedLabel.Text = L.T("Supported — Thank You", "已支持 — 感谢您");
-            _supportedLabel.Foreground = new SolidColorBrush(green);
+            _supportedLabel.Foreground = successBrush;
             _supportedButton.Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)36 : (byte)24, green.R, green.G, green.B));
             _supportedButton.BorderBrush = new SolidColorBrush(Color.FromArgb(115, green.R, green.G, green.B));
         }

@@ -156,7 +156,8 @@ public static class AtomicFile
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
             var temp = path + ".tmp";
             File.WriteAllText(temp, contents);
             File.Move(temp, path, overwrite: true);

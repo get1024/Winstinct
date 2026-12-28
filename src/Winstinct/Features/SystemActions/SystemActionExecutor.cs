@@ -19,9 +19,7 @@ namespace Winstinct.Features.SystemActions;
 /// </summary>
 public static class SystemActionExecutor
 {
-    private const uint INPUT_KEYBOARD = 1;
     private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
-    private const uint KEYEVENTF_KEYUP = 0x0002;
     private const uint MAPVK_VK_TO_VSC = 0;
 
     private const ushort VK_MEDIA_NEXT_TRACK = 0xB0;
@@ -174,6 +172,8 @@ public static class SystemActionExecutor
 
     private static void ExecuteConfirmed(AppCore core, IPaletteHost? host, SystemActionInfo info)
     {
+        // Note: non-disruptive actions intentionally keep the palette open when invoked inside it
+        // because status and volume feedback render in the palette's footer NoticePill.
         switch (info.Id)
         {
             // ==================== Power (7) ====================
@@ -195,12 +195,8 @@ public static class SystemActionExecutor
 
             case SystemActionId.SleepDisplays:
                 DismissIfHosted(host);
-                _ = Task.Run(async () =>
-                {
-                    // Brief settle delay so releasing Enter does not immediately wake the display back up.
-                    await Task.Delay(250).ConfigureAwait(false);
-                    _ = Win32.PostMessage(HWND_BROADCAST, WM_SYSCOMMAND, (IntPtr)SC_MONITORPOWER, (IntPtr)2);
-                });
+                // Brief settle delay so releasing Enter does not immediately wake the display back up.
+                PostDelayedSysCommand(delayMs: 250, SC_MONITORPOWER, (IntPtr)2);
                 break;
 
             case SystemActionId.Restart:
@@ -225,29 +221,19 @@ public static class SystemActionExecutor
 
             case SystemActionId.StartScreenSaver:
                 DismissIfHosted(host);
-                _ = Task.Run(async () =>
-                {
-                    await Task.Delay(200).ConfigureAwait(false);
-                    _ = Win32.PostMessage(HWND_BROADCAST, WM_SYSCOMMAND, (IntPtr)SC_SCREENSAVE, IntPtr.Zero);
-                });
+                PostDelayedSysCommand(delayMs: 200, SC_SCREENSAVE, IntPtr.Zero);
                 break;
 
             // ==================== Media (3) ====================
             case SystemActionId.PlayPause:
-                DismissIfHudAvailable(core, host);
-                SendMediaKey(VK_MEDIA_PLAY_PAUSE);
-                ReportHud(core, host, info.Glyph, DisplayName(info), null);
-                break;
-
             case SystemActionId.NextTrack:
-                DismissIfHudAvailable(core, host);
-                SendMediaKey(VK_MEDIA_NEXT_TRACK);
-                ReportHud(core, host, info.Glyph, DisplayName(info), null);
-                break;
-
             case SystemActionId.PreviousTrack:
-                DismissIfHudAvailable(core, host);
-                SendMediaKey(VK_MEDIA_PREV_TRACK);
+                SendMediaKey(info.Id switch
+                {
+                    SystemActionId.PlayPause => VK_MEDIA_PLAY_PAUSE,
+                    SystemActionId.NextTrack => VK_MEDIA_NEXT_TRACK,
+                    _ => VK_MEDIA_PREV_TRACK,
+                });
                 ReportHud(core, host, info.Glyph, DisplayName(info), null);
                 break;
 
@@ -267,7 +253,7 @@ public static class SystemActionExecutor
             case SystemActionId.Volume100:
                 if (SystemActionCatalog.TryGetPresetVolume(info.Id, out var presetLevel))
                 {
-                    ExecutePresetVolume(core, host, info, presetLevel);
+                    SetMasterVolumeAndReport(core, host, info, presetLevel);
                 }
                 break;
 
@@ -277,7 +263,6 @@ public static class SystemActionExecutor
                     ReportNoAudioDevice(core, host, isMic: false);
                     return;
                 }
-                DismissIfHudAvailable(core, host);
                 ReportVolumeHud(core, host, muteLevel, isMuted, isMic: false, DisplayName(info));
                 break;
 
@@ -287,7 +272,6 @@ public static class SystemActionExecutor
                     ReportNoAudioDevice(core, host, isMic: true);
                     return;
                 }
-                DismissIfHudAvailable(core, host);
                 ReportVolumeHud(core, host, micLevel, micMuted, isMic: true, DisplayName(info));
                 break;
 
@@ -322,12 +306,10 @@ public static class SystemActionExecutor
                 break;
 
             case SystemActionId.EmptyRecycleBin:
-                DismissIfHudAvailable(core, host);
                 _ = Task.Run(() => ExecuteEmptyRecycleBin(core, host, info));
                 break;
 
             case SystemActionId.EjectRemovableDrives:
-                DismissIfHudAvailable(core, host);
                 _ = Task.Run(() => ExecuteEjectRemovableDrives(core, host, info));
                 break;
 
@@ -353,7 +335,6 @@ public static class SystemActionExecutor
                 break;
 
             case SystemActionId.ToggleBluetooth:
-                DismissIfHudAvailable(core, host);
                 _ = ToggleBluetoothAsync(core, host, info);
                 break;
         }
@@ -370,24 +351,10 @@ public static class SystemActionExecutor
         }
 
         var next = stepUp ? VolumeLevel.StepUp(current) : VolumeLevel.StepDown(current);
-        if (!CoreAudioInterop.TrySetMasterVolume(next))
-        {
-            ReportNoAudioDevice(core, host, isMic: false);
-            return;
-        }
-
-        var readOk = CoreAudioInterop.TryGetMasterVolume(out var actualLevel, out var actualMuted);
-        DismissIfHudAvailable(core, host);
-        ReportVolumeHud(
-            core,
-            host,
-            readOk ? actualLevel : next,
-            readOk ? actualMuted : next <= 0.0,
-            isMic: false,
-            DisplayName(info));
+        SetMasterVolumeAndReport(core, host, info, next);
     }
 
-    private static void ExecutePresetVolume(AppCore core, IPaletteHost? host, SystemActionInfo info, double target)
+    private static void SetMasterVolumeAndReport(AppCore core, IPaletteHost? host, SystemActionInfo info, double target)
     {
         if (!CoreAudioInterop.TrySetMasterVolume(target))
         {
@@ -396,7 +363,6 @@ public static class SystemActionExecutor
         }
 
         var readOk = CoreAudioInterop.TryGetMasterVolume(out var actualLevel, out var actualMuted);
-        DismissIfHudAvailable(core, host);
         ReportVolumeHud(
             core,
             host,
@@ -431,19 +397,8 @@ public static class SystemActionExecutor
         key.SetValue("AppsUseLightTheme", nextLight, RegistryValueKind.DWord);
         key.SetValue("SystemUsesLightTheme", nextLight, RegistryValueKind.DWord);
 
-        _ = Task.Run(() =>
-        {
-            _ = SendMessageTimeout(
-                HWND_BROADCAST,
-                Win32.WM_SETTINGCHANGE,
-                UIntPtr.Zero,
-                "ImmersiveColorSet",
-                SMTO_ABORTIFHUNG,
-                2000,
-                out _);
-        });
+        BroadcastSettingChange("ImmersiveColorSet", timeoutMs: 2000);
 
-        DismissIfHudAvailable(core, host);
         var isDark = nextLight == 0;
         ReportHud(
             core,
@@ -467,7 +422,6 @@ public static class SystemActionExecutor
         abd.lParam = (IntPtr)nextState;
         _ = SHAppBarMessage(ABM_SETSTATE, ref abd);
 
-        DismissIfHudAvailable(core, host);
         ReportHud(
             core,
             host,
@@ -639,19 +593,8 @@ public static class SystemActionExecutor
         key.SetValue("Hidden", showHidden ? 1 : 2, RegistryValueKind.DWord);
 
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_FLUSH, IntPtr.Zero, IntPtr.Zero);
-        _ = Task.Run(() =>
-        {
-            _ = SendMessageTimeout(
-                HWND_BROADCAST,
-                Win32.WM_SETTINGCHANGE,
-                UIntPtr.Zero,
-                "ShellState",
-                SMTO_ABORTIFHUNG,
-                1000,
-                out _);
-        });
+        BroadcastSettingChange("ShellState", timeoutMs: 1000);
 
-        DismissIfHudAvailable(core, host);
         ReportHud(
             core,
             host,
@@ -662,9 +605,9 @@ public static class SystemActionExecutor
 
     private static void ExecuteHideOtherWindows(AppCore core, IPaletteHost? host, SystemActionInfo info)
     {
-        var keepHwnd = core.Palette?.PreviousForegroundHwnd ?? IntPtr.Zero;
-        var keepRoot = keepHwnd != IntPtr.Zero ? GetAncestor(keepHwnd, GA_ROOTOWNER) : IntPtr.Zero;
         var selfPid = Environment.ProcessId;
+        var keepHwnd = ResolveKeepWindow(core, host, selfPid);
+        var keepRoot = keepHwnd != IntPtr.Zero ? GetAncestor(keepHwnd, GA_ROOTOWNER) : IntPtr.Zero;
 
         DismissIfHosted(host);
 
@@ -837,12 +780,12 @@ public static class SystemActionExecutor
         if (requireMinimized && !isMinimized) return false;
         if (skipMinimized && isMinimized) return false;
 
-        _ = GetWindowThreadProcessId(hwnd, out var pid);
+        _ = Win32.GetWindowThreadProcessId(hwnd, out var pid);
         if (pid == 0 || (int)pid == selfPid) return false;
 
         if (GetWindow(hwnd, GW_OWNER) != IntPtr.Zero) return false;
 
-        var exStyle = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
+        var exStyle = Win32.GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
         if ((exStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) != 0) return false;
 
         if (DwmGetWindowAttributeInt(hwnd, DWMWA_CLOAKED, out var cloaked, sizeof(int)) == 0 && cloaked != 0)
@@ -860,7 +803,7 @@ public static class SystemActionExecutor
 
     private static bool IsProtectedSystemWindow(IntPtr hwnd)
     {
-        _ = GetWindowThreadProcessId(hwnd, out var pid);
+        _ = Win32.GetWindowThreadProcessId(hwnd, out var pid);
         if (pid == 0) return true;
 
         try
@@ -900,12 +843,12 @@ public static class SystemActionExecutor
             KeyInput(vk, keyUp: false, extended: true),
             KeyInput(vk, keyUp: true, extended: true),
         };
-        _ = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+        _ = Win32.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Win32.INPUT>());
     }
 
     private static void SendWinChord(ushort vk)
     {
-        var inputs = new List<INPUT>(12);
+        var inputs = new List<Win32.INPUT>(12);
 
         // Release stray modifiers so Win+D / Win+N triggers cleanly even from a chord trigger.
         ReleaseIfHeld(inputs, VK_LSHIFT, extended: false);
@@ -922,10 +865,10 @@ public static class SystemActionExecutor
         inputs.Add(KeyInput(VK_LWIN, keyUp: true, extended: true));
 
         var batch = inputs.ToArray();
-        _ = SendInput((uint)batch.Length, batch, Marshal.SizeOf<INPUT>());
+        _ = Win32.SendInput((uint)batch.Length, batch, Marshal.SizeOf<Win32.INPUT>());
     }
 
-    private static void ReleaseIfHeld(List<INPUT> inputs, ushort vk, bool extended)
+    private static void ReleaseIfHeld(List<Win32.INPUT> inputs, ushort vk, bool extended)
     {
         if ((GetAsyncKeyState(vk) & 0x8000) != 0)
         {
@@ -933,24 +876,24 @@ public static class SystemActionExecutor
         }
     }
 
-    private static INPUT KeyInput(ushort vk, bool keyUp, bool extended)
+    private static Win32.INPUT KeyInput(ushort vk, bool keyUp, bool extended)
     {
         var flags = 0u;
         if (extended) flags |= KEYEVENTF_EXTENDEDKEY;
-        if (keyUp) flags |= KEYEVENTF_KEYUP;
+        if (keyUp) flags |= Win32.KEYEVENTF_KEYUP;
 
-        return new INPUT
+        return new Win32.INPUT
         {
-            type = INPUT_KEYBOARD,
-            u = new InputUnion
+            type = Win32.INPUT_KEYBOARD,
+            u = new Win32.INPUTUNION
             {
-                ki = new KEYBDINPUT
+                ki = new Win32.KEYBDINPUT
                 {
                     wVk = vk,
                     wScan = (ushort)MapVirtualKey(vk, MAPVK_VK_TO_VSC),
                     dwFlags = flags,
                     time = 0,
-                    dwExtraInfo = 0,
+                    dwExtraInfo = UIntPtr.Zero,
                 },
             },
         };
@@ -958,9 +901,48 @@ public static class SystemActionExecutor
 
     // MARK: - Process & Feedback Helpers
 
+    private static IntPtr ResolveKeepWindow(AppCore core, IPaletteHost? host, int selfPid)
+    {
+        if (host is null)
+        {
+            var fg = Win32.GetForegroundWindow();
+            if (fg != IntPtr.Zero && IsWindow(fg))
+            {
+                _ = Win32.GetWindowThreadProcessId(fg, out var pid);
+                if ((int)pid != selfPid) return fg;
+            }
+        }
+
+        return core.Palette?.PreviousForegroundHwnd ?? IntPtr.Zero;
+    }
+
+    private static void PostDelayedSysCommand(int delayMs, uint sysCommand, IntPtr lParam)
+    {
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(delayMs).ConfigureAwait(false);
+            _ = Win32.PostMessage(HWND_BROADCAST, WM_SYSCOMMAND, (IntPtr)sysCommand, lParam);
+        });
+    }
+
+    private static void BroadcastSettingChange(string area, uint timeoutMs)
+    {
+        _ = Task.Run(() =>
+        {
+            _ = SendMessageTimeout(
+                HWND_BROADCAST,
+                Win32.WM_SETTINGCHANGE,
+                UIntPtr.Zero,
+                area,
+                SMTO_ABORTIFHUNG,
+                timeoutMs,
+                out _);
+        });
+    }
+
     private static void StartHiddenProcess(string fileName, string arguments)
     {
-        Process.Start(new ProcessStartInfo(fileName, arguments)
+        using var _ = Process.Start(new ProcessStartInfo(fileName, arguments)
         {
             CreateNoWindow = true,
             UseShellExecute = false,
@@ -974,14 +956,6 @@ public static class SystemActionExecutor
         if (host is null) return;
         if (Dispatcher.UIThread.CheckAccess()) host.Dismiss();
         else Dispatcher.UIThread.Post(host.Dismiss);
-    }
-
-    private static void DismissIfHudAvailable(AppCore core, IPaletteHost? host)
-    {
-        // Status & volume feedback now lives inside the Palette footer NoticePill rather than an
-        // external floating island, so keep the palette open when invoked from inside the launcher.
-        _ = core;
-        _ = host;
     }
 
     private static void ReportHud(AppCore core, IPaletteHost? host, string glyph, string title, string? subtitle)
@@ -1046,50 +1020,6 @@ public static class SystemActionExecutor
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct INPUT
-    {
-        public uint type;
-        public InputUnion u;
-    }
-
-    [StructLayout(LayoutKind.Explicit)]
-    private struct InputUnion
-    {
-        [FieldOffset(0)] public MOUSEINPUT mi;
-        [FieldOffset(0)] public KEYBDINPUT ki;
-        [FieldOffset(0)] public HARDWAREINPUT hi;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MOUSEINPUT
-    {
-        public int dx;
-        public int dy;
-        public uint mouseData;
-        public uint dwFlags;
-        public uint time;
-        public nuint dwExtraInfo;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct KEYBDINPUT
-    {
-        public ushort wVk;
-        public ushort wScan;
-        public uint dwFlags;
-        public uint time;
-        public nuint dwExtraInfo;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct HARDWAREINPUT
-    {
-        public uint uMsg;
-        public ushort wParamL;
-        public ushort wParamH;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
     private struct APPBARDATA
     {
         public uint cbSize;
@@ -1114,9 +1044,6 @@ public static class SystemActionExecutor
         [MarshalAs(UnmanagedType.U1)] bool bHibernate,
         [MarshalAs(UnmanagedType.U1)] bool bForce,
         [MarshalAs(UnmanagedType.U1)] bool bWakeupEventsDisabled);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern uint SendInput(uint nInputs, [In] INPUT[] pInputs, int cbSize);
 
     [DllImport("user32.dll", EntryPoint = "MapVirtualKeyW")]
     private static extern uint MapVirtualKey(uint uCode, uint uMapType);
@@ -1201,16 +1128,10 @@ public static class SystemActionExecutor
     private static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
 
     [DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-
-    [DllImport("user32.dll")]
     private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
-
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
-    private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowTextLengthW")]
     private static extern int GetWindowTextLength(IntPtr hWnd);

@@ -13,13 +13,11 @@ using MenuItem = Winstinct.Palette.MenuItem;
 namespace Winstinct.Features.Clipboard;
 
 /// <summary>
-/// Clean in-palette text editor for modifying a text, link, or color clipboard entry
+/// In-palette text editor for modifying a text, link, or color clipboard entry
 /// and saving changes back to <see cref="ClipboardStore.UpdateText"/>.
 /// </summary>
 public sealed class ClipboardEditScreen : IPaletteScreen
 {
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Segoe UI");
-
     private readonly AppCore _core;
     private readonly IPaletteHost _host;
     private readonly ClipboardEntry _entry;
@@ -69,7 +67,7 @@ public sealed class ClipboardEditScreen : IPaletteScreen
         };
         _cancelButton = new Button
         {
-            Height = 28,
+            Height = PaletteTheme.Size.BarButtonHeight,
             Padding = new Thickness(12, 0),
             CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
             BorderThickness = new Thickness(1),
@@ -87,7 +85,7 @@ public sealed class ClipboardEditScreen : IPaletteScreen
         };
         _saveButton = new Button
         {
-            Height = 28,
+            Height = PaletteTheme.Size.BarButtonHeight,
             Padding = new Thickness(14, 0),
             CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
             BorderThickness = new Thickness(1),
@@ -124,14 +122,15 @@ public sealed class ClipboardEditScreen : IPaletteScreen
             Text = entry.Text ?? string.Empty,
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
-            FontFamily = MonoFont,
+            FontFamily = ClipboardPreviewBuilder.MonoFont,
             FontSize = 13,
             Background = PaletteTheme.Transparent,
             BorderThickness = new Thickness(0),
-            Padding = new Thickness(12, 10),
+            Padding = new Thickness(0),
             VerticalContentAlignment = VerticalAlignment.Top,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
+            Classes = { "palette-search" },
         };
         _editor.TextChanged += (_, _) => UpdateMetrics();
 
@@ -139,6 +138,7 @@ public sealed class ClipboardEditScreen : IPaletteScreen
         {
             CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
             BorderThickness = new Thickness(1),
+            Padding = new Thickness(12, 10),
             ClipToBounds = true,
             Child = _editor,
         };
@@ -173,12 +173,11 @@ public sealed class ClipboardEditScreen : IPaletteScreen
     }
 
     public string Placeholder => string.Empty;
-    public bool IsRoot => false;
     public bool ShowSearchBox => false;
     public Control? CustomBody => _body;
     public string? CustomPrimaryTitle => L.Save;
     public IReadOnlyList<Row> Rows => [];
-    public event Action? RowsChanged;
+    public event Action? RowsChanged { add { } remove { } }
 
     public void Update(string query)
     {
@@ -227,11 +226,7 @@ public sealed class ClipboardEditScreen : IPaletteScreen
 
     public void OnThemeChanged(PaletteTheme theme) => ApplyTheme(theme);
 
-    public void Deactivate()
-    {
-        // Keep RowsChanged referenced to avoid unused-event warnings while satisfying IPaletteScreen.
-        _ = RowsChanged;
-    }
+    public void Deactivate() { }
 
     private void SaveAndPop()
     {

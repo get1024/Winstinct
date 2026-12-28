@@ -1,9 +1,13 @@
 using System.Diagnostics;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 using SkiaSharp;
+using Winstinct.Core;
 using Winstinct.Core.Clipboard;
 using Winstinct.Core.Settings;
+using Winstinct.Features.TextInjection;
+using Winstinct.Native;
 using Winstinct.Services;
 using Windows.Graphics.Imaging;
 using Windows.Media.Ocr;
@@ -37,6 +41,9 @@ public sealed class ClipboardMonitorService : IDisposable
     private const int MaxFileDropCount = 500;
     private const int MaxImageDimension = 16_384;
     private const int MaxCapturedTextLength = 4_000_000;
+    private const nuint MaxClipboardPayloadBytes = 64 * 1024 * 1024;
+    private const int BitmapInfoHeaderSize = 40;
+    private const int DropFilesHeaderSize = 20;
 
     private static readonly uint CfPng = RegisterClipboardFormatW("PNG");
     private static readonly uint CfPngMime = RegisterClipboardFormatW("image/png");
@@ -132,8 +139,9 @@ public sealed class ClipboardMonitorService : IDisposable
             var fullPath = ResolveImagePath(relativePath);
             if (string.IsNullOrWhiteSpace(fullPath)) return;
             var root = Path.GetFullPath(AppPaths.ClipboardImagesDir);
+            var rootPrefix = FileSystemSafety.EnsureTrailingSeparator(root);
             var candidate = Path.GetFullPath(fullPath);
-            if (!candidate.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return;
+            if (!candidate.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) return;
             if (File.Exists(candidate)) File.Delete(candidate);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
@@ -226,7 +234,7 @@ public sealed class ClipboardMonitorService : IDisposable
 
                 if (targetHwnd != IntPtr.Zero && IsWindow(targetHwnd))
                 {
-                    SetForegroundWindow(targetHwnd);
+                    Win32.SetForegroundWindow(targetHwnd);
                     await Task.Delay(55).ConfigureAwait(false);
                 }
                 else
@@ -234,7 +242,7 @@ public sealed class ClipboardMonitorService : IDisposable
                     await Task.Delay(35).ConfigureAwait(false);
                 }
 
-                SendCtrlV();
+                WindowsTextInjector.SendCtrlV();
             }
             catch (Exception e)
             {
@@ -345,8 +353,16 @@ public sealed class ClipboardMonitorService : IDisposable
                     if (!File.Exists(imageFullPath))
                     {
                         var tempPath = imageFullPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                        await File.WriteAllBytesAsync(tempPath, snapshot.PngBytes, token).ConfigureAwait(false);
-                        File.Move(tempPath, imageFullPath, overwrite: true);
+                        try
+                        {
+                            await File.WriteAllBytesAsync(tempPath, snapshot.PngBytes, token).ConfigureAwait(false);
+                            File.Move(tempPath, imageFullPath, overwrite: true);
+                        }
+                        catch
+                        {
+                            FileSystemSafety.TryDeleteQuietly(tempPath);
+                            throw;
+                        }
                     }
 
                     stored = _core.Clipboard.AddOrBump(ClipboardCapture.FromImage(
@@ -609,7 +625,7 @@ public sealed class ClipboardMonitorService : IDisposable
         if (handle == IntPtr.Zero) return null;
 
         var size = GlobalSize(handle);
-        if (size == 0 || size > 64 * 1024 * 1024) return null;
+        if (size == 0 || size > MaxClipboardPayloadBytes) return null;
 
         var ptr = GlobalLock(handle);
         if (ptr == IntPtr.Zero) return null;
@@ -632,7 +648,8 @@ public sealed class ClipboardMonitorService : IDisposable
         height = 0;
 
         // Prefer native PNG clipboard formats when present (preserves full alpha cleanly).
-        foreach (var fmt in new[] { CfPng, CfPngMime })
+        ReadOnlySpan<uint> pngFormats = [CfPng, CfPngMime];
+        foreach (var fmt in pngFormats)
         {
             if (fmt == 0 || !IsClipboardFormatAvailable(fmt)) continue;
             var raw = ReadGlobalBytes(fmt);
@@ -652,11 +669,12 @@ public sealed class ClipboardMonitorService : IDisposable
         }
 
         // Next try CF_DIBV5, then CF_DIB.
-        foreach (var fmt in new[] { CF_DIBV5, CF_DIB })
+        ReadOnlySpan<uint> dibFormats = [CF_DIBV5, CF_DIB];
+        foreach (var fmt in dibFormats)
         {
             if (!IsClipboardFormatAvailable(fmt)) continue;
             var dib = ReadGlobalBytes(fmt);
-            if (dib is not { Length: >= 40 }) continue;
+            if (dib is not { Length: >= BitmapInfoHeaderSize }) continue;
             using var bitmap = DecodeDibToBitmap(dib);
             if (bitmap is { Width: > 0, Height: > 0 }
                 && TryEncodeBitmapToPng(bitmap, out pngBytes))
@@ -684,7 +702,7 @@ public sealed class ClipboardMonitorService : IDisposable
     /// <summary>Decodes a Win32 CF_DIB / CF_DIBV5 memory block into an <see cref="SKBitmap"/> without WinForms/WPF.</summary>
     private static SKBitmap? DecodeDibToBitmap(byte[] dib)
     {
-        if (dib.Length < 40) return null;
+        if (dib.Length < BitmapInfoHeaderSize) return null;
 
         var headerSize = BitConverter.ToInt32(dib, 0);
         var width = BitConverter.ToInt32(dib, 4);
@@ -693,14 +711,14 @@ public sealed class ClipboardMonitorService : IDisposable
         var compression = BitConverter.ToUInt32(dib, 16);
         var clrUsed = BitConverter.ToUInt32(dib, 32);
 
-        if (headerSize < 40 || headerSize > dib.Length) return null;
-        if (width <= 0 || rawHeight == 0) return null;
+        if (headerSize < BitmapInfoHeaderSize || headerSize > dib.Length) return null;
+        if (width <= 0 || rawHeight is 0 or int.MinValue) return null;
 
         var topDown = rawHeight < 0;
         var height = Math.Abs(rawHeight);
         if (width > MaxImageDimension || height > MaxImageDimension) return null;
 
-        var extraMasks = headerSize == 40 && compression == BI_BITFIELDS ? 12 : 0;
+        var extraMasks = headerSize == BitmapInfoHeaderSize && compression == BI_BITFIELDS ? 12 : 0;
         var colorTableEntries = clrUsed > 0 ? (int)clrUsed : (bitCount <= 8 ? 1 << bitCount : 0);
         var pixelOffset = headerSize + extraMasks + colorTableEntries * 4;
         if (pixelOffset < headerSize || pixelOffset >= dib.Length) return null;
@@ -820,18 +838,8 @@ public sealed class ClipboardMonitorService : IDisposable
     private static (int Shift, int Bits) AnalyzeMask(uint mask)
     {
         if (mask == 0) return (0, 0);
-        var shift = 0;
-        while ((mask & 1) == 0)
-        {
-            mask >>= 1;
-            shift++;
-        }
-        var bits = 0;
-        while ((mask & 1) != 0)
-        {
-            mask >>= 1;
-            bits++;
-        }
+        var shift = BitOperations.TrailingZeroCount(mask);
+        var bits = BitOperations.TrailingZeroCount(~(mask >> shift));
         return (shift, bits);
     }
 
@@ -956,10 +964,10 @@ public sealed class ClipboardMonitorService : IDisposable
             pin.Free();
         }
 
-        var dib = new byte[40 + imageSize];
+        var dib = new byte[BitmapInfoHeaderSize + imageSize];
 
         // BITMAPINFOHEADER (40 bytes, bottom-up 32-bit BGRA BI_RGB)
-        BitConverter.TryWriteBytes(dib.AsSpan(0, 4), 40);
+        BitConverter.TryWriteBytes(dib.AsSpan(0, 4), BitmapInfoHeaderSize);
         BitConverter.TryWriteBytes(dib.AsSpan(4, 4), width);
         BitConverter.TryWriteBytes(dib.AsSpan(8, 4), height);
         BitConverter.TryWriteBytes(dib.AsSpan(12, 2), (ushort)1);
@@ -969,7 +977,7 @@ public sealed class ClipboardMonitorService : IDisposable
 
         for (var y = 0; y < height; y++)
         {
-            Buffer.BlockCopy(pixels, (height - 1 - y) * stride, dib, 40 + y * stride, stride);
+            Buffer.BlockCopy(pixels, (height - 1 - y) * stride, dib, BitmapInfoHeaderSize + y * stride, stride);
         }
 
         return dib;
@@ -980,10 +988,10 @@ public sealed class ClipboardMonitorService : IDisposable
         // DROPFILES header (20 bytes): pFiles=20, pt=(0,0), fNC=0, fWide=1
         var payload = string.Join('\0', paths) + "\0\0";
         var textBytes = Encoding.Unicode.GetBytes(payload);
-        var result = new byte[20 + textBytes.Length];
-        BitConverter.TryWriteBytes(result.AsSpan(0, 4), 20);
+        var result = new byte[DropFilesHeaderSize + textBytes.Length];
+        BitConverter.TryWriteBytes(result.AsSpan(0, 4), DropFilesHeaderSize);
         BitConverter.TryWriteBytes(result.AsSpan(16, 4), 1);
-        Buffer.BlockCopy(textBytes, 0, result, 20, textBytes.Length);
+        Buffer.BlockCopy(textBytes, 0, result, DropFilesHeaderSize, textBytes.Length);
         return result;
     }
 
@@ -1019,15 +1027,15 @@ public sealed class ClipboardMonitorService : IDisposable
         return true;
     }
 
-    // MARK: - Foreground Process & SendInput Ctrl+V
+    // MARK: - Foreground Process
 
     private static string? TryGetForegroundProcessName()
     {
         try
         {
-            var hwnd = GetForegroundWindow();
+            var hwnd = Win32.GetForegroundWindow();
             if (hwnd == IntPtr.Zero) return null;
-            _ = GetWindowThreadProcessId(hwnd, out var pid);
+            _ = Win32.GetWindowThreadProcessId(hwnd, out var pid);
             if (pid == 0) return null;
             using var process = Process.GetProcessById((int)pid);
             return process.ProcessName;
@@ -1037,43 +1045,6 @@ public sealed class ClipboardMonitorService : IDisposable
             return null;
         }
     }
-
-    private static void SendCtrlV()
-    {
-        const ushort VK_SHIFT = 0x10;
-        const ushort VK_CONTROL = 0x11;
-        const ushort VK_MENU = 0x12;
-        const ushort VK_V = 0x56;
-        const ushort VK_LWIN = 0x5B;
-        const ushort VK_RWIN = 0x5C;
-
-        var inputs = new List<INPUT>(8);
-        if ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0) inputs.Add(KeyInput(VK_SHIFT, keyUp: true));
-        if ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0) inputs.Add(KeyInput(VK_MENU, keyUp: true));
-        if ((GetAsyncKeyState(VK_LWIN) & 0x8000) != 0) inputs.Add(KeyInput(VK_LWIN, keyUp: true));
-        if ((GetAsyncKeyState(VK_RWIN) & 0x8000) != 0) inputs.Add(KeyInput(VK_RWIN, keyUp: true));
-
-        inputs.Add(KeyInput(VK_CONTROL, keyUp: false));
-        inputs.Add(KeyInput(VK_V, keyUp: false));
-        inputs.Add(KeyInput(VK_V, keyUp: true));
-        inputs.Add(KeyInput(VK_CONTROL, keyUp: true));
-
-        var arr = inputs.ToArray();
-        _ = SendInput((uint)arr.Length, arr, Marshal.SizeOf<INPUT>());
-    }
-
-    private static INPUT KeyInput(ushort vk, bool keyUp) => new()
-    {
-        Type = 1, // INPUT_KEYBOARD
-        U = new InputUnion
-        {
-            ki = new KEYBDINPUT
-            {
-                wVk = vk,
-                dwFlags = keyUp ? 0x0002u : 0u, // KEYEVENTF_KEYUP
-            },
-        },
-    };
 
     // MARK: - Win32 Interop
 
@@ -1114,24 +1085,8 @@ public sealed class ClipboardMonitorService : IDisposable
     private static extern uint GetClipboardSequenceNumber();
 
     [DllImport("user32.dll")]
-    private static extern IntPtr GetForegroundWindow();
-
-    [DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
-
-    [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsWindow(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetForegroundWindow(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    private static extern short GetAsyncKeyState(int vKey);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern uint SendInput(uint nInputs, [In] INPUT[] pInputs, int cbSize);
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern uint DragQueryFileW(IntPtr hDrop, uint iFile, [Out] char[]? lpszFile, uint cch);
@@ -1151,48 +1106,4 @@ public sealed class ClipboardMonitorService : IDisposable
 
     [DllImport("kernel32.dll")]
     private static extern IntPtr GlobalFree(IntPtr hMem);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct INPUT
-    {
-        public uint Type;
-        public InputUnion U;
-    }
-
-    [StructLayout(LayoutKind.Explicit)]
-    private struct InputUnion
-    {
-        [FieldOffset(0)] public MOUSEINPUT mi;
-        [FieldOffset(0)] public KEYBDINPUT ki;
-        [FieldOffset(0)] public HARDWAREINPUT hi;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MOUSEINPUT
-    {
-        public int dx;
-        public int dy;
-        public uint mouseData;
-        public uint dwFlags;
-        public uint time;
-        public nint dwExtraInfo;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct KEYBDINPUT
-    {
-        public ushort wVk;
-        public ushort wScan;
-        public uint dwFlags;
-        public uint time;
-        public nint dwExtraInfo;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct HARDWAREINPUT
-    {
-        public uint uMsg;
-        public ushort wParamL;
-        public ushort wParamH;
-    }
 }

@@ -35,20 +35,6 @@ public enum ClipboardRetention
 
 public static class ClipboardFilterExtensions
 {
-    public static bool Matches(this ClipboardFilter filter, ClipboardContentKind kind) => filter switch
-    {
-        ClipboardFilter.All => true,
-        ClipboardFilter.Text => kind == ClipboardContentKind.Text,
-        ClipboardFilter.Images => kind == ClipboardContentKind.Image,
-        ClipboardFilter.Links => kind == ClipboardContentKind.Link,
-        ClipboardFilter.Files => kind == ClipboardContentKind.Files,
-        ClipboardFilter.Colors => kind == ClipboardContentKind.Color,
-        _ => false,
-    };
-
-    public static bool Matches(this ClipboardFilter filter, ClipboardEntry entry) =>
-        filter.Matches(entry.Kind);
-
     public static ClipboardContentKind? ToContentKind(this ClipboardFilter filter) => filter switch
     {
         ClipboardFilter.Text => ClipboardContentKind.Text,

@@ -18,23 +18,15 @@ namespace Winstinct.Features.CustomCommands;
 /// </summary>
 public sealed class CustomCommandsScreen(AppCore core, IPaletteHost host) : IPaletteScreen
 {
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
-
-    private string _query = "";
-
     public string Placeholder => L.SearchCustomCommandsPlaceholder;
-    public bool IsRoot { get; init; }
     public bool UsesSplitPane => true;
-    public bool ClickSelects => true;
     public string? EmptyMessage => L.T("No custom commands found", "未找到自定义命令");
     public IReadOnlyList<Row> Rows { get; private set; } = [];
     public event Action? RowsChanged { add { } remove { } }
 
     public void Update(string query)
     {
-        _query = query ?? "";
-        Rows = BuildRows(_query);
+        Rows = BuildRows(query ?? "");
     }
 
     public string PrimaryTitle(Row row) => row switch
@@ -125,7 +117,9 @@ public sealed class CustomCommandsScreen(AppCore core, IPaletteHost host) : IPal
     {
         if (selectedRow is not CustomRow { Tag: CustomCommandEntry entry })
         {
-            return BuildEmptyPreview(theme);
+            return PreviewUi.BuildEmptyPreview(
+                L.T("Select a custom command to inspect and run it", "选择自定义命令以预览或运行"),
+                theme);
         }
 
         var stack = new StackPanel { Spacing = 14 };
@@ -154,11 +148,11 @@ public sealed class CustomCommandsScreen(AppCore core, IPaletteHost host) : IPal
         badges.Children.Add(MakePill(CustomCommandsFeature.DescribeOutputMode(entry.OutputMode), null, theme));
         if (entry.RequiresConfirmation)
         {
-            badges.Children.Add(MakePill(L.T("Confirm", "需确认"), "\uE7BA", theme, useGlyphFont: true));
+            badges.Children.Add(MakePill(L.T("Confirm", "需确认"), "\uE7BA", theme));
         }
         if (entry.IsPinned)
         {
-            badges.Children.Add(MakePill(L.Pinned, "\uE718", theme, useGlyphFont: true));
+            badges.Children.Add(MakePill(L.Pinned, "\uE718", theme));
         }
         titleStack.Children.Add(badges);
         Grid.SetColumn(titleStack, 1);
@@ -184,7 +178,7 @@ public sealed class CustomCommandsScreen(AppCore core, IPaletteHost host) : IPal
             Child = new SelectableTextBlock
             {
                 Text = entry.Command,
-                FontFamily = MonoFont,
+                FontFamily = PaletteTheme.MonoFont,
                 FontSize = 12,
                 LineHeight = 18,
                 Foreground = theme.TextPrimary,
@@ -227,10 +221,10 @@ public sealed class CustomCommandsScreen(AppCore core, IPaletteHost host) : IPal
             Foreground = theme.TextSecondary,
             Margin = new Thickness(0, 0, 0, 4),
         });
-        infoSection.Children.Add(MakeInfoRow(L.T("Shell", "执行环境"), CustomCommandsFeature.DescribeShell(entry.Shell), theme));
-        infoSection.Children.Add(MakeInfoRow(L.T("Output", "输出模式"), CustomCommandsFeature.DescribeOutputMode(entry.OutputMode), theme));
-        infoSection.Children.Add(MakeInfoRow(L.T("Alias", "别名"), entry.EffectiveAlias ?? L.T("None", "无"), theme));
-        infoSection.Children.Add(MakeInfoRow(
+        infoSection.Children.Add(PreviewUi.MakeInfoRow(L.T("Shell", "执行环境"), CustomCommandsFeature.DescribeShell(entry.Shell), theme));
+        infoSection.Children.Add(PreviewUi.MakeInfoRow(L.T("Output", "输出模式"), CustomCommandsFeature.DescribeOutputMode(entry.OutputMode), theme));
+        infoSection.Children.Add(PreviewUi.MakeInfoRow(L.T("Alias", "别名"), entry.EffectiveAlias ?? L.T("None", "无"), theme));
+        infoSection.Children.Add(PreviewUi.MakeInfoRow(
             L.T("Working Directory", "工作目录"),
             string.IsNullOrWhiteSpace(entry.WorkingDirectory) ? L.T("Default", "默认") : entry.WorkingDirectory,
             theme));
@@ -300,128 +294,65 @@ public sealed class CustomCommandsScreen(AppCore core, IPaletteHost host) : IPal
             Tag: entry);
     }
 
-    private void ImportScriptFromClipboard()
+    private void ImportScriptFromClipboard() => host.Guard(() =>
     {
-        try
+        var raw = TextInjection.WindowsTextInjector.TryGetClipboardText()?.Trim().Trim('"');
+        if (string.IsNullOrWhiteSpace(raw) || !File.Exists(raw))
         {
-            var raw = CustomCommandsFeature.TryReadClipboardText()?.Trim().Trim('"');
-            if (string.IsNullOrWhiteSpace(raw) || !File.Exists(raw))
-            {
-                host.ShowNotice(L.T("Clipboard does not contain an existing script file path.", "剪贴板中没有有效的脚本文件路径。"), isError: true);
-                return;
-            }
-            if (!ScriptCommandImporter.IsSupportedExtension(raw))
-            {
-                host.ShowNotice(L.T("Supported script types: .ps1, .bat, .cmd, .sh, .py", "支持的脚本类型：.ps1, .bat, .cmd, .sh, .py"), isError: true);
-                return;
-            }
+            host.ShowNotice(L.T("Clipboard does not contain an existing script file path.", "剪贴板中没有有效的脚本文件路径。"), isError: true);
+            return;
+        }
+        if (!ScriptCommandImporter.IsSupportedExtension(raw))
+        {
+            host.ShowNotice(L.T("Supported script types: .ps1, .bat, .cmd, .sh, .py", "支持的脚本类型：.ps1, .bat, .cmd, .sh, .py"), isError: true);
+            return;
+        }
 
-            var parsed = ScriptCommandImporter.ImportFile(raw);
-            var added = core.CustomCommands.Add(parsed);
+        var parsed = ScriptCommandImporter.ImportFile(raw);
+        var added = core.CustomCommands.Add(parsed);
+        host.Rerender();
+        host.ShowNotice(L.T($"Imported \"{added.Name}\"", $"已导入“{added.Name}”"));
+    });
+
+    private void DuplicateEntry(CustomCommandEntry entry) => host.Guard(() =>
+    {
+        var copy = core.CustomCommands.Duplicate(entry.Id);
+        host.Rerender();
+        host.ShowNotice(L.T($"Duplicated \"{copy.Name}\"", $"已复制“{copy.Name}”"));
+    });
+
+    private void TogglePin(CustomCommandEntry entry) => host.Guard(() =>
+    {
+        var updated = core.CustomCommands.TogglePin(entry.Id);
+        host.Rerender();
+        host.ShowNotice(updated.IsPinned ? L.Pinned : L.Unpin);
+    });
+
+    private void CopyDeeplink(CustomCommandEntry entry) => host.Guard(() =>
+    {
+        var uri = DeepLinkParser.Build(DeepLinkTargetKind.CustomCommand, entry.Id);
+        FileEffects.CopyText(uri);
+        host.ShowNotice(L.CopyDeeplink);
+    });
+
+    private void DeleteEntry(CustomCommandEntry entry) => host.Guard(() =>
+    {
+        if (core.CustomCommands.Delete(entry.Id))
+        {
             host.Rerender();
-            host.ShowNotice(L.T($"Imported \"{added.Name}\"", $"已导入“{added.Name}”"));
+            host.ShowNotice(L.T($"Deleted \"{entry.Name}\"", $"已删除“{entry.Name}”"));
         }
-        catch (Exception ex)
-        {
-            host.ShowNotice(ex.Message, isError: true);
-        }
-    }
+    });
 
-    private void DuplicateEntry(CustomCommandEntry entry)
-    {
-        try
-        {
-            var copy = core.CustomCommands.Duplicate(entry.Id);
-            host.Rerender();
-            host.ShowNotice(L.T($"Duplicated \"{copy.Name}\"", $"已复制“{copy.Name}”"));
-        }
-        catch (Exception ex)
-        {
-            host.ShowNotice(ex.Message, isError: true);
-        }
-    }
-
-    private void TogglePin(CustomCommandEntry entry)
-    {
-        try
-        {
-            var updated = core.CustomCommands.TogglePin(entry.Id);
-            host.Rerender();
-            host.ShowNotice(updated.IsPinned ? L.Pinned : L.Unpin);
-        }
-        catch (Exception ex)
-        {
-            host.ShowNotice(ex.Message, isError: true);
-        }
-    }
-
-    private void CopyDeeplink(CustomCommandEntry entry)
-    {
-        try
-        {
-            var uri = DeepLinkParser.Build(DeepLinkTargetKind.CustomCommand, entry.Id);
-            FileEffects.CopyText(uri);
-            host.ShowNotice(L.CopyDeeplink);
-        }
-        catch (Exception ex)
-        {
-            host.ShowNotice(ex.Message, isError: true);
-        }
-    }
-
-    private void DeleteEntry(CustomCommandEntry entry)
-    {
-        try
-        {
-            if (core.CustomCommands.Delete(entry.Id))
-            {
-                host.Rerender();
-                host.ShowNotice(L.T($"Deleted \"{entry.Name}\"", $"已删除“{entry.Name}”"));
-            }
-        }
-        catch (Exception ex)
-        {
-            host.ShowNotice(ex.Message, isError: true);
-        }
-    }
-
-    private static Control BuildEmptyPreview(PaletteTheme theme)
-    {
-        var stack = new StackPanel
-        {
-            Spacing = 8,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(24),
-        };
-        stack.Children.Add(new TextBlock
-        {
-            Text = "\uE756",
-            FontFamily = GlyphFont,
-            FontSize = 28,
-            Foreground = theme.TextTertiary,
-            HorizontalAlignment = HorizontalAlignment.Center,
-        });
-        stack.Children.Add(new TextBlock
-        {
-            Text = L.T("Select a custom command to inspect and run it", "选择自定义命令以预览或运行"),
-            FontSize = 13,
-            Foreground = theme.TextSecondary,
-            TextAlignment = TextAlignment.Center,
-            TextWrapping = TextWrapping.Wrap,
-        });
-        return stack;
-    }
-
-    private static Border MakePill(string text, string? leading, PaletteTheme theme, bool useGlyphFont = false)
+    private static Border MakePill(string text, string? leadingGlyph, PaletteTheme theme)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        if (!string.IsNullOrEmpty(leading))
+        if (!string.IsNullOrEmpty(leadingGlyph))
         {
             row.Children.Add(new TextBlock
             {
-                Text = leading,
-                FontFamily = useGlyphFont ? GlyphFont : MonoFont,
+                Text = leadingGlyph,
+                FontFamily = PaletteTheme.GlyphFont,
                 FontSize = 10.5,
                 Foreground = theme.TextSecondary,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -444,40 +375,6 @@ public sealed class CustomCommandsScreen(AppCore core, IPaletteHost host) : IPal
             Padding = new Thickness(7, 2),
             Margin = new Thickness(0, 0, 6, 4),
             Child = row,
-        };
-    }
-
-    private static Border MakeInfoRow(string label, string value, PaletteTheme theme)
-    {
-        var grid = new Grid { ColumnSpacing = 12 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.Children.Add(new TextBlock
-        {
-            Text = label,
-            FontSize = 13,
-            Foreground = theme.TextSecondary,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        var valueBlock = new SelectableTextBlock
-        {
-            Text = value,
-            FontSize = 13,
-            Foreground = theme.TextPrimary,
-            TextAlignment = TextAlignment.Right,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        ToolTip.SetTip(valueBlock, value);
-        Grid.SetColumn(valueBlock, 1);
-        grid.Children.Add(valueBlock);
-
-        return new Border
-        {
-            Padding = new Thickness(0, 7),
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            BorderBrush = theme.Separator,
-            Child = grid,
         };
     }
 }

@@ -21,9 +21,6 @@ namespace Winstinct.Features.Uninstall;
 /// </summary>
 public sealed class AppUninstallerScreen(AppCore core, IPaletteHost host) : IPaletteScreen
 {
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
-
     private string _query = "";
     private bool _loading;
     private bool _loaded;
@@ -31,9 +28,7 @@ public sealed class AppUninstallerScreen(AppCore core, IPaletteHost host) : IPal
     private Dictionary<string, SearchProfile> _profiles = new(StringComparer.OrdinalIgnoreCase);
 
     public string Placeholder => L.SearchUninstallPlaceholder;
-    public bool IsRoot { get; init; }
     public bool UsesSplitPane => true;
-    public bool ClickSelects => true;
     public string? EmptyMessage => L.T("No matching installed applications found", "未找到匹配的已安装应用程序");
     public IReadOnlyList<Row> Rows { get; private set; } = [];
     public event Action? RowsChanged;
@@ -60,7 +55,7 @@ public sealed class AppUninstallerScreen(AppCore core, IPaletteHost host) : IPal
         switch (row)
         {
             case CustomRow { Tag: InstalledAppInfo app }:
-                host.PushScreen(new UninstallPlanScreen(core, host, app));
+                host.PushScreen(new UninstallPlanScreen(host, app));
                 break;
             case MessageRow { Perform: { } perform }:
                 perform();
@@ -75,7 +70,7 @@ public sealed class AppUninstallerScreen(AppCore core, IPaletteHost host) : IPal
         var items = new List<MenuItem>
         {
             new(L.T("Inspect Leftovers & Uninstall", "检查残留并卸载"), "\uE74D",
-                () => host.PushScreen(new UninstallPlanScreen(core, host, app)))
+                () => host.PushScreen(new UninstallPlanScreen(host, app)))
             {
                 Shortcut = new Chord(VirtualKey.Enter),
                 IsDestructive = true,
@@ -84,17 +79,8 @@ public sealed class AppUninstallerScreen(AppCore core, IPaletteHost host) : IPal
 
         if (!string.IsNullOrWhiteSpace(app.UninstallString))
         {
-            items.Add(new MenuItem(L.T("Run Official Uninstaller", "运行官方卸载程序"), "\uE8A7", () =>
-            {
-                if (WindowsAppScanner.LaunchOfficialUninstaller(app, out var err))
-                {
-                    host.ShowNotice(L.T($"Launched uninstaller for {app.DisplayName}", $"已启动 {app.DisplayName} 卸载程序"));
-                }
-                else if (err is not null)
-                {
-                    host.ShowNotice(err, isError: true);
-                }
-            })
+            items.Add(new MenuItem(L.T("Run Official Uninstaller", "运行官方卸载程序"), "\uE8A7",
+                () => UninstallFeature.LaunchOfficialUninstaller(app, host))
             {
                 Shortcut = new Chord(VirtualKey.U, Control: true),
             });
@@ -126,7 +112,9 @@ public sealed class AppUninstallerScreen(AppCore core, IPaletteHost host) : IPal
     {
         if (selectedRow is not CustomRow { Tag: InstalledAppInfo app })
         {
-            return BuildEmptyPreview(theme);
+            return PreviewUi.BuildEmptyPreview(
+                L.T("Select an installed app to inspect leftovers", "选择已安装应用以检查残留文件"),
+                theme);
         }
 
         var stack = new StackPanel { Spacing = 14 };
@@ -172,12 +160,12 @@ public sealed class AppUninstallerScreen(AppCore core, IPaletteHost host) : IPal
             Foreground = theme.TextSecondary,
             Margin = new Thickness(0, 0, 0, 4),
         });
-        info.Children.Add(MakeInfoRow(L.T("Version", "版本"), app.DisplayVersion ?? L.T("Unknown", "未知"), theme));
-        info.Children.Add(MakeInfoRow(
+        info.Children.Add(PreviewUi.MakeInfoRow(L.T("Version", "版本"), app.DisplayVersion ?? L.T("Unknown", "未知"), theme));
+        info.Children.Add(PreviewUi.MakeInfoRow(
             L.Size,
             app.EstimatedSizeBytes is > 0 ? WindowsAppScanner.FormatBytes(app.EstimatedSizeBytes.Value) : L.T("Calculated on inspect", "检查时计算"),
             theme));
-        info.Children.Add(MakeInfoRow(
+        info.Children.Add(PreviewUi.MakeInfoRow(
             L.T("Install Folder", "安装目录"),
             app.InstallLocation ?? L.T("Not recorded", "未记录"),
             theme));
@@ -203,7 +191,7 @@ public sealed class AppUninstallerScreen(AppCore core, IPaletteHost host) : IPal
                 Child = new SelectableTextBlock
                 {
                     Text = app.UninstallString,
-                    FontFamily = MonoFont,
+                    FontFamily = PaletteTheme.MonoFont,
                     FontSize = 11.5,
                     Foreground = theme.TextPrimary,
                     TextWrapping = TextWrapping.Wrap,
@@ -243,29 +231,43 @@ public sealed class AppUninstallerScreen(AppCore core, IPaletteHost host) : IPal
 
     private void LoadAppsAsync()
     {
+        if (_loading) return;
         _loading = true;
         _ = Task.Run(() =>
         {
-            var scanned = WindowsAppScanner.ScanInstalledApps();
-            var profiles = new Dictionary<string, SearchProfile>(scanned.Count, StringComparer.OrdinalIgnoreCase);
-            foreach (var app in scanned)
+            try
             {
-                profiles[app.Id] = EntryNaming.Profile(new EntryNaming.Sources(app.DisplayName)
+                var scanned = WindowsAppScanner.ScanInstalledApps();
+                var profiles = new Dictionary<string, SearchProfile>(scanned.Count, StringComparer.OrdinalIgnoreCase);
+                foreach (var app in scanned)
                 {
-                    Subtitle = app.Publisher,
-                    Keywords = string.IsNullOrWhiteSpace(app.Publisher) ? [] : [app.Publisher],
+                    profiles[app.Id] = EntryNaming.Profile(new EntryNaming.Sources(app.DisplayName)
+                    {
+                        Subtitle = app.Publisher,
+                        Keywords = string.IsNullOrWhiteSpace(app.Publisher) ? [] : [app.Publisher],
+                    });
+                }
+
+                Dispatcher.UIThread.Post(() =>
+                {
+                    _apps = scanned;
+                    _profiles = profiles;
+                    _loading = false;
+                    _loaded = true;
+                    Rows = BuildRows(_query);
+                    RowsChanged?.Invoke();
                 });
             }
-
-            Dispatcher.UIThread.Post(() =>
+            catch (Exception ex)
             {
-                _apps = scanned;
-                _profiles = profiles;
-                _loading = false;
-                _loaded = true;
-                Rows = BuildRows(_query);
-                RowsChanged?.Invoke();
-            });
+                Log.Write($"AppUninstallerScreen scan failed: {ex.Message}");
+                Dispatcher.UIThread.Post(() =>
+                {
+                    _loading = false;
+                    Rows = BuildRows(_query);
+                    RowsChanged?.Invoke();
+                });
+            }
         });
     }
 
@@ -311,66 +313,5 @@ public sealed class AppUninstallerScreen(AppCore core, IPaletteHost host) : IPal
         }
 
         return rows;
-    }
-
-    private static Control BuildEmptyPreview(PaletteTheme theme) => new StackPanel
-    {
-        Spacing = 8,
-        HorizontalAlignment = HorizontalAlignment.Center,
-        VerticalAlignment = VerticalAlignment.Center,
-        Margin = new Thickness(24),
-        Children =
-        {
-            new TextBlock
-            {
-                Text = "\uE74D",
-                FontFamily = GlyphFont,
-                FontSize = 28,
-                Foreground = theme.TextTertiary,
-                HorizontalAlignment = HorizontalAlignment.Center,
-            },
-            new TextBlock
-            {
-                Text = L.T("Select an installed app to inspect leftovers", "选择已安装应用以检查残留文件"),
-                FontSize = 13,
-                Foreground = theme.TextSecondary,
-                TextAlignment = TextAlignment.Center,
-                TextWrapping = TextWrapping.Wrap,
-            },
-        },
-    };
-
-    private static Border MakeInfoRow(string label, string value, PaletteTheme theme)
-    {
-        var grid = new Grid { ColumnSpacing = 12 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.Children.Add(new TextBlock
-        {
-            Text = label,
-            FontSize = 13,
-            Foreground = theme.TextSecondary,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        var valueBlock = new SelectableTextBlock
-        {
-            Text = value,
-            FontSize = 13,
-            Foreground = theme.TextPrimary,
-            TextAlignment = TextAlignment.Right,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        ToolTip.SetTip(valueBlock, value);
-        Grid.SetColumn(valueBlock, 1);
-        grid.Children.Add(valueBlock);
-
-        return new Border
-        {
-            Padding = new Thickness(0, 7),
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            BorderBrush = theme.Separator,
-            Child = grid,
-        };
     }
 }

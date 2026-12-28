@@ -10,9 +10,9 @@ public enum SequentialPasteOrder
 }
 
 /// <summary>Pure FIFO/LIFO queue tracking a multi-copy sequence for Paste Sequentially.</summary>
-public class SequentialPasteQueue<T>
+public sealed class SequentialPasteQueue
 {
-    private readonly List<T> _items = [];
+    private readonly List<ClipboardEntry> _items = [];
 
     public SequentialPasteOrder Order { get; set; }
 
@@ -26,17 +26,17 @@ public class SequentialPasteQueue<T>
     public bool IsEmpty => _items.Count == 0;
 
     /// <summary>Snapshot of queued items in the order they will be dequeued.</summary>
-    public IReadOnlyList<T> Items => Order == SequentialPasteOrder.Fifo
+    public IReadOnlyList<ClipboardEntry> Items => Order == SequentialPasteOrder.Fifo
         ? _items.ToArray()
         : _items.AsEnumerable().Reverse().ToArray();
 
-    public void Enqueue(T item)
+    public void Enqueue(ClipboardEntry item)
     {
         ArgumentNullException.ThrowIfNull(item);
         _items.Add(item);
     }
 
-    public void EnqueueRange(IEnumerable<T> items)
+    public void EnqueueRange(IEnumerable<ClipboardEntry> items)
     {
         ArgumentNullException.ThrowIfNull(items);
         foreach (var item in items)
@@ -45,35 +45,26 @@ public class SequentialPasteQueue<T>
         }
     }
 
-    public T? PeekNext()
+    public ClipboardEntry? PeekNext()
     {
-        if (_items.Count == 0) return default;
+        if (_items.Count == 0) return null;
         return Order == SequentialPasteOrder.Fifo ? _items[0] : _items[^1];
     }
 
-    public T? Dequeue()
+    public ClipboardEntry? Dequeue()
     {
-        if (_items.Count == 0) return default;
+        if (_items.Count == 0) return null;
         var index = Order == SequentialPasteOrder.Fifo ? 0 : _items.Count - 1;
         var item = _items[index];
         _items.RemoveAt(index);
         return item;
     }
 
-    public int RemoveAll(Predicate<T> match)
+    public int RemoveAll(Predicate<ClipboardEntry> match)
     {
         ArgumentNullException.ThrowIfNull(match);
         return _items.RemoveAll(match);
     }
 
     public void Reset() => _items.Clear();
-}
-
-/// <summary>Sequential paste queue specialized for <see cref="ClipboardEntry"/> items.</summary>
-public sealed class SequentialPasteQueue : SequentialPasteQueue<ClipboardEntry>
-{
-    public SequentialPasteQueue(SequentialPasteOrder order = SequentialPasteOrder.Fifo)
-        : base(order)
-    {
-    }
 }

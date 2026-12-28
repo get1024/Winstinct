@@ -2,19 +2,18 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Winstinct.Core.Search;
 using Winstinct.Core.WindowManagement;
+using Winstinct.Native;
 using Winstinct.Palette;
 
 namespace Winstinct.Features.WindowManagement;
 
 /// <summary>
-/// Pure Win32 window inspection and placement controller backing Winstinct's 39 Window Management
+/// Win32 window inspection and placement controller backing Winstinct's Window Management
 /// commands, Window Switcher, multi-window Layouts, and Workspace Rooms.
-/// All P/Invoke declarations are isolated inside this class.
 /// </summary>
 public static class Win32WindowController
 {
     private const int MaxCapturedLayoutSlots = 12;
-    private static readonly nuint WinstinctExtraInfo = 0x53505254; // "SPRT"
 
     private static readonly HashSet<string> ShellWindowClasses = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -61,7 +60,7 @@ public static class Win32WindowController
             var scale = 1.0;
             try
             {
-                if (GetDpiForMonitor(hMonitor, MDT_EFFECTIVE_DPI, out var dpiX, out _) == 0 && dpiX > 0)
+                if (Win32.GetDpiForMonitor(hMonitor, MDT_EFFECTIVE_DPI, out var dpiX, out _) == 0 && dpiX > 0)
                 {
                     scale = dpiX / 96.0;
                 }
@@ -110,7 +109,7 @@ public static class Win32WindowController
         {
             if (hwnd == IntPtr.Zero) return true;
 
-            _ = GetWindowThreadProcessId(hwnd, out var pid);
+            _ = Win32.GetWindowThreadProcessId(hwnd, out var pid);
             if (excludeWinstinct && pid == currentPid)
             {
                 return true;
@@ -130,7 +129,7 @@ public static class Win32WindowController
 
             var isMinimized = IsIconic(hwnd);
             var isCloaked = IsWindowCloaked(hwnd);
-            var exStyle = GetWindowLongPtrCompat(hwnd, GWL_EXSTYLE);
+            var exStyle = Win32.GetWindowLongPtr(hwnd, GWL_EXSTYLE);
             var isToolWindow = ((exStyle & WS_EX_TOOLWINDOW) != 0 && (exStyle & WS_EX_APPWINDOW) == 0)
                 || (exStyle & WS_EX_NOACTIVATE) != 0
                 || IsShellSurface(hwnd);
@@ -216,7 +215,7 @@ public static class Win32WindowController
         // If the target window is minimized, restore it before measuring bounds so DWM frame insets are valid.
         if (IsIconic(targetHwnd))
         {
-            ShowWindow(targetHwnd, SW_RESTORE);
+            Win32.ShowWindow(targetHwnd, SW_RESTORE);
         }
 
         var visibleRect = TryGetVisibleBounds(targetHwnd, out var outerRect);
@@ -258,11 +257,7 @@ public static class Win32WindowController
 
             var currentMonitor = MonitorWorkArea.FindMonitorForWindow(visibleRect, monitors);
             var targetMonitor = FindMonitorById(monitors, result.TargetDisplayId) ?? currentMonitor;
-            var crossDpi = currentMonitor is not null
-                && targetMonitor is not null
-                && Math.Abs(currentMonitor.ScaleFactor - targetMonitor.ScaleFactor) > 0.01;
-
-            ApplyVisibleBounds(targetHwnd, targetVisible, crossDpi);
+            ApplyVisibleBounds(targetHwnd, targetVisible, IsCrossDpi(currentMonitor, targetMonitor));
         }
         else if (command == WindowCommandId.Restore && !result.Restored)
         {
@@ -290,46 +285,7 @@ public static class Win32WindowController
             throw new ArgumentException("Layout name cannot be empty.", nameof(name));
         }
 
-        var monitors = EnumerateMonitors();
-        var primary = monitors.FirstOrDefault(m => m.IsPrimary) ?? monitors.FirstOrDefault();
-        var windows = EnumerateWindows(excludeWinstinct: true)
-            .Where(w => WindowSwitchOrder.IsSwitchable(w) && !w.IsMinimized && !w.Bounds.IsEmpty)
-            .Take(MaxCapturedLayoutSlots)
-            .ToList();
-
-        // Count process occurrences so multi-window apps get a distinguishing title hint.
-        var processCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        foreach (var w in windows)
-        {
-            var key = NormalizeProcessKey(w.ProcessName, w.ExecutablePath);
-            if (!string.IsNullOrEmpty(key))
-            {
-                processCounts[key] = processCounts.GetValueOrDefault(key) + 1;
-            }
-        }
-
-        var slots = new List<WindowLayoutSlot>(windows.Count);
-        foreach (var w in windows)
-        {
-            var monitor = MonitorWorkArea.FindMonitorForWindow(w.Bounds, monitors) ?? primary;
-            if (monitor is null) continue;
-
-            var appKey = NormalizeProcessKey(w.ProcessName, w.ExecutablePath);
-            if (string.IsNullOrEmpty(appKey))
-            {
-                appKey = w.Title.Trim();
-            }
-
-            string? titleHint = null;
-            if (processCounts.GetValueOrDefault(appKey) > 1 && !string.IsNullOrWhiteSpace(w.Title))
-            {
-                var trimmedTitle = w.Title.Trim();
-                titleHint = trimmedTitle.Length > 48 ? trimmedTitle[..48] : trimmedTitle;
-            }
-
-            slots.Add(WindowLayoutEntry.CaptureSlot(w.Bounds, monitor, appKey, titleHint));
-        }
-
+        var (_, slots) = CaptureLiveSlots(includeTitleHints: true);
         var entry = new WindowLayoutEntry(
             Id: string.Empty,
             Name: name.Trim(),
@@ -347,14 +303,60 @@ public static class Win32WindowController
         ArgumentNullException.ThrowIfNull(core);
         ArgumentNullException.ThrowIfNull(existing);
 
-        var captured = CaptureLayout(core, existing.Name);
-        // Replace the newly generated temporary layout with an in-place update of existing.Id.
-        if (!string.Equals(captured.Id, existing.Id, StringComparison.OrdinalIgnoreCase))
+        var (_, slots) = CaptureLiveSlots(includeTitleHints: true);
+        return core.WindowLayouts.SaveLayout(existing with { Slots = slots });
+    }
+
+    internal static (IReadOnlyList<MonitorWorkArea> Monitors, List<WindowLayoutSlot> Slots) CaptureLiveSlots(
+        bool includeTitleHints = true)
+    {
+        var monitors = EnumerateMonitors();
+        var primary = monitors.FirstOrDefault(m => m.IsPrimary) ?? monitors.FirstOrDefault();
+        var windows = EnumerateWindows(excludeWinstinct: true)
+            .Where(w => WindowSwitchOrder.IsSwitchable(w) && !w.IsMinimized && !w.Bounds.IsEmpty)
+            .Take(MaxCapturedLayoutSlots)
+            .ToList();
+
+        Dictionary<string, int>? processCounts = null;
+        if (includeTitleHints)
         {
-            core.WindowLayouts.DeleteLayout(captured.Id);
+            // Count process occurrences so multi-window apps get a distinguishing title hint.
+            processCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var w in windows)
+            {
+                var key = NormalizeProcessKey(w.ProcessName, w.ExecutablePath);
+                if (!string.IsNullOrEmpty(key))
+                {
+                    processCounts[key] = processCounts.GetValueOrDefault(key) + 1;
+                }
+            }
         }
 
-        return core.WindowLayouts.SaveLayout(existing with { Slots = captured.Slots });
+        var slots = new List<WindowLayoutSlot>(windows.Count);
+        foreach (var w in windows)
+        {
+            var monitor = MonitorWorkArea.FindMonitorForWindow(w.Bounds, monitors) ?? primary;
+            if (monitor is null) continue;
+
+            var appKey = NormalizeProcessKey(w.ProcessName, w.ExecutablePath);
+            if (string.IsNullOrEmpty(appKey))
+            {
+                appKey = w.Title.Trim();
+            }
+
+            string? titleHint = null;
+            if (processCounts is not null
+                && processCounts.GetValueOrDefault(appKey) > 1
+                && !string.IsNullOrWhiteSpace(w.Title))
+            {
+                var trimmedTitle = w.Title.Trim();
+                titleHint = trimmedTitle.Length > 48 ? trimmedTitle[..48] : trimmedTitle;
+            }
+
+            slots.Add(WindowLayoutEntry.CaptureSlot(w.Bounds, monitor, appKey, titleHint));
+        }
+
+        return (monitors, slots);
     }
 
     /// <summary>
@@ -408,11 +410,7 @@ public static class Win32WindowController
 
             EnsureNotBorderlessFullscreen(hwnd);
             var targetMonitor = MonitorWorkArea.FindMonitorForWindow(targetRect, monitors);
-            var crossDpi = currentMonitor is not null
-                && targetMonitor is not null
-                && Math.Abs(currentMonitor.ScaleFactor - targetMonitor.ScaleFactor) > 0.01;
-
-            ApplyVisibleBounds(hwnd, targetRect, crossDpi);
+            ApplyVisibleBounds(hwnd, targetRect, IsCrossDpi(currentMonitor, targetMonitor));
             positioned++;
         }
 
@@ -451,7 +449,7 @@ public static class Win32WindowController
 
             if (!record.WasMinimized)
             {
-                ShowWindow(hwnd, SW_RESTORE);
+                Win32.ShowWindow(hwnd, SW_RESTORE);
                 if (!record.PreviousBounds.IsEmpty)
                 {
                     ApplyVisibleBounds(hwnd, record.PreviousBounds, crossDpi: false);
@@ -497,22 +495,22 @@ public static class Win32WindowController
 
         if (IsIconic(hwnd))
         {
-            ShowWindow(hwnd, SW_RESTORE);
+            Win32.ShowWindow(hwnd, SW_RESTORE);
         }
 
-        AllowSetForegroundWindow(ASFW_ANY);
+        Win32.AllowSetForegroundWindow(ASFW_ANY);
         BringWindowToTop(hwnd);
-        if (SetForegroundWindow(hwnd))
+        if (Win32.SetForegroundWindow(hwnd))
         {
             return true;
         }
 
         // Fallback via temporary AttachThreadInput when Windows foreground lock resists focus transfer.
-        var fg = GetForegroundWindow();
+        var fg = Win32.GetForegroundWindow();
         if (fg != IntPtr.Zero && fg != hwnd)
         {
-            var fgThread = GetWindowThreadProcessId(fg, out _);
-            var targetThread = GetWindowThreadProcessId(hwnd, out _);
+            var fgThread = Win32.GetWindowThreadProcessId(fg, out _);
+            var targetThread = Win32.GetWindowThreadProcessId(hwnd, out _);
             var currentThread = GetCurrentThreadId();
 
             var attachedFg = fgThread != 0 && fgThread != currentThread && AttachThreadInput(currentThread, fgThread, true);
@@ -521,7 +519,7 @@ public static class Win32WindowController
             try
             {
                 BringWindowToTop(hwnd);
-                SetForegroundWindow(hwnd);
+                Win32.SetForegroundWindow(hwnd);
             }
             finally
             {
@@ -530,7 +528,7 @@ public static class Win32WindowController
             }
         }
 
-        return GetForegroundWindow() == hwnd;
+        return Win32.GetForegroundWindow() == hwnd;
     }
 
     /// <summary>Minimizes the window identified by <paramref name="handle"/>.</summary>
@@ -538,7 +536,7 @@ public static class Win32WindowController
     {
         var hwnd = new IntPtr(handle);
         if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return false;
-        return ShowWindow(hwnd, SW_MINIMIZE);
+        return Win32.ShowWindow(hwnd, SW_MINIMIZE);
     }
 
     /// <summary>Requests graceful closure of the window identified by <paramref name="handle"/> via <c>WM_CLOSE</c>.</summary>
@@ -546,7 +544,7 @@ public static class Win32WindowController
     {
         var hwnd = new IntPtr(handle);
         if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return false;
-        return PostMessageW(hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+        return Win32.PostMessage(hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
     }
 
     // ==================== Internal Helpers ====================
@@ -646,7 +644,7 @@ public static class Win32WindowController
                 if (!IsWindow(hwnd)) continue;
                 if (IsIconic(hwnd))
                 {
-                    ShowWindow(hwnd, SW_RESTORE);
+                    Win32.ShowWindow(hwnd, SW_RESTORE);
                 }
                 arrangedCount++;
             }
@@ -668,9 +666,7 @@ public static class Win32WindowController
                 }
 
                 EnsureNotBorderlessFullscreen(hwnd);
-                var crossDpi = currentMonitor is not null
-                    && Math.Abs(currentMonitor.ScaleFactor - targetMonitor.ScaleFactor) > 0.01;
-                ApplyVisibleBounds(hwnd, rects[i], crossDpi);
+                ApplyVisibleBounds(hwnd, rects[i], IsCrossDpi(currentMonitor, targetMonitor));
                 arrangedCount++;
             }
         }
@@ -692,7 +688,7 @@ public static class Win32WindowController
             {
                 return false;
             }
-            _ = GetWindowThreadProcessId(hwnd, out var pid);
+            _ = Win32.GetWindowThreadProcessId(hwnd, out var pid);
             if (pid == currentPid) return false;
             if (IsShellSurface(hwnd)) return false;
             return true;
@@ -701,7 +697,7 @@ public static class Win32WindowController
         // When invoked via a global hotkey while the palette is hidden, target the live foreground window first.
         if (host is null)
         {
-            var fg = GetForegroundWindow();
+            var fg = Win32.GetForegroundWindow();
             if (IsValidTarget(fg))
             {
                 return fg;
@@ -727,7 +723,7 @@ public static class Win32WindowController
     {
         if (IsIconic(hwnd) || IsZoomed(hwnd))
         {
-            ShowWindow(hwnd, SW_RESTORE);
+            Win32.ShowWindow(hwnd, SW_RESTORE);
         }
 
         var currentVisible = TryGetVisibleBounds(hwnd, out var currentOuter);
@@ -735,14 +731,8 @@ public static class Win32WindowController
             ? targetVisible
             : DwmBorderCompensation.ToWindowBounds(targetVisible, currentOuter, currentVisible);
 
-        SetWindowPos(
-            hwnd,
-            IntPtr.Zero,
-            outerTarget.Left,
-            outerTarget.Top,
-            Math.Max(1, outerTarget.Width),
-            Math.Max(1, outerTarget.Height),
-            SWP_NOZORDER | SWP_NOACTIVATE);
+        const uint moveFlags = Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE;
+        SetWindowBounds(hwnd, outerTarget, moveFlags);
 
         // On mixed-DPI monitor hops, re-measure DWM frame borders at the destination DPI for exact alignment.
         if (crossDpi)
@@ -751,17 +741,23 @@ public static class Win32WindowController
             if (!afterOuter.IsEmpty && !afterVisible.IsEmpty && !afterVisible.NearlyEquals(targetVisible, 2))
             {
                 var refinedOuter = DwmBorderCompensation.ToWindowBounds(targetVisible, afterOuter, afterVisible);
-                SetWindowPos(
-                    hwnd,
-                    IntPtr.Zero,
-                    refinedOuter.Left,
-                    refinedOuter.Top,
-                    Math.Max(1, refinedOuter.Width),
-                    Math.Max(1, refinedOuter.Height),
-                    SWP_NOZORDER | SWP_NOACTIVATE);
+                SetWindowBounds(hwnd, refinedOuter, moveFlags);
             }
         }
     }
+
+    private static void SetWindowBounds(IntPtr hwnd, WindowRect rect, uint flags) =>
+        Win32.SetWindowPos(
+            hwnd,
+            IntPtr.Zero,
+            rect.Left,
+            rect.Top,
+            Math.Max(1, rect.Width),
+            Math.Max(1, rect.Height),
+            flags);
+
+    private static bool IsCrossDpi(MonitorWorkArea? from, MonitorWorkArea? to) =>
+        from is not null && to is not null && Math.Abs(from.ScaleFactor - to.ScaleFactor) > 0.01;
 
     private static bool ToggleBorderlessFullscreen(
         IntPtr hwnd,
@@ -778,27 +774,21 @@ public static class Win32WindowController
             }
         }
 
+        const uint frameFlags = Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE | SWP_FRAMECHANGED;
         if (existing is not null)
         {
-            SetWindowLongPtrCompat(hwnd, GWL_STYLE, existing.Style);
-            SetWindowLongPtrCompat(hwnd, GWL_EXSTYLE, existing.ExStyle);
-            SetWindowPos(
-                hwnd,
-                IntPtr.Zero,
-                existing.OuterBounds.Left,
-                existing.OuterBounds.Top,
-                Math.Max(1, existing.OuterBounds.Width),
-                Math.Max(1, existing.OuterBounds.Height),
-                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            Win32.SetWindowLongPtr(hwnd, GWL_STYLE, existing.Style);
+            Win32.SetWindowLongPtr(hwnd, GWL_EXSTYLE, existing.ExStyle);
+            SetWindowBounds(hwnd, existing.OuterBounds, frameFlags);
             if (existing.WasMaximized)
             {
-                ShowWindow(hwnd, SW_MAXIMIZE);
+                Win32.ShowWindow(hwnd, SW_MAXIMIZE);
             }
             return false;
         }
 
-        var style = GetWindowLongPtrCompat(hwnd, GWL_STYLE);
-        var exStyle = GetWindowLongPtrCompat(hwnd, GWL_EXSTYLE);
+        var style = Win32.GetWindowLongPtr(hwnd, GWL_STYLE);
+        var exStyle = Win32.GetWindowLongPtr(hwnd, GWL_EXSTYLE);
         var wasMaximized = IsZoomed(hwnd);
         var outerBounds = wasMaximized ? TryGetNormalPlacementBounds(hwnd) : GetOuterRect(hwnd);
         if (outerBounds.IsEmpty)
@@ -818,24 +808,15 @@ public static class Win32WindowController
 
         if (wasMaximized || IsIconic(hwnd))
         {
-            ShowWindow(hwnd, SW_RESTORE);
+            Win32.ShowWindow(hwnd, SW_RESTORE);
         }
 
         const long stripStyle = WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU;
         const long stripExStyle = WS_EX_DLGMODALFRAME | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE;
 
-        SetWindowLongPtrCompat(hwnd, GWL_STYLE, (nint)((long)style & ~stripStyle));
-        SetWindowLongPtrCompat(hwnd, GWL_EXSTYLE, (nint)((long)exStyle & ~stripExStyle));
-
-        var mb = monitor.MonitorBounds;
-        SetWindowPos(
-            hwnd,
-            IntPtr.Zero,
-            mb.Left,
-            mb.Top,
-            Math.Max(1, mb.Width),
-            Math.Max(1, mb.Height),
-            SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        Win32.SetWindowLongPtr(hwnd, GWL_STYLE, (nint)((long)style & ~stripStyle));
+        Win32.SetWindowLongPtr(hwnd, GWL_EXSTYLE, (nint)((long)exStyle & ~stripExStyle));
+        SetWindowBounds(hwnd, monitor.MonitorBounds, frameFlags);
 
         return true;
     }
@@ -853,16 +834,16 @@ public static class Win32WindowController
 
         if (existing is null) return;
 
-        SetWindowLongPtrCompat(hwnd, GWL_STYLE, existing.Style);
-        SetWindowLongPtrCompat(hwnd, GWL_EXSTYLE, existing.ExStyle);
-        SetWindowPos(
+        Win32.SetWindowLongPtr(hwnd, GWL_STYLE, existing.Style);
+        Win32.SetWindowLongPtr(hwnd, GWL_EXSTYLE, existing.ExStyle);
+        Win32.SetWindowPos(
             hwnd,
             IntPtr.Zero,
             0,
             0,
             0,
             0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
 
     private static void SendVirtualDesktopSwitch(int delta, bool delayForDismiss)
@@ -872,7 +853,7 @@ public static class Win32WindowController
 
         void Dispatch()
         {
-            var inputs = new List<INPUT>(12);
+            var inputs = new List<Win32.INPUT>(12);
 
             // Release any stray held modifiers from a triggering hotkey chord so Win+Ctrl+Arrow registers cleanly.
             ReleaseIfHeld(inputs, VK_LMENU, extended: false);
@@ -888,7 +869,7 @@ public static class Win32WindowController
             inputs.Add(KeyInput(VK_LWIN, keyUp: true, extended: true));
 
             var arr = inputs.ToArray();
-            _ = SendInput((uint)arr.Length, arr, Marshal.SizeOf<INPUT>());
+            _ = Win32.SendInput((uint)arr.Length, arr, Marshal.SizeOf<Win32.INPUT>());
         }
 
         if (delayForDismiss)
@@ -963,15 +944,17 @@ public static class Win32WindowController
         return string.Equals(key, targetApp, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string NormalizeProcessKey(string? processName, string? executablePath)
+    internal static string NormalizeProcessKey(string? processName, string? executablePath)
     {
         if (!string.IsNullOrWhiteSpace(processName))
         {
-            return EntryNaming.StrippingExecutableExtension(processName.Trim());
+            var clean = EntryNaming.StrippingExecutableExtension(processName.Trim());
+            if (clean.Length > 0) return clean;
         }
         if (!string.IsNullOrWhiteSpace(executablePath))
         {
-            return EntryNaming.StrippingExecutableExtension(Path.GetFileName(executablePath.Trim()));
+            var stem = EntryNaming.StrippingExecutableExtension(Path.GetFileName(executablePath.Trim()));
+            if (stem.Length > 0) return stem;
         }
         return string.Empty;
     }
@@ -982,8 +965,9 @@ public static class Win32WindowController
         return monitors.FirstOrDefault(m => string.Equals(m.DisplayId, displayId, StringComparison.OrdinalIgnoreCase));
     }
 
-    private static string FormatDisplayName(string displayId, int fallbackIndex)
+    internal static string FormatDisplayName(string? displayId, int fallbackIndex)
     {
+        if (string.IsNullOrWhiteSpace(displayId)) return $"Display {fallbackIndex}";
         var clean = displayId.StartsWith(@"\\.\", StringComparison.Ordinal)
             ? displayId[4..]
             : displayId;
@@ -991,12 +975,12 @@ public static class Win32WindowController
     }
 
     private static WindowRect GetOuterRect(IntPtr hwnd) =>
-        GetWindowRect(hwnd, out var r) ? ToWindowRect(r) : WindowRect.Empty;
+        Win32.GetWindowRect(hwnd, out var r) ? ToWindowRect(r) : WindowRect.Empty;
 
     private static WindowRect TryGetVisibleBounds(IntPtr hwnd, out WindowRect outerRect)
     {
         outerRect = GetOuterRect(hwnd);
-        if (DwmGetWindowAttributeRect(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out var ext, Marshal.SizeOf<RECT>()) == 0)
+        if (Win32.DwmGetWindowAttribute(hwnd, Win32.DWMWA_EXTENDED_FRAME_BOUNDS, out var ext, Marshal.SizeOf<Win32.RECT>()) == 0)
         {
             var visible = ToWindowRect(ext);
             if (!visible.IsEmpty)
@@ -1068,7 +1052,7 @@ public static class Win32WindowController
             }
             finally
             {
-                CloseHandle(hProc);
+                Win32.CloseHandle(hProc);
             }
         }
 
@@ -1100,7 +1084,7 @@ public static class Win32WindowController
         uint foundPid = 0;
         EnumWindowsProc childProc = (childHwnd, lParam) =>
         {
-            _ = GetWindowThreadProcessId(childHwnd, out var childPid);
+            _ = Win32.GetWindowThreadProcessId(childHwnd, out var childPid);
             if (childPid != 0 && childPid != hostPid)
             {
                 foundPid = childPid;
@@ -1114,9 +1098,9 @@ public static class Win32WindowController
         return foundPid;
     }
 
-    private static WindowRect ToWindowRect(RECT r) => new(r.Left, r.Top, r.Right, r.Bottom);
+    private static WindowRect ToWindowRect(Win32.RECT r) => new(r.Left, r.Top, r.Right, r.Bottom);
 
-    private static void ReleaseIfHeld(List<INPUT> inputs, ushort vk, bool extended)
+    private static void ReleaseIfHeld(List<Win32.INPUT> inputs, ushort vk, bool extended)
     {
         if ((GetAsyncKeyState(vk) & 0x8000) != 0)
         {
@@ -1124,40 +1108,33 @@ public static class Win32WindowController
         }
     }
 
-    private static INPUT KeyInput(ushort vk, bool keyUp, bool extended)
+    private static Win32.INPUT KeyInput(ushort vk, bool keyUp, bool extended)
     {
         var flags = 0u;
         if (extended) flags |= KEYEVENTF_EXTENDEDKEY;
-        if (keyUp) flags |= KEYEVENTF_KEYUP;
+        if (keyUp) flags |= Win32.KEYEVENTF_KEYUP;
 
-        return new INPUT
+        return new Win32.INPUT
         {
-            type = INPUT_KEYBOARD,
-            u = new InputUnion
+            type = Win32.INPUT_KEYBOARD,
+            u = new Win32.INPUTUNION
             {
-                ki = new KEYBDINPUT
+                ki = new Win32.KEYBDINPUT
                 {
                     wVk = vk,
                     wScan = (ushort)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC),
                     dwFlags = flags,
                     time = 0,
-                    dwExtraInfo = WinstinctExtraInfo,
+                    dwExtraInfo = Win32.WinstinctExtraInfo,
                 },
             },
         };
     }
 
-    private static nint GetWindowLongPtrCompat(IntPtr hwnd, int index) =>
-        IntPtr.Size == 8 ? GetWindowLongPtrW(hwnd, index) : GetWindowLongW(hwnd, index);
-
-    private static nint SetWindowLongPtrCompat(IntPtr hwnd, int index, nint newLong) =>
-        IntPtr.Size == 8 ? SetWindowLongPtrW(hwnd, index, newLong) : SetWindowLongW(hwnd, index, (int)newLong);
-
-    // ==================== Isolated Win32 P/Invokes ====================
+    // ==================== Win32 P/Invokes (feature-specific) ====================
 
     private const uint MONITORINFOF_PRIMARY = 0x00000001;
     private const int MDT_EFFECTIVE_DPI = 0;
-    private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
     private const int DWMWA_CLOAKED = 14;
     private const int GWL_STYLE = -16;
     private const int GWL_EXSTYLE = -20;
@@ -1179,19 +1156,13 @@ public static class Win32WindowController
     private const int SW_MINIMIZE = 6;
     private const int SW_RESTORE = 9;
 
-    private const uint SWP_NOSIZE = 0x0001;
-    private const uint SWP_NOMOVE = 0x0002;
-    private const uint SWP_NOZORDER = 0x0004;
-    private const uint SWP_NOACTIVATE = 0x0010;
     private const uint SWP_FRAMECHANGED = 0x0020;
 
     private const uint WM_CLOSE = 0x0010;
     private const int ASFW_ANY = -1;
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
-    private const uint INPUT_KEYBOARD = 1;
     private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
-    private const uint KEYEVENTF_KEYUP = 0x0002;
     private const uint MAPVK_VK_TO_VSC = 0;
 
     private const ushort VK_LEFT = 0x25;
@@ -1206,28 +1177,12 @@ public static class Win32WindowController
     private delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, IntPtr lprcMonitor, IntPtr dwData);
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct RECT
-    {
-        public int Left;
-        public int Top;
-        public int Right;
-        public int Bottom;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct POINT
-    {
-        public int X;
-        public int Y;
-    }
-
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct MONITORINFOEX
     {
         public int cbSize;
-        public RECT rcMonitor;
-        public RECT rcWork;
+        public Win32.RECT rcMonitor;
+        public Win32.RECT rcWork;
         public uint dwFlags;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
         public string szDevice;
@@ -1239,53 +1194,9 @@ public static class Win32WindowController
         public int length;
         public int flags;
         public int showCmd;
-        public POINT ptMinPosition;
-        public POINT ptMaxPosition;
-        public RECT rcNormalPosition;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct INPUT
-    {
-        public uint type;
-        public InputUnion u;
-    }
-
-    [StructLayout(LayoutKind.Explicit)]
-    private struct InputUnion
-    {
-        [FieldOffset(0)] public MOUSEINPUT mi;
-        [FieldOffset(0)] public KEYBDINPUT ki;
-        [FieldOffset(0)] public HARDWAREINPUT hi;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MOUSEINPUT
-    {
-        public int dx;
-        public int dy;
-        public uint mouseData;
-        public uint dwFlags;
-        public uint time;
-        public nuint dwExtraInfo;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct KEYBDINPUT
-    {
-        public ushort wVk;
-        public ushort wScan;
-        public uint dwFlags;
-        public uint time;
-        public nuint dwExtraInfo;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct HARDWAREINPUT
-    {
-        public uint uMsg;
-        public ushort wParamL;
-        public ushort wParamH;
+        public Win32.POINT ptMinPosition;
+        public Win32.POINT ptMaxPosition;
+        public Win32.RECT rcNormalPosition;
     }
 
     [DllImport("user32.dll")]
@@ -1295,9 +1206,6 @@ public static class Win32WindowController
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFOEX lpmi);
-
-    [DllImport("shcore.dll")]
-    private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -1325,26 +1233,7 @@ public static class Win32WindowController
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetWindowPlacement(IntPtr hWnd, ref WINDOWPLACEMENT lpwndpl);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetForegroundWindow();
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetForegroundWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -1352,14 +1241,7 @@ public static class Win32WindowController
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool AllowSetForegroundWindow(int dwProcessId);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, [MarshalAs(UnmanagedType.Bool)] bool fAttach);
-
-    [DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
     [DllImport("kernel32.dll")]
     private static extern uint GetCurrentThreadId();
@@ -1373,25 +1255,6 @@ public static class Win32WindowController
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassNameW(IntPtr hWnd, [Out] char[] lpClassName, int nMaxCount);
 
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
-    private static extern nint GetWindowLongPtrW(IntPtr hWnd, int nIndex);
-
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
-    private static extern int GetWindowLongW(IntPtr hWnd, int nIndex);
-
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
-    private static extern nint SetWindowLongPtrW(IntPtr hWnd, int nIndex, nint dwNewLong);
-
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongW")]
-    private static extern int SetWindowLongW(IntPtr hWnd, int nIndex, int dwNewLong);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool PostMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
-    private static extern int DwmGetWindowAttributeRect(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
-
     [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
     private static extern int DwmGetWindowAttributeInt(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
 
@@ -1401,13 +1264,6 @@ public static class Win32WindowController
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool QueryFullProcessImageNameW(IntPtr hProcess, uint dwFlags, [Out] char[] lpExeName, ref uint lpdwSize);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CloseHandle(IntPtr hObject);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern uint SendInput(uint nInputs, [In] INPUT[] pInputs, int cbSize);
 
     [DllImport("user32.dll")]
     private static extern uint MapVirtualKeyW(uint uCode, uint uMapType);

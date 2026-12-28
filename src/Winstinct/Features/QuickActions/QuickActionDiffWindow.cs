@@ -7,7 +7,6 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Winstinct.Core.AI;
@@ -17,22 +16,17 @@ using Winstinct.Features.AI;
 using Winstinct.Launcher;
 using Winstinct.Services;
 using Winstinct.UI;
-using Path = System.IO.Path;
 
 namespace Winstinct.Features.QuickActions;
 
 /// <summary>
-/// Floating Avalonia 12 Liquid Glass Quick Actions Diff / Replace Panel (620×440, Topmost,
-/// Dark/Light synced). Runs the chosen <see cref="QuickActionEntry"/> through
-/// <see cref="QuickActionPromptBuilder"/> and <see cref="AIStreamingClient"/>, computes a lossless
-/// word diff via <see cref="TextDiffEngine.Compute"/>, renders color-coded inline additions and
-/// strikethrough removals with <c>+N / -M words</c> summary stats, and offers Replace Selection,
-/// Copy Result, Regenerate, and Close actions.
+/// Floating Quick Actions Diff / Replace Panel (620×440, Topmost, Dark/Light synced).
+/// Runs the chosen <see cref="QuickActionEntry"/> through <see cref="QuickActionPromptBuilder"/>
+/// and <see cref="AIStreamingClient"/>, computes a lossless word diff via <see cref="TextDiffEngine.Compute"/>,
+/// and offers Replace Selection, Copy Result, Regenerate, and Close actions.
 /// </summary>
 public sealed class QuickActionDiffWindow : Window
 {
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
-
     private readonly AppCore _core;
     private readonly QuickActionEntry _action;
     private readonly string _originalText;
@@ -44,7 +38,6 @@ public sealed class QuickActionDiffWindow : Window
     private readonly Grid _titleBar;
     private readonly TextBlock _windowTitleText;
     private readonly Border _topHairline;
-    private readonly Grid _headerBar;
     private readonly TextBlock _actionTitleText;
     private readonly TextBlock _modelText;
     private readonly Border _statsPill;
@@ -53,7 +46,6 @@ public sealed class QuickActionDiffWindow : Window
     private readonly TextBlock _modeToggleText;
     private readonly Rectangle _headerDivider;
     private readonly Border _diffCard;
-    private readonly ScrollViewer _diffScroller;
     private readonly StackPanel _diffStack;
     private readonly Rectangle _footerDivider;
     private readonly TextBlock _statusText;
@@ -93,7 +85,7 @@ public sealed class QuickActionDiffWindow : Window
 
         (_provider, _model) = AIStreamingClient.ResolveProviderAndModel(core, modelOverride: action.ModelOverride);
 
-        var displayName = DisplayActionName(action);
+        var displayName = QuickActionsFeature.DisplayName(action);
         Title = $"{displayName} — Winstinct Quick Actions";
         Width = 620;
         Height = 440;
@@ -105,8 +97,7 @@ public sealed class QuickActionDiffWindow : Window
         Background = Brushes.Transparent;
         Topmost = true;
 
-        var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Winstinct.ico");
-        if (File.Exists(icoPath)) Icon = new WindowIcon(icoPath);
+        SubWindowChrome.ApplyWindowIcon(this);
 
         _renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(55) };
         _renderTimer.Tick += (_, _) =>
@@ -165,19 +156,19 @@ public sealed class QuickActionDiffWindow : Window
         _windowRoot.Children.Add(_titleBar);
 
         // 1. Header Bar
-        _headerBar = new Grid
+        var headerBar = new Grid
         {
             Margin = new Thickness(16, 2, 16, 10),
             ColumnSpacing = 10,
         };
-        _headerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Tile
-        _headerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // Title + Model
-        _headerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Stats Pill
-        _headerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // View Toggle
+        headerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Tile
+        headerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // Title + Model
+        headerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Stats Pill
+        headerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // View Toggle
 
         var tile = new IconTile { Width = 32, Height = 32, CornerRadius = new CornerRadius(8) };
         tile.Bind(string.IsNullOrWhiteSpace(action.Glyph) ? "\uE945" : action.Glyph, QuickActionsFeature.ResolveTint(action));
-        _headerBar.Children.Add(tile);
+        headerBar.Children.Add(tile);
 
         var titleStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
         _actionTitleText = new TextBlock
@@ -196,7 +187,7 @@ public sealed class QuickActionDiffWindow : Window
         titleStack.Children.Add(_actionTitleText);
         titleStack.Children.Add(_modelText);
         Grid.SetColumn(titleStack, 1);
-        _headerBar.Children.Add(titleStack);
+        headerBar.Children.Add(titleStack);
 
         _statsText = new TextBlock
         {
@@ -213,7 +204,7 @@ public sealed class QuickActionDiffWindow : Window
             Child = _statsText,
         };
         Grid.SetColumn(_statsPill, 2);
-        _headerBar.Children.Add(_statsPill);
+        headerBar.Children.Add(_statsPill);
 
         _modeToggleText = new TextBlock
         {
@@ -234,10 +225,10 @@ public sealed class QuickActionDiffWindow : Window
         };
         ToolTip.SetTip(_modeToggleButton, L.T("Toggle Inline Diff / Clean Result", "切换 内联对比 / 纯净结果"));
         Grid.SetColumn(_modeToggleButton, 3);
-        _headerBar.Children.Add(_modeToggleButton);
+        headerBar.Children.Add(_modeToggleButton);
 
-        Grid.SetRow(_headerBar, 1);
-        _windowRoot.Children.Add(_headerBar);
+        Grid.SetRow(headerBar, 1);
+        _windowRoot.Children.Add(headerBar);
 
         _headerDivider = new Rectangle { Height = 1 };
         Grid.SetRow(_headerDivider, 2);
@@ -245,7 +236,7 @@ public sealed class QuickActionDiffWindow : Window
 
         // 3. Diff / Result Card
         _diffStack = new StackPanel { Spacing = 10 };
-        _diffScroller = new ScrollViewer
+        var diffScroller = new ScrollViewer
         {
             Padding = new Thickness(14, 12),
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
@@ -258,7 +249,7 @@ public sealed class QuickActionDiffWindow : Window
             CornerRadius = new CornerRadius(12),
             BorderThickness = new Thickness(1),
             ClipToBounds = true,
-            Child = _diffScroller,
+            Child = diffScroller,
         };
         Grid.SetRow(_diffCard, 3);
         _windowRoot.Children.Add(_diffCard);
@@ -310,7 +301,7 @@ public sealed class QuickActionDiffWindow : Window
 
         WireEvents();
         SyncRequestedThemeFromSettings();
-        _theme = ResolveTheme();
+        _theme = SubWindowChrome.ResolveWindowTheme(this);
         ApplyTheme();
 
         if (autoRun && string.IsNullOrWhiteSpace(initialError))
@@ -325,10 +316,9 @@ public sealed class QuickActionDiffWindow : Window
     }
 
     /// <summary>Renders an off-activation verification PNG of the Quick Actions Diff Panel without network calls.</summary>
-    public static async Task RenderPreviewPngAsync(AppCore core, string path, bool isDark)
+    public static Task RenderPreviewPngAsync(AppCore core, string path, bool isDark)
     {
         ArgumentNullException.ThrowIfNull(core);
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
 
         var sampleAction = core.QuickActions.Find("builtin-fix-grammar") ?? QuickActionStore.BuiltInDefaults()[0];
         const string sampleOriginal = "Winstinct make windows launcher workflows alot faster and more consistant across every monitor.";
@@ -339,7 +329,6 @@ public sealed class QuickActionDiffWindow : Window
             ShowActivated = false,
             ShowInTaskbar = false,
             Topmost = false,
-            RequestedThemeVariant = isDark ? ThemeVariant.Dark : ThemeVariant.Light,
         };
 
         win._isPreviewOnlySample = true;
@@ -353,29 +342,7 @@ public sealed class QuickActionDiffWindow : Window
         win.RenderDiffStage();
         win.UpdateButtonStates();
 
-        try
-        {
-            win.Show();
-            await Task.Delay(300);
-            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
-
-            var scale = win.RenderScaling > 0 ? win.RenderScaling : 1.0;
-            var root = win._windowRoot;
-            var dipW = root.Bounds.Width > 0 ? root.Bounds.Width : win.Width;
-            var dipH = root.Bounds.Height > 0 ? root.Bounds.Height : win.Height;
-            var pxW = Math.Max(1, (int)Math.Round(dipW * scale));
-            var pxH = Math.Max(1, (int)Math.Round(dipH * scale));
-
-            using var rtb = new RenderTargetBitmap(new PixelSize(pxW, pxH), new Vector(96 * scale, 96 * scale));
-            rtb.Render(root);
-
-            using var stream = File.Create(path);
-            rtb.Save(stream, new PngBitmapEncoderOptions());
-        }
-        finally
-        {
-            win.Close();
-        }
+        return SubWindowChrome.CapturePreviewPngAsync(win, win._windowRoot, path, settleDelayMs: 300);
     }
 
     private void WireEvents()
@@ -392,7 +359,7 @@ public sealed class QuickActionDiffWindow : Window
         ActualThemeVariantChanged += (_, _) =>
         {
             if (_syncingTheme) return;
-            _theme = ResolveTheme();
+            _theme = SubWindowChrome.ResolveWindowTheme(this);
             ApplyTheme();
             RenderDiffStage();
         };
@@ -429,7 +396,7 @@ public sealed class QuickActionDiffWindow : Window
         {
             if (!IsOpen) return;
             SyncRequestedThemeFromSettings();
-            _theme = ResolveTheme();
+            _theme = SubWindowChrome.ResolveWindowTheme(this);
             ApplyTheme();
             RenderDiffStage();
         });
@@ -463,6 +430,11 @@ public sealed class QuickActionDiffWindow : Window
 
         if (e.KeyModifiers == KeyModifiers.Control && e.Key == Key.C)
         {
+            if (FocusManager?.GetFocusedElement() is SelectableTextBlock stb
+                && !string.IsNullOrEmpty(stb.SelectedText))
+            {
+                return;
+            }
             e.Handled = true;
             CopyResult();
         }
@@ -490,30 +462,7 @@ public sealed class QuickActionDiffWindow : Window
         RenderDiffStage();
         _renderTimer.Start();
 
-        var (systemPrompt, userMessage) = QuickActionPromptBuilder.Build(
-            _action,
-            _originalText,
-            _core.Settings.AI.TranslateTargetLanguage);
-
-        var request = new AIStreamRequest(
-            Provider: _provider,
-            Model: _model,
-            Messages:
-            [
-                new AIChatMessage(
-                    Id: Guid.NewGuid().ToString("N"),
-                    Role: AIRole.User,
-                    Content: userMessage,
-                    ThinkingContent: null,
-                    Citations: [],
-                    SuggestedReplies: [],
-                    Model: _model,
-                    TokensIn: 0,
-                    TokensOut: 0,
-                    CreatedAtUtc: DateTimeOffset.UtcNow),
-            ],
-            SystemPrompt: systemPrompt,
-            Temperature: 0.3);
+        var request = QuickActionsFeature.BuildStreamRequest(_core, _action, _originalText, _provider, _model);
 
         _ = Task.Run(() => RunStreamAsync(request, cts));
     }
@@ -563,6 +512,7 @@ public sealed class QuickActionDiffWindow : Window
         }
         finally
         {
+            cts.Dispose();
             Dispatcher.UIThread.Post(() =>
             {
                 if (!IsOpen || !ReferenceEquals(_streamCts, cts)) return;
@@ -570,20 +520,8 @@ public sealed class QuickActionDiffWindow : Window
                 _isStreaming = false;
                 _dirty = false;
                 _streamCts = null;
-                try { cts.Dispose(); } catch { /* ignored */ }
 
-                if (_tokensIn > 0 || _tokensOut > 0)
-                {
-                    try
-                    {
-                        var cost = AIStreamingClient.EstimateCostUsd(_provider.Kind, _model, _tokensIn, _tokensOut);
-                        _core.AIChats.RecordUsage(_provider.Id, _model, _tokensIn, _tokensOut, cost);
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Write($"QuickActionDiffWindow RecordUsage failed: {ex.Message}");
-                    }
-                }
+                AIStreamingClient.TryRecordUsage(_core, _provider, _model, _tokensIn, _tokensOut, "QuickActionDiffWindow");
 
                 RenderDiffStage();
                 UpdateButtonStates();
@@ -598,17 +536,7 @@ public sealed class QuickActionDiffWindow : Window
 
         CancelStreamCore();
         Close();
-
-        if (_core.PasteText is { } paste)
-        {
-            paste(result);
-            _core.ShowHud?.Invoke(_action.Glyph, DisplayActionName(_action), L.T("Replaced selection", "已替换选中文本"));
-        }
-        else
-        {
-            FileEffects.CopyText(result);
-            _core.ShowHud?.Invoke(_action.Glyph, DisplayActionName(_action), L.T("Copied result to clipboard", "结果已复制到剪贴板"));
-        }
+        QuickActionsFeature.ApplyResultText(_core, _action, result);
     }
 
     private void CopyResult()
@@ -635,16 +563,22 @@ public sealed class QuickActionDiffWindow : Window
         var resultText = _resultBuilder.ToString();
         if (!string.IsNullOrWhiteSpace(_errorMessage))
         {
-            _diffStack.Children.Add(BuildErrorBanner(_errorMessage));
+            _diffStack.Children.Add(AIMarkdownView.BuildErrorBanner(
+                _errorMessage,
+                _theme,
+                () => _core.OpenSettings("ai-mcp"),
+                verticalPadding: 10,
+                lineHeight: 18.5));
             UpdateStatsPill(null);
             return;
         }
 
         if (_isStreaming && resultText.Length == 0)
         {
+            var actionName = QuickActionsFeature.DisplayName(_action);
             _diffStack.Children.Add(new TextBlock
             {
-                Text = L.T($"Running “{DisplayActionName(_action)}” via {_provider.Name}…", $"正在通过 {_provider.Name} 执行「{DisplayActionName(_action)}」…"),
+                Text = L.T($"Running “{actionName}” via {_provider.Name}…", $"正在通过 {_provider.Name} 执行「{actionName}」…"),
                 FontSize = 13,
                 Foreground = _theme.TextSecondary,
             });
@@ -733,50 +667,6 @@ public sealed class QuickActionDiffWindow : Window
         _diffStack.Children.Add(tb);
     }
 
-    private Border BuildErrorBanner(string error)
-    {
-        var openSettingsBtn = new Button
-        {
-            Content = L.T("Open Settings -> AI & MCP", "打开设置 -> AI 与 MCP"),
-            FontSize = 11.5,
-            FontWeight = FontWeight.SemiBold,
-            Foreground = _theme.TextPrimary,
-            Background = _theme.ControlSurface,
-            BorderBrush = _theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(7),
-            Padding = new Thickness(10, 4),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Cursor = new Cursor(StandardCursorType.Hand),
-        };
-        openSettingsBtn.Click += (_, _) => _core.OpenSettings("ai-mcp");
-
-        return new Border
-        {
-            CornerRadius = new CornerRadius(10),
-            Background = new SolidColorBrush(_theme.IsDark ? Color.FromArgb(44, 255, 69, 58) : Color.FromArgb(26, 255, 69, 58)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(135, 255, 69, 58)),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 10),
-            Child = new StackPanel
-            {
-                Spacing = 8,
-                Children =
-                {
-                    new SelectableTextBlock
-                    {
-                        Text = error,
-                        FontSize = 12.5,
-                        LineHeight = 18.5,
-                        Foreground = _theme.Destructive,
-                        TextWrapping = TextWrapping.Wrap,
-                    },
-                    openSettingsBtn,
-                },
-            },
-        };
-    }
-
     private void UpdateStatsPill(DiffSummary? summary)
     {
         Color accent;
@@ -831,8 +721,8 @@ public sealed class QuickActionDiffWindow : Window
         var cts = _streamCts;
         _streamCts = null;
         if (cts is null) return;
+        // Dispose happens in RunStreamAsync's finally once the worker exits.
         try { cts.Cancel(); } catch { /* ignored */ }
-        try { cts.Dispose(); } catch { /* ignored */ }
     }
 
     private void SyncRequestedThemeFromSettings()
@@ -840,12 +730,7 @@ public sealed class QuickActionDiffWindow : Window
         _syncingTheme = true;
         try
         {
-            RequestedThemeVariant = _core.Settings.ThemeMode switch
-            {
-                ThemeMode.Dark => ThemeVariant.Dark,
-                ThemeMode.Light => ThemeVariant.Light,
-                _ => ThemeVariant.Default,
-            };
+            RequestedThemeVariant = SubWindowChrome.ToThemeVariant(_core.Settings.ThemeMode);
         }
         finally
         {
@@ -853,39 +738,10 @@ public sealed class QuickActionDiffWindow : Window
         }
     }
 
-    private PaletteTheme ResolveTheme()
-    {
-        if (RequestedThemeVariant == ThemeVariant.Dark) return PaletteTheme.Dark;
-        if (RequestedThemeVariant == ThemeVariant.Light) return PaletteTheme.Light;
-        return PaletteTheme.For(ActualThemeVariant);
-    }
-
     private void ApplyTheme()
     {
         var theme = _theme;
-        _windowRoot.Background = theme.IsDark
-            ? new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                GradientStops =
-                {
-                    new GradientStop(Color.FromArgb(245, 19, 23, 35), 0),
-                    new GradientStop(Color.FromArgb(247, 14, 17, 27), 0.55),
-                    new GradientStop(Color.FromArgb(245, 18, 21, 33), 1),
-                },
-            }
-            : new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                GradientStops =
-                {
-                    new GradientStop(Color.FromArgb(248, 246, 249, 255), 0),
-                    new GradientStop(Color.FromArgb(250, 238, 243, 251), 0.55),
-                    new GradientStop(Color.FromArgb(248, 243, 247, 254), 1),
-                },
-            };
+        _windowRoot.Background = SubWindowChrome.WindowCanvas(theme);
 
         _topHairline.Background = new SolidColorBrush(theme.IsDark
             ? Color.FromArgb(52, 255, 255, 255)
@@ -908,13 +764,7 @@ public sealed class QuickActionDiffWindow : Window
         StyleSecondaryButton(_regenerateButton, theme);
         StyleSecondaryButton(_copyButton, theme);
 
-        var (pinkTop, pinkBottom) = PaletteTheme.TileFill(QuickActionsFeature.ResolveTint(_action));
-        _replaceButton.Background = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-            GradientStops = { new GradientStop(pinkTop, 0), new GradientStop(pinkBottom, 1) },
-        };
+        _replaceButton.Background = PaletteTheme.TileBrush(QuickActionsFeature.ResolveTint(_action));
     }
 
     private static Button MakeButton(string glyph, string label, out TextBlock textBlock, bool isPrimary = false)
@@ -937,7 +787,7 @@ public sealed class QuickActionDiffWindow : Window
                 new TextBlock
                 {
                     Text = glyph,
-                    FontFamily = GlyphFont,
+                    FontFamily = PaletteTheme.GlyphFont,
                     FontSize = 11.5,
                     Foreground = isPrimary ? Brushes.White : null,
                     VerticalAlignment = VerticalAlignment.Center,
@@ -950,7 +800,8 @@ public sealed class QuickActionDiffWindow : Window
             Height = 30,
             Padding = new Thickness(11, 0),
             CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(isPrimary ? 0 : 1),
+            BorderThickness = new Thickness(1),
+            BorderBrush = isPrimary ? PaletteTheme.Transparent : null,
             Cursor = new Cursor(StandardCursorType.Hand),
             Content = row,
         };
@@ -968,9 +819,4 @@ public sealed class QuickActionDiffWindow : Window
             }
         }
     }
-
-    private static string DisplayActionName(QuickActionEntry action) =>
-        L.IsChinese && !string.IsNullOrWhiteSpace(action.ChineseName)
-            ? action.ChineseName
-            : action.Name;
 }

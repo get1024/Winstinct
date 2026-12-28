@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -216,11 +217,7 @@ public static class MCPOAuthPkce
     }
 
     /// <summary>Encodes bytes as RFC 4648 Base64URL without padding characters.</summary>
-    public static string Base64UrlEncode(ReadOnlySpan<byte> bytes) =>
-        Convert.ToBase64String(bytes)
-            .Replace('+', '-')
-            .Replace('/', '_')
-            .TrimEnd('=');
+    public static string Base64UrlEncode(ReadOnlySpan<byte> bytes) => Base64Url.EncodeToString(bytes);
 
     private static void ValidateCodeVerifier(string codeVerifier)
     {
@@ -238,11 +235,7 @@ public static class MCPOAuthPkce
 
         foreach (var ch in codeVerifier)
         {
-            var isUnreserved = (ch >= 'A' && ch <= 'Z')
-                || (ch >= 'a' && ch <= 'z')
-                || (ch >= '0' && ch <= '9')
-                || ch is '-' or '.' or '_' or '~';
-            if (!isUnreserved)
+            if (!char.IsAsciiLetterOrDigit(ch) && ch is not ('-' or '.' or '_' or '~'))
             {
                 throw new ArgumentException(
                     $"Code verifier contains invalid RFC 7636 character '{ch}'.",

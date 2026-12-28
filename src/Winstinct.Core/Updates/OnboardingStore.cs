@@ -1,4 +1,3 @@
-using System.Text.Encodings.Web;
 using System.Text.Json;
 using Winstinct.Core.Launcher;
 
@@ -27,16 +26,6 @@ public sealed class OnboardingStore
         public int SupportPromptCount { get; set; }
     }
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
-
     private readonly string? _filePath;
     private readonly Lock _gate = new();
 
@@ -62,7 +51,7 @@ public sealed class OnboardingStore
 
         try
         {
-            var doc = JsonSerializer.Deserialize<PersistedDocument>(File.ReadAllText(filePath), JsonOptions);
+            var doc = JsonSerializer.Deserialize<PersistedDocument>(File.ReadAllText(filePath), CoreJsonOptions.Indented);
             if (doc is null) return;
 
             _completedVersion = string.IsNullOrWhiteSpace(doc.CompletedVersion) ? null : doc.CompletedVersion.Trim();
@@ -73,11 +62,6 @@ public sealed class OnboardingStore
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
-            _completedVersion = null;
-            _hasCompletedOnboarding = false;
-            _lastUpdateCheckUtc = null;
-            _dismissedUpdateVersion = null;
-            _supportPromptCount = 0;
         }
     }
 
@@ -201,6 +185,6 @@ public sealed class OnboardingStore
             DismissedUpdateVersion = _dismissedUpdateVersion,
             SupportPromptCount = _supportPromptCount,
         };
-        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, JsonOptions));
+        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, CoreJsonOptions.Indented));
     }
 }

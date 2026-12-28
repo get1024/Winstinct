@@ -1,5 +1,5 @@
 using System.Globalization;
-using System.Text;
+using Winstinct.Core.Search;
 
 namespace Winstinct.Core.Calculator;
 
@@ -21,6 +21,18 @@ internal static class TimeZoneEvaluator
         "m", "min", "mins", "minute", "minutes",
         "s", "sec", "secs", "second", "seconds",
     };
+
+    private static readonly HashSet<string> WhenFillers = new(StringComparer.Ordinal)
+    {
+        "what", "whats", "is", "it", "its", "it's", "it\u2019s",
+    };
+
+    private static readonly HashSet<string> SourceMomentNoise = new(StringComparer.Ordinal)
+    {
+        "what", "whats", "what's", "the", "is", "it", "current",
+    };
+
+    private static readonly string[] OffsetSeparators = [" + ", " - "];
 
     public static CalculatorResult? Evaluate(string raw, CalculatorContext context)
     {
@@ -145,26 +157,19 @@ internal static class TimeZoneEvaluator
 
     public static string GetZoneLabel(TimeZoneInfo zone)
     {
-        if (zone.Id is "UTC" or "Etc/UTC" or "GMT" or "Etc/GMT") return "UTC";
         if (zone.Id.StartsWith("UTC+", StringComparison.Ordinal) || zone.Id.StartsWith("UTC-", StringComparison.Ordinal))
         {
             return zone.Id;
         }
 
-        var id = zone.Id;
-        if (!id.Contains('/') && TimeZoneInfo.TryConvertWindowsIdToIanaId(id, out var iana) && !string.IsNullOrEmpty(iana))
-        {
-            id = iana;
-        }
-
-        if (id is "Etc/UTC" or "Etc/GMT" or "UTC" or "GMT") return "UTC";
-        var slash = id.LastIndexOf('/');
-        return slash >= 0 ? id[(slash + 1)..].Replace('_', ' ') : id;
+        var id = ToIanaId(zone.Id);
+        if (id is "UTC" or "Etc/UTC" or "GMT" or "Etc/GMT") return "UTC";
+        return TryExtractIanaCity(id, out var city) ? city : id;
     }
 
-    public static bool TryResolveZone(IEnumerable<string> words, out TimeZoneInfo zone)
+    private static bool TryResolveZone(IEnumerable<string> words, out TimeZoneInfo zone)
     {
-        var phrase = FoldDiacritics(string.Join(' ', words)).Trim();
+        var phrase = SearchNormalization.Fold(string.Join(' ', words)).Trim();
         return TryResolveZonePhrase(phrase, out zone);
     }
 
@@ -204,13 +209,12 @@ internal static class TimeZoneEvaluator
         var whenIdx = words.IndexOf("when");
         if (whenIdx <= 0 || whenIdx >= words.Count - 1) return null;
 
-        HashSet<string> fillers = ["what", "whats", "is", "it", "its", "it's", "it\u2019s"];
-        var asked = words.Take(whenIdx).Where(w => !fillers.Contains(w)).ToList();
+        var asked = words.Take(whenIdx).Where(w => !WhenFillers.Contains(w)).ToList();
         if (asked.Count < 2 || asked[0] != "time") return null;
         asked.RemoveAt(0);
         if (asked.Count > 0 && asked[0] is "in" or "at") asked.RemoveAt(0);
 
-        var given = words.Skip(whenIdx + 1).Where(w => !fillers.Contains(w) && w is not ("in" or "at")).ToList();
+        var given = words.Skip(whenIdx + 1).Where(w => !WhenFillers.Contains(w) && w is not ("in" or "at")).ToList();
         if (asked.Count == 0 || given.Count < 2 || !TryResolveZone(asked, out _)) return null;
         return $"{string.Join(' ', given)} in {string.Join(' ', asked)}";
     }
@@ -402,8 +406,7 @@ internal static class TimeZoneEvaluator
         instant = default;
         zone = context.TimeZone;
 
-        HashSet<string> noise = ["what", "whats", "what's", "the", "is", "it", "current"];
-        var words = rawWords.Where(w => !noise.Contains(w)).ToList();
+        var words = rawWords.Where(w => !SourceMomentNoise.Contains(w)).ToList();
 
         TimeSpan? ahead = null;
         var lastConn = words.FindLastIndex(w => w is "in" or "at");
@@ -462,7 +465,7 @@ internal static class TimeZoneEvaluator
 
     private static (string Query, TimeSpan? Offset) SplitTrailingOffset(string query)
     {
-        foreach (var sep in new[] { " + ", " - " })
+        foreach (var sep in OffsetSeparators)
         {
             var idx = query.LastIndexOf(sep, StringComparison.Ordinal);
             if (idx <= 0) continue;
@@ -479,7 +482,7 @@ internal static class TimeZoneEvaluator
         duration = default;
         var compact = text.Replace(" ", "");
         var digitCount = 0;
-        while (digitCount < compact.Length && compact[digitCount] is >= '0' and <= '9') digitCount++;
+        while (digitCount < compact.Length && char.IsAsciiDigit(compact[digitCount])) digitCount++;
         if (digitCount == 0 || !int.TryParse(compact[..digitCount], NumberStyles.None, CultureInfo.InvariantCulture, out var count)
             || count >= 100_000)
         {
@@ -518,7 +521,7 @@ internal static class TimeZoneEvaluator
         }
     }
 
-    public static bool TryParseClock(string word, out int hour, out int minute)
+    private static bool TryParseClock(string word, out int hour, out int minute)
     {
         hour = 0;
         minute = 0;
@@ -577,7 +580,7 @@ internal static class TimeZoneEvaluator
 
     private static bool EndsInZoneOrDuration(string tail)
     {
-        var folded = FoldDiacritics(tail);
+        var folded = SearchNormalization.Fold(tail);
         if (TryResolveZonePhrase(folded, out _)) return true;
         if (DurationUnits.Contains(folded) || TryParseSubDayDuration(folded, impliesHours: true, out _)) return true;
         return MultiWordSuffixes.Value.Contains(folded);
@@ -680,19 +683,24 @@ internal static class TimeZoneEvaluator
         return true;
     }
 
-    private static string FoldDiacritics(string text)
+    private static string ToIanaId(string id) =>
+        !id.Contains('/') && id is not ("UTC" or "GMT")
+            && TimeZoneInfo.TryConvertWindowsIdToIanaId(id, out var iana)
+            && !string.IsNullOrEmpty(iana)
+            ? iana
+            : id;
+
+    private static bool TryExtractIanaCity(string ianaId, out string city)
     {
-        var normalized = text.Normalize(NormalizationForm.FormD);
-        var sb = new StringBuilder(normalized.Length);
-        foreach (var ch in normalized)
+        var slash = ianaId.LastIndexOf('/');
+        if (slash < 0)
         {
-            if (CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark)
-            {
-                sb.Append(char.ToLowerInvariant(ch));
-            }
+            city = string.Empty;
+            return false;
         }
 
-        return sb.ToString();
+        city = ianaId[(slash + 1)..].Replace('_', ' ');
+        return true;
     }
 
     private static Dictionary<string, string> BuildCityTable()
@@ -700,16 +708,11 @@ internal static class TimeZoneEvaluator
         var table = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var tz in TimeZoneInfo.GetSystemTimeZones())
         {
-            var id = tz.Id;
-            if (!id.Contains('/') && TimeZoneInfo.TryConvertWindowsIdToIanaId(id, out var iana) && !string.IsNullOrEmpty(iana))
+            var id = ToIanaId(tz.Id);
+            if (TryExtractIanaCity(id, out var city))
             {
-                id = iana;
+                table.TryAdd(city.ToLowerInvariant(), id);
             }
-
-            var slash = id.LastIndexOf('/');
-            if (slash < 0) continue;
-            var city = id[(slash + 1)..].Replace('_', ' ').ToLowerInvariant();
-            table.TryAdd(city, id);
         }
 
         // Ensure major IANA cities always exist even if OS returns Windows IDs only.
@@ -735,10 +738,10 @@ internal static class TimeZoneEvaluator
 
         foreach (var iana in extraIanaCities)
         {
-            var slash = iana.LastIndexOf('/');
-            if (slash < 0) continue;
-            var city = iana[(slash + 1)..].Replace('_', ' ').ToLowerInvariant();
-            table.TryAdd(city, iana);
+            if (TryExtractIanaCity(iana, out var city))
+            {
+                table.TryAdd(city.ToLowerInvariant(), iana);
+            }
         }
 
         return table;

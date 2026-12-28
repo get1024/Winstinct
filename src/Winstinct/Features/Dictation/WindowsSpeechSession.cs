@@ -103,14 +103,16 @@ public sealed class WindowsSpeechSession : IDisposable
             recognizer.ContinuousRecognitionSession.ResultGenerated += OnResultGenerated;
             recognizer.ContinuousRecognitionSession.Completed += OnCompleted;
 
+            bool disposed;
             lock (_gate)
             {
-                if (_disposed)
-                {
-                    UnsubscribeAndDispose(recognizer);
-                    return new SpeechStartResult(false, L.T("Speech session was cancelled.", "语音会话已取消。"));
-                }
-                _recognizer = recognizer;
+                disposed = _disposed;
+                if (!disposed) _recognizer = recognizer;
+            }
+            if (disposed)
+            {
+                UnsubscribeAndDispose(recognizer);
+                return new SpeechStartResult(false, L.T("Speech session was cancelled.", "语音会话已取消。"));
             }
 
             await recognizer.ContinuousRecognitionSession
@@ -161,33 +163,12 @@ public sealed class WindowsSpeechSession : IDisposable
     }
 
     /// <summary>Gracefully stops continuous recognition so any final buffered phrase is emitted.</summary>
-    public async Task StopAsync()
-    {
-        SpeechRecognizer? recognizer;
-        lock (_gate)
-        {
-            recognizer = _recognizer;
-            if (!_isRunning || recognizer is null) return;
-            _isRunning = false;
-        }
-
-        try
-        {
-            var stopTask = recognizer.ContinuousRecognitionSession.StopAsync().AsTask();
-            var completed = await Task.WhenAny(stopTask, Task.Delay(2000)).ConfigureAwait(false);
-            if (completed == stopTask)
-            {
-                await stopTask.ConfigureAwait(false);
-            }
-        }
-        catch (Exception ex)
-        {
-            Log.Write($"dictation speech StopAsync warning: {ex.Message}");
-        }
-    }
+    public Task StopAsync() => EndRecognitionAsync(cancel: false, timeoutMs: 2000, opName: nameof(StopAsync));
 
     /// <summary>Immediately cancels continuous recognition without waiting for trailing hypotheses.</summary>
-    public async Task CancelAsync()
+    public Task CancelAsync() => EndRecognitionAsync(cancel: true, timeoutMs: 1200, opName: nameof(CancelAsync));
+
+    private async Task EndRecognitionAsync(bool cancel, int timeoutMs, string opName)
     {
         SpeechRecognizer? recognizer;
         lock (_gate)
@@ -199,16 +180,17 @@ public sealed class WindowsSpeechSession : IDisposable
 
         try
         {
-            var cancelTask = recognizer.ContinuousRecognitionSession.CancelAsync().AsTask();
-            var completed = await Task.WhenAny(cancelTask, Task.Delay(1200)).ConfigureAwait(false);
-            if (completed == cancelTask)
+            var session = recognizer.ContinuousRecognitionSession;
+            var task = (cancel ? session.CancelAsync() : session.StopAsync()).AsTask();
+            var completed = await Task.WhenAny(task, Task.Delay(timeoutMs)).ConfigureAwait(false);
+            if (completed == task)
             {
-                await cancelTask.ConfigureAwait(false);
+                await task.ConfigureAwait(false);
             }
         }
         catch (Exception ex)
         {
-            Log.Write($"dictation speech CancelAsync warning: {ex.Message}");
+            Log.Write($"dictation speech {opName} warning: {ex.Message}");
         }
     }
 
@@ -325,36 +307,11 @@ public sealed class WindowsSpeechSession : IDisposable
         try
         {
             var supported = SpeechRecognizer.SupportedTopicLanguages;
-            Language? matched = null;
+            var prefix = normalizedTag.Split('-')[0] + "-";
+            var matched = supported.FirstOrDefault(c => c.LanguageTag.Equals(normalizedTag, StringComparison.OrdinalIgnoreCase))
+                ?? supported.FirstOrDefault(c => c.LanguageTag.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
 
-            foreach (var candidate in supported)
-            {
-                if (candidate.LanguageTag.Equals(normalizedTag, StringComparison.OrdinalIgnoreCase))
-                {
-                    matched = candidate;
-                    break;
-                }
-            }
-
-            if (matched is null)
-            {
-                var prefix = normalizedTag.Split('-')[0] + "-";
-                foreach (var candidate in supported)
-                {
-                    if (candidate.LanguageTag.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                    {
-                        matched = candidate;
-                        break;
-                    }
-                }
-            }
-
-            if (matched is not null)
-            {
-                return new SpeechRecognizer(matched);
-            }
-
-            return new SpeechRecognizer(new Language(normalizedTag));
+            return new SpeechRecognizer(matched ?? new Language(normalizedTag));
         }
         catch (Exception ex)
         {
@@ -457,6 +414,15 @@ public sealed class WindowsSpeechSession : IDisposable
     private void UnsubscribeAndDispose(SpeechRecognizer? recognizer)
     {
         if (recognizer is null) return;
+
+        lock (_gate)
+        {
+            if (ReferenceEquals(_recognizer, recognizer))
+            {
+                _recognizer = null;
+                _isRunning = false;
+            }
+        }
 
         try { recognizer.HypothesisGenerated -= OnHypothesisGenerated; }
         catch { }

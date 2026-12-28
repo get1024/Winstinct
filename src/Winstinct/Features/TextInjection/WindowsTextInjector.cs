@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Winstinct.Native;
 using Winstinct.Services;
 
 namespace Winstinct.Features.TextInjection;
@@ -11,13 +12,11 @@ namespace Winstinct.Features.TextInjection;
 public static class WindowsTextInjector
 {
     /// <summary>Sentinel tag stamped on synthesized inputs so hooks can identify Winstinct-originated events.</summary>
-    internal static readonly nuint WinstinctExtraInfo = 0x53505254; // "SPRT"
+    internal static nuint WinstinctExtraInfo => Win32.WinstinctExtraInfo;
 
     private const uint CF_UNICODETEXT = 13;
     private const uint GMEM_MOVEABLE = 0x0002;
-    private const uint INPUT_KEYBOARD = 1;
     private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
-    private const uint KEYEVENTF_KEYUP = 0x0002;
     private const uint MAPVK_VK_TO_VSC = 0;
     private const int SW_RESTORE = 9;
 
@@ -155,7 +154,7 @@ public static class WindowsTextInjector
     /// <summary>Releases any stray held modifiers and sends a clean <c>Ctrl+V</c> chord via Win32 <c>SendInput</c>.</summary>
     public static void SendCtrlV()
     {
-        var inputs = new List<INPUT>(12);
+        var inputs = new List<Win32.INPUT>(12);
 
         // Release stray Shift / Alt / Win / Right-Ctrl modifiers so Ctrl+V does not become Ctrl+Shift+V or Ctrl+Alt+V.
         ReleaseIfHeld(inputs, VK_LSHIFT, extended: false);
@@ -189,34 +188,8 @@ public static class WindowsTextInjector
         IntPtr targetHwnd,
         string text,
         Action? beforeClipboardWrite = null,
-        bool restorePreviousClipboard = false)
-    {
-        text ??= string.Empty;
-        TryRestoreForeground(targetHwnd);
-
-        _ = Task.Run(async () =>
-        {
-            await InjectionGate.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                await ExecutePasteCoreAsync(
-                    targetHwnd,
-                    text,
-                    leftArrows: 0,
-                    waitForFocus: true,
-                    beforeClipboardWrite,
-                    restorePreviousClipboard).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                Log.Write($"text-inject PasteToWindow failed: {ex.Message}");
-            }
-            finally
-            {
-                InjectionGate.Release();
-            }
-        });
-    }
+        bool restorePreviousClipboard = false) =>
+        EnqueuePaste("PasteToWindow", targetHwnd, text, leftArrows: 0, beforeClipboardWrite, restorePreviousClipboard);
 
     /// <summary>
     /// Pastes <paramref name="text"/> into <paramref name="targetHwnd"/> and moves the caret back to
@@ -231,30 +204,7 @@ public static class WindowsTextInjector
     {
         text ??= string.Empty;
         var leftArrows = ComputeLeftArrowSteps(text, cursorOffsetFromStart);
-        TryRestoreForeground(targetHwnd);
-
-        _ = Task.Run(async () =>
-        {
-            await InjectionGate.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                await ExecutePasteCoreAsync(
-                    targetHwnd,
-                    text,
-                    leftArrows,
-                    waitForFocus: true,
-                    beforeClipboardWrite,
-                    restorePreviousClipboard).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                Log.Write($"text-inject InjectExpandedText failed: {ex.Message}");
-            }
-            finally
-            {
-                InjectionGate.Release();
-            }
-        });
+        EnqueuePaste("InjectExpandedText", targetHwnd, text, leftArrows, beforeClipboardWrite, restorePreviousClipboard);
     }
 
     /// <summary>
@@ -273,37 +223,64 @@ public static class WindowsTextInjector
         text ??= string.Empty;
         var leftArrows = ComputeLeftArrowSteps(text, cursorOffsetFromStart);
 
+        EnqueueSerialized("ReplaceTypedText", async () =>
+        {
+            // Allow the triggering keystroke to finish reaching the target app before backspacing it.
+            await Task.Delay(AutoExpandLeadDelayMs).ConfigureAwait(false);
+
+            // Abort if the user switched windows during the brief lead-in window.
+            if (targetHwnd != IntPtr.Zero && IsWindow(targetHwnd) && Win32.GetForegroundWindow() != targetHwnd)
+            {
+                return;
+            }
+
+            if (backspaceCount > 0)
+            {
+                SendBackspaces(backspaceCount);
+                await Task.Delay(PostBackspaceDelayMs).ConfigureAwait(false);
+            }
+
+            await ExecutePasteCoreAsync(
+                targetHwnd,
+                text,
+                leftArrows,
+                waitForFocus: false,
+                beforeClipboardWrite,
+                restorePreviousClipboard).ConfigureAwait(false);
+        }, onCompleted);
+    }
+
+    private static void EnqueuePaste(
+        string operationName,
+        IntPtr targetHwnd,
+        string? text,
+        int leftArrows,
+        Action? beforeClipboardWrite,
+        bool restorePreviousClipboard)
+    {
+        var payload = text ?? string.Empty;
+        TryRestoreForeground(targetHwnd);
+        EnqueueSerialized(operationName, () => ExecutePasteCoreAsync(
+            targetHwnd,
+            payload,
+            leftArrows,
+            waitForFocus: true,
+            beforeClipboardWrite,
+            restorePreviousClipboard));
+    }
+
+    private static void EnqueueSerialized(string operationName, Func<Task> work, Action? onCompleted = null)
+    {
         _ = Task.Run(async () =>
         {
             await InjectionGate.WaitAsync().ConfigureAwait(false);
             try
             {
-                // Allow the triggering keystroke to finish reaching the target app before backspacing it.
-                await Task.Delay(AutoExpandLeadDelayMs).ConfigureAwait(false);
-
-                // Abort if the user switched windows during the brief lead-in window.
-                if (targetHwnd != IntPtr.Zero && IsWindow(targetHwnd) && GetForegroundWindow() != targetHwnd)
-                {
-                    return;
-                }
-
-                if (backspaceCount > 0)
-                {
-                    SendBackspaces(backspaceCount);
-                    await Task.Delay(PostBackspaceDelayMs).ConfigureAwait(false);
-                }
-
-                await ExecutePasteCoreAsync(
-                    targetHwnd,
-                    text,
-                    leftArrows,
-                    waitForFocus: false,
-                    beforeClipboardWrite,
-                    restorePreviousClipboard).ConfigureAwait(false);
+                await work().ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                Log.Write($"text-inject ReplaceTypedText failed: {ex.Message}");
+                Log.Write($"text-inject {operationName} failed: {ex.Message}");
             }
             finally
             {
@@ -386,12 +363,12 @@ public static class WindowsTextInjector
     private static void TryRestoreForeground(IntPtr targetHwnd)
     {
         if (targetHwnd == IntPtr.Zero || !IsWindow(targetHwnd)) return;
-        if (GetForegroundWindow() == targetHwnd) return;
+        if (Win32.GetForegroundWindow() == targetHwnd) return;
         if (IsIconic(targetHwnd))
         {
-            ShowWindow(targetHwnd, SW_RESTORE);
+            Win32.ShowWindow(targetHwnd, SW_RESTORE);
         }
-        SetForegroundWindow(targetHwnd);
+        Win32.SetForegroundWindow(targetHwnd);
     }
 
     private static bool TryOpenClipboardWithRetry()
@@ -411,7 +388,7 @@ public static class WindowsTextInjector
         while (remaining > 0)
         {
             var chunk = Math.Min(remaining, maxKeysPerBatch);
-            var inputs = new INPUT[chunk * 2];
+            var inputs = new Win32.INPUT[chunk * 2];
             for (var i = 0; i < chunk; i++)
             {
                 inputs[i * 2] = KeyInput(vk, keyUp: false, extended);
@@ -422,7 +399,7 @@ public static class WindowsTextInjector
         }
     }
 
-    private static void ReleaseIfHeld(List<INPUT> inputs, ushort vk, bool extended)
+    private static void ReleaseIfHeld(List<Win32.INPUT> inputs, ushort vk, bool extended)
     {
         if (IsKeyPressed(vk))
         {
@@ -432,33 +409,33 @@ public static class WindowsTextInjector
 
     private static bool IsKeyPressed(ushort vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
 
-    private static INPUT KeyInput(ushort vk, bool keyUp, bool extended)
+    private static Win32.INPUT KeyInput(ushort vk, bool keyUp, bool extended)
     {
         var flags = 0u;
         if (extended) flags |= KEYEVENTF_EXTENDEDKEY;
-        if (keyUp) flags |= KEYEVENTF_KEYUP;
+        if (keyUp) flags |= Win32.KEYEVENTF_KEYUP;
 
-        return new INPUT
+        return new Win32.INPUT
         {
-            type = INPUT_KEYBOARD,
-            u = new InputUnion
+            type = Win32.INPUT_KEYBOARD,
+            u = new Win32.INPUTUNION
             {
-                ki = new KEYBDINPUT
+                ki = new Win32.KEYBDINPUT
                 {
                     wVk = vk,
                     wScan = (ushort)MapVirtualKey(vk, MAPVK_VK_TO_VSC),
                     dwFlags = flags,
                     time = 0,
-                    dwExtraInfo = WinstinctExtraInfo,
+                    dwExtraInfo = Win32.WinstinctExtraInfo,
                 },
             },
         };
     }
 
-    private static void SendBatch(INPUT[] inputs)
+    private static void SendBatch(Win32.INPUT[] inputs)
     {
         if (inputs.Length == 0) return;
-        _ = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+        _ = Win32.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Win32.INPUT>());
     }
 
     private static void InvokeSafe(Action? action)
@@ -468,51 +445,7 @@ public static class WindowsTextInjector
         catch (Exception ex) { Log.Write($"text-inject callback failed: {ex.Message}"); }
     }
 
-    // MARK: - Win32 Interop (64-bit safe INPUT union sizing: sizeof(INPUT) == 40 on x64/ARM64)
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct INPUT
-    {
-        public uint type;
-        public InputUnion u;
-    }
-
-    [StructLayout(LayoutKind.Explicit)]
-    private struct InputUnion
-    {
-        [FieldOffset(0)] public MOUSEINPUT mi;
-        [FieldOffset(0)] public KEYBDINPUT ki;
-        [FieldOffset(0)] public HARDWAREINPUT hi;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MOUSEINPUT
-    {
-        public int dx;
-        public int dy;
-        public uint mouseData;
-        public uint dwFlags;
-        public uint time;
-        public nuint dwExtraInfo;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct KEYBDINPUT
-    {
-        public ushort wVk;
-        public ushort wScan;
-        public uint dwFlags;
-        public uint time;
-        public nuint dwExtraInfo;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct HARDWAREINPUT
-    {
-        public uint uMsg;
-        public ushort wParamL;
-        public ushort wParamH;
-    }
+    // MARK: - Win32 Clipboard & Key State Interop
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -549,21 +482,11 @@ public static class WindowsTextInjector
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr GlobalFree(IntPtr hMem);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern uint SendInput(uint nInputs, [In] INPUT[] pInputs, int cbSize);
-
     [DllImport("user32.dll", EntryPoint = "MapVirtualKeyW")]
     private static extern uint MapVirtualKey(uint uCode, uint uMapType);
 
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetForegroundWindow();
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetForegroundWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -572,8 +495,4 @@ public static class WindowsTextInjector
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsIconic(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 }

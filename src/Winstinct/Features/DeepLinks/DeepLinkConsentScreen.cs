@@ -18,8 +18,6 @@ namespace Winstinct.Features.DeepLinks;
 /// </summary>
 public sealed class DeepLinkConsentScreen : IPaletteScreen
 {
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
-
     private readonly IPaletteHost _host;
     private readonly Action<bool> _onApprove;
 
@@ -27,7 +25,9 @@ public sealed class DeepLinkConsentScreen : IPaletteScreen
     private readonly TextBlock _headingText;
     private readonly TextBlock _subtitleText;
     private readonly Border _riskCard;
+    private readonly TextBlock _riskBadgeText;
     private readonly TextBlock _riskDescription;
+    private readonly TextBlock? _argumentsText;
     private readonly Border _uriCard;
     private readonly TextBlock _uriHeading;
     private readonly SelectableTextBlock _uriText;
@@ -38,7 +38,6 @@ public sealed class DeepLinkConsentScreen : IPaletteScreen
     private readonly Button _runOnceButton;
 
     public string Placeholder => "";
-    public bool IsRoot => false;
     public bool ShowSearchBox => false;
     public IReadOnlyList<Row> Rows => [];
     public Control CustomBody => _root;
@@ -46,12 +45,11 @@ public sealed class DeepLinkConsentScreen : IPaletteScreen
     public event Action? RowsChanged { add { } remove { } }
 
     public DeepLinkConsentScreen(
-        AppCore core,
         IPaletteHost host,
         DeepLinkRequest request,
         Action<bool> onApprove)
     {
-        ArgumentNullException.ThrowIfNull(core);
+        ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(request);
         _host = host;
         _onApprove = onApprove;
@@ -88,14 +86,14 @@ public sealed class DeepLinkConsentScreen : IPaletteScreen
 
         // Risk explanation card
         var riskStack = new StackPanel { Spacing = 6 };
-        riskStack.Children.Add(new TextBlock
+        _riskBadgeText = new TextBlock
         {
             Text = $"{DeepLinkParser.ToSlug(request.Kind).ToUpperInvariant()} · {request.TargetId}",
-            FontFamily = MonoFont,
+            FontFamily = PaletteTheme.MonoFont,
             FontSize = 11.5,
             FontWeight = FontWeight.SemiBold,
-            Foreground = new SolidColorBrush(Color.FromRgb(245, 158, 11)),
-        });
+        };
+        riskStack.Children.Add(_riskBadgeText);
         _riskDescription = new TextBlock
         {
             Text = DeepLinkConsentPolicy.DescribeRisk(request),
@@ -107,14 +105,14 @@ public sealed class DeepLinkConsentScreen : IPaletteScreen
 
         if (request.Arguments.Count > 0)
         {
-            riskStack.Children.Add(new TextBlock
+            _argumentsText = new TextBlock
             {
                 Text = L.T($"Arguments: {string.Join(", ", request.Arguments)}", $"参数：{string.Join(", ", request.Arguments)}"),
-                FontFamily = MonoFont,
+                FontFamily = PaletteTheme.MonoFont,
                 FontSize = 11.5,
-                Foreground = _host.CurrentTheme.TextSecondary,
                 TextWrapping = TextWrapping.Wrap,
-            });
+            };
+            riskStack.Children.Add(_argumentsText);
         }
 
         _riskCard = new Border
@@ -137,7 +135,7 @@ public sealed class DeepLinkConsentScreen : IPaletteScreen
         _uriText = new SelectableTextBlock
         {
             Text = request.RawUri,
-            FontFamily = MonoFont,
+            FontFamily = PaletteTheme.MonoFont,
             FontSize = 12,
             LineHeight = 18,
             TextWrapping = TextWrapping.Wrap,
@@ -163,45 +161,21 @@ public sealed class DeepLinkConsentScreen : IPaletteScreen
         };
 
         _cancelLabel = new TextBlock { Text = L.Cancel, FontSize = 13, FontWeight = FontWeight.Medium };
-        _cancelButton = new Button
-        {
-            Height = 32,
-            Padding = new Thickness(14, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = _cancelLabel,
-        };
-        _cancelButton.Click += (_, _) => Cancel();
+        _cancelButton = MakeActionButton(_cancelLabel, 14, Cancel);
 
         _alwaysAllowLabel = new TextBlock { Text = L.T("Always Allow", "始终允许"), FontSize = 13, FontWeight = FontWeight.SemiBold };
-        _alwaysAllowButton = new Button
-        {
-            Height = 32,
-            Padding = new Thickness(14, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = _alwaysAllowLabel,
-        };
-        _alwaysAllowButton.Click += (_, _) => Approve(alwaysAllow: true);
+        _alwaysAllowButton = MakeActionButton(_alwaysAllowLabel, 14, () => Approve(alwaysAllow: true));
 
-        _runOnceButton = new Button
-        {
-            Height = 32,
-            Padding = new Thickness(16, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = new TextBlock
+        _runOnceButton = MakeActionButton(
+            new TextBlock
             {
                 Text = L.T("Run Once", "仅运行本次"),
                 FontSize = 13,
                 FontWeight = FontWeight.SemiBold,
                 Foreground = Brushes.White,
             },
-        };
-        _runOnceButton.Click += (_, _) => Approve(alwaysAllow: false);
+            16,
+            () => Approve(alwaysAllow: false));
 
         buttons.Children.Add(_cancelButton);
         buttons.Children.Add(_alwaysAllowButton);
@@ -266,13 +240,31 @@ public sealed class DeepLinkConsentScreen : IPaletteScreen
         }
     }
 
+    private static Button MakeActionButton(Control content, double horizontalPadding, Action onClick)
+    {
+        var button = new Button
+        {
+            Height = 32,
+            Padding = new Thickness(horizontalPadding, 0),
+            CornerRadius = new CornerRadius(9),
+            BorderThickness = new Thickness(1),
+            Cursor = new Cursor(StandardCursorType.Hand),
+            Content = content,
+        };
+        button.Click += (_, _) => onClick();
+        return button;
+    }
+
     private void ApplyTheme(PaletteTheme theme)
     {
         _headingText.Foreground = theme.TextPrimary;
         _subtitleText.Foreground = theme.TextSecondary;
         _riskDescription.Foreground = theme.TextPrimary;
-        _riskCard.Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)34 : (byte)24, 245, 158, 11));
-        _riskCard.BorderBrush = new SolidColorBrush(Color.FromArgb(120, 245, 158, 11));
+        if (_argumentsText is not null) _argumentsText.Foreground = theme.TextSecondary;
+        var warningAmber = theme.WarningAmber is ISolidColorBrush wb ? wb.Color : Colors.Orange;
+        _riskBadgeText.Foreground = theme.WarningAmber;
+        _riskCard.Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)34 : (byte)24, warningAmber.R, warningAmber.G, warningAmber.B));
+        _riskCard.BorderBrush = new SolidColorBrush(Color.FromArgb(120, warningAmber.R, warningAmber.G, warningAmber.B));
 
         _uriHeading.Foreground = theme.TextSecondary;
         _uriCard.Background = theme.CardFill;
@@ -287,13 +279,7 @@ public sealed class DeepLinkConsentScreen : IPaletteScreen
         _alwaysAllowButton.Background = theme.CardFill;
         _alwaysAllowButton.BorderBrush = theme.CardStroke;
 
-        var (top, bottom) = PaletteTheme.TileFill(IconTint.Blue);
-        _runOnceButton.Background = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-            GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-        };
+        _runOnceButton.Background = PaletteTheme.TileBrush(IconTint.Blue);
         _runOnceButton.BorderBrush = theme.SelectionStroke;
     }
 }

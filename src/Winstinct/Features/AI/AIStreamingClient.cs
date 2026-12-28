@@ -2,11 +2,11 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Winstinct.Core.AI;
 using Winstinct.Core.MCP;
+using Winstinct.Native;
 using Winstinct.Services;
 
 namespace Winstinct.Features.AI;
@@ -31,9 +31,6 @@ public sealed record AIStreamRequest(
 public sealed class AIStreamingClient
 {
     private static readonly HttpClient SharedHttp = CreateSharedHttpClient();
-
-    private const uint JobObjectExtendedLimitInformation = 9;
-    private const uint JobObjectLimitKillOnJobClose = 0x00002000;
 
     /// <summary>Curated model suggestions per built-in provider kind for pickers.</summary>
     public static IReadOnlyList<string> SuggestedModels(AIProviderConfig provider)
@@ -152,6 +149,41 @@ public sealed class AIStreamingClient
         };
 
         return (tokensIn * inPerMillion + tokensOut * outPerMillion) / 1_000_000.0;
+    }
+
+    /// <summary>Creates a single user message with fresh ID and UTC timestamp.</summary>
+    internal static AIChatMessage CreateUserMessage(string content, string? model) => new(
+        Id: Guid.NewGuid().ToString("N"),
+        Role: AIRole.User,
+        Content: content,
+        ThinkingContent: null,
+        Citations: [],
+        SuggestedReplies: [],
+        Model: model,
+        TokensIn: 0,
+        TokensOut: 0,
+        CreatedAtUtc: DateTimeOffset.UtcNow);
+
+    /// <summary>Records non-zero token usage into <see cref="AppCore.AIChats"/>, logging failures without throwing.</summary>
+    internal static void TryRecordUsage(
+        AppCore core,
+        AIProviderConfig provider,
+        string model,
+        int tokensIn,
+        int tokensOut,
+        string logPrefix,
+        string? sessionId = null)
+    {
+        if (tokensIn <= 0 && tokensOut <= 0) return;
+        try
+        {
+            var cost = EstimateCostUsd(provider.Kind, model, tokensIn, tokensOut);
+            core.AIChats.RecordUsage(provider.Id, model, tokensIn, tokensOut, cost, sessionId);
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"{logPrefix} RecordUsage failed: {ex.Message}");
+        }
     }
 
     /// <summary>
@@ -333,9 +365,7 @@ public sealed class AIStreamingClient
 
                     foreach (var tail in thinkDecoder.Flush())
                     {
-                        yield return tail.Kind == AIThinkSegmentKind.Thinking
-                            ? AIStreamEvent.ThinkingDelta(tail.Text)
-                            : AIStreamEvent.TextDelta(tail.Text);
+                        yield return ToStreamEvent(tail);
                     }
 
                     if (!doneEmitted && !errored)
@@ -365,7 +395,7 @@ public sealed class AIStreamingClient
         }
 
         var promptText = BuildCliPromptText(request);
-        var resolvedExe = ResolveWindowsExecutable(rawExe);
+        var resolvedExe = AppLauncher.ResolveExecutable(rawExe);
         var args = ExpandCliArguments(provider.CliArgsTemplate, promptText);
 
         var psi = new ProcessStartInfo
@@ -400,7 +430,7 @@ public sealed class AIStreamingClient
             }
             else
             {
-                jobHandle = AttachKillOnCloseJob(process);
+                jobHandle = Win32.AttachKillOnCloseJob(process);
             }
         }
         catch (Exception ex)
@@ -412,7 +442,7 @@ public sealed class AIStreamingClient
 
         if (startError is not null || process is null)
         {
-            if (jobHandle != IntPtr.Zero) CloseHandle(jobHandle);
+            Win32.CloseJobHandle(jobHandle);
             process?.Dispose();
             yield return AIStreamEvent.Error(startError ?? L.T("CLI launch failed.", "CLI 启动失败。"));
             yield break;
@@ -458,9 +488,7 @@ public sealed class AIStreamingClient
                 foreach (var delta in thinkDecoder.Feed(chunk))
                 {
                     emittedAnyText = true;
-                    yield return delta.Kind == AIThinkSegmentKind.Thinking
-                        ? AIStreamEvent.ThinkingDelta(delta.Text)
-                        : AIStreamEvent.TextDelta(delta.Text);
+                    yield return ToStreamEvent(delta);
                 }
             }
 
@@ -469,9 +497,7 @@ public sealed class AIStreamingClient
             foreach (var tail in thinkDecoder.Flush())
             {
                 emittedAnyText = true;
-                yield return tail.Kind == AIThinkSegmentKind.Thinking
-                    ? AIStreamEvent.ThinkingDelta(tail.Text)
-                    : AIStreamEvent.TextDelta(tail.Text);
+                yield return ToStreamEvent(tail);
             }
 
             try
@@ -501,10 +527,11 @@ public sealed class AIStreamingClient
             {
                 TerminateProcessAndJob(proc, ref jobHandle);
             }
-            else if (jobHandle != IntPtr.Zero)
+            else
             {
-                CloseHandle(jobHandle);
-                jobHandle = IntPtr.Zero;
+                // Atomically claim jobHandle in case ct cancels concurrently on another thread.
+                var job = Interlocked.Exchange(ref jobHandle, IntPtr.Zero);
+                Win32.CloseJobHandle(job);
             }
         }
     }
@@ -604,6 +631,11 @@ public sealed class AIStreamingClient
         return httpRequest;
     }
 
+    private static AIStreamEvent ToStreamEvent(AIThinkDelta delta) =>
+        delta.Kind == AIThinkSegmentKind.Thinking
+            ? AIStreamEvent.ThinkingDelta(delta.Text)
+            : AIStreamEvent.TextDelta(delta.Text);
+
     private static IEnumerable<AIStreamEvent> ExpandThinkTags(
         IReadOnlyList<AIStreamEvent> decoded,
         AIThinkTagDecoder thinkDecoder)
@@ -614,9 +646,7 @@ public sealed class AIStreamingClient
             {
                 foreach (var delta in thinkDecoder.Feed(ev.Text))
                 {
-                    yield return delta.Kind == AIThinkSegmentKind.Thinking
-                        ? AIStreamEvent.ThinkingDelta(delta.Text)
-                        : AIStreamEvent.TextDelta(delta.Text);
+                    yield return ToStreamEvent(delta);
                 }
             }
             else
@@ -808,39 +838,6 @@ public sealed class AIStreamingClient
         return tokens;
     }
 
-    private static string ResolveWindowsExecutable(string executable)
-    {
-        var trimmed = executable.Trim().Trim('"');
-        if (Path.IsPathRooted(trimmed) && File.Exists(trimmed)) return trimmed;
-
-        var pathEnv = Environment.GetEnvironmentVariable("PATH");
-        if (string.IsNullOrWhiteSpace(pathEnv)) return trimmed;
-
-        var hasExt = Path.HasExtension(trimmed);
-        string[] exts = hasExt ? [""] : [".exe", ".cmd", ".bat", ".com"];
-
-        foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-        {
-            var cleanDir = dir.Trim().Trim('"');
-            if (cleanDir.Length == 0) continue;
-
-            foreach (var ext in exts)
-            {
-                try
-                {
-                    var candidate = Path.Combine(cleanDir, trimmed + ext);
-                    if (File.Exists(candidate)) return candidate;
-                }
-                catch
-                {
-                    // Ignore malformed PATH entries.
-                }
-            }
-        }
-
-        return trimmed;
-    }
-
     private static async Task<string> ReadAllSafeAsync(StreamReader reader, CancellationToken ct)
     {
         try
@@ -869,50 +866,10 @@ public sealed class AIStreamingClient
         return client;
     }
 
-    private static IntPtr AttachKillOnCloseJob(Process process)
-    {
-        var job = CreateJobObjectW(IntPtr.Zero, null);
-        if (job == IntPtr.Zero) return IntPtr.Zero;
-
-        var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-        {
-            BasicLimitInformation = new JOBOBJECT_BASIC_LIMIT_INFORMATION
-            {
-                LimitFlags = JobObjectLimitKillOnJobClose,
-            },
-        };
-
-        var size = (uint)Marshal.SizeOf<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>();
-        var ptr = Marshal.AllocHGlobal((int)size);
-        try
-        {
-            Marshal.StructureToPtr(info, ptr, fDeleteOld: false);
-            if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, ptr, size)
-                || !AssignProcessToJobObject(job, process.Handle))
-            {
-                CloseHandle(job);
-                return IntPtr.Zero;
-            }
-            return job;
-        }
-        catch
-        {
-            CloseHandle(job);
-            return IntPtr.Zero;
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(ptr);
-        }
-    }
-
     private static void TerminateProcessAndJob(Process process, ref IntPtr jobHandle)
     {
         var job = Interlocked.Exchange(ref jobHandle, IntPtr.Zero);
-        if (job != IntPtr.Zero)
-        {
-            CloseHandle(job);
-        }
+        Win32.CloseJobHandle(job);
         try
         {
             if (!process.HasExited) process.Kill(entireProcessTree: true);
@@ -922,59 +879,4 @@ public sealed class AIStreamingClient
             // Already exited or terminated by job close.
         }
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct JOBOBJECT_BASIC_LIMIT_INFORMATION
-    {
-        public long PerProcessUserTimeLimit;
-        public long PerJobUserTimeLimit;
-        public uint LimitFlags;
-        public UIntPtr MinimumWorkingSetSize;
-        public UIntPtr MaximumWorkingSetSize;
-        public uint ActiveProcessLimit;
-        public UIntPtr Affinity;
-        public uint PriorityClass;
-        public uint SchedulingClass;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct IO_COUNTERS
-    {
-        public ulong ReadOperationCount;
-        public ulong WriteOperationCount;
-        public ulong OtherOperationCount;
-        public ulong ReadTransferCount;
-        public ulong WriteTransferCount;
-        public ulong OtherTransferCount;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-    {
-        public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
-        public IO_COUNTERS IoInfo;
-        public UIntPtr ProcessMemoryLimit;
-        public UIntPtr JobMemoryLimit;
-        public UIntPtr PeakProcessMemoryUsed;
-        public UIntPtr PeakJobMemoryUsed;
-    }
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern IntPtr CreateJobObjectW(IntPtr lpJobAttributes, string? lpName);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetInformationJobObject(
-        IntPtr hJob,
-        uint jobObjectInfoClass,
-        IntPtr lpJobObjectInfo,
-        uint cbJobObjectInfoLength);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CloseHandle(IntPtr hObject);
 }

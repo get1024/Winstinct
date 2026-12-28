@@ -20,37 +20,24 @@ public static class CoreAudioInterop
         level = 0.0;
         muted = false;
 
-        try
+        var outLevel = 0.0;
+        var outMuted = false;
+        var ok = WithEndpointVolume(nameof(TryGetMasterVolume), EDataFlow.Render, ERole.Multimedia, ERole.Console, volume =>
         {
-            var outLevel = 0.0;
-            var outMuted = false;
-            var ok = WithEndpointVolume(EDataFlow.Render, ERole.Multimedia, ERole.Console, volume =>
-            {
-                if (volume.GetMasterVolumeLevelScalar(out var scalar) < 0) return false;
-                if (volume.GetMute(out var isMuted) < 0) return false;
+            if (volume.GetMasterVolumeLevelScalar(out var scalar) < 0) return false;
+            if (volume.GetMute(out var isMuted) < 0) return false;
 
-                outLevel = VolumeLevel.Clamp(scalar);
-                outMuted = isMuted;
-                return true;
-            });
+            outLevel = VolumeLevel.Clamp(scalar);
+            outMuted = isMuted;
+            return true;
+        });
 
-            if (ok)
-            {
-                level = outLevel;
-                muted = outMuted;
-            }
-            return ok;
-        }
-        catch (COMException ex)
+        if (ok)
         {
-            Log.Write($"core-audio TryGetMasterVolume COMException: 0x{ex.HResult:X8}");
-            return false;
+            level = outLevel;
+            muted = outMuted;
         }
-        catch (Exception ex)
-        {
-            Log.Write($"core-audio TryGetMasterVolume failed: {ex.Message}");
-            return false;
-        }
+        return ok;
     }
 
     /// <summary>
@@ -60,123 +47,91 @@ public static class CoreAudioInterop
     public static bool TrySetMasterVolume(double level)
     {
         var clamped = VolumeLevel.Clamp(level);
-
-        try
+        return WithEndpointVolume(nameof(TrySetMasterVolume), EDataFlow.Render, ERole.Multimedia, ERole.Console, volume =>
         {
-            return WithEndpointVolume(EDataFlow.Render, ERole.Multimedia, ERole.Console, volume =>
+            if (volume.SetMasterVolumeLevelScalar((float)clamped, IntPtr.Zero) < 0) return false;
+
+            if (clamped > 0.0)
             {
-                var hr = volume.SetMasterVolumeLevelScalar((float)clamped, IntPtr.Zero);
-                if (hr < 0) return false;
+                _ = volume.SetMute(false, IntPtr.Zero);
+            }
 
-                if (clamped > 0.0)
-                {
-                    _ = volume.SetMute(false, IntPtr.Zero);
-                }
+            return true;
+        });
+    }
 
-                return true;
-            });
-        }
-        catch (COMException ex)
+    /// <summary>
+    /// Sets the default playback device's normalized master volume (<c>[0.0, 1.0]</c>) and explicit mute state.
+    /// </summary>
+    public static bool TrySetMasterVolumeAndMute(double level, bool muted)
+    {
+        var clamped = VolumeLevel.Clamp(level);
+        return WithEndpointVolume(nameof(TrySetMasterVolumeAndMute), EDataFlow.Render, ERole.Multimedia, ERole.Console, volume =>
         {
-            Log.Write($"core-audio TrySetMasterVolume COMException: 0x{ex.HResult:X8}");
-            return false;
-        }
-        catch (Exception ex)
-        {
-            Log.Write($"core-audio TrySetMasterVolume failed: {ex.Message}");
-            return false;
-        }
+            var okVol = volume.SetMasterVolumeLevelScalar((float)clamped, IntPtr.Zero) >= 0;
+            var okMute = volume.SetMute(muted, IntPtr.Zero) >= 0;
+            return okVol && okMute;
+        });
     }
 
     /// <summary>Toggles the default playback device's mute state and returns its resulting level and mute flag.</summary>
-    public static bool TryToggleMasterMute(out double level, out bool muted)
-    {
-        level = 0.0;
-        muted = false;
-
-        try
-        {
-            var outLevel = 0.0;
-            var outMuted = false;
-            var ok = WithEndpointVolume(EDataFlow.Render, ERole.Multimedia, ERole.Console, volume =>
-            {
-                if (volume.GetMute(out var currentMuted) < 0) return false;
-                var nextMuted = !currentMuted;
-                if (volume.SetMute(nextMuted, IntPtr.Zero) < 0) return false;
-
-                var scalarHr = volume.GetMasterVolumeLevelScalar(out var scalar);
-                outLevel = scalarHr >= 0 ? VolumeLevel.Clamp(scalar) : 0.0;
-                outMuted = nextMuted;
-                return true;
-            });
-
-            if (ok)
-            {
-                level = outLevel;
-                muted = outMuted;
-            }
-            return ok;
-        }
-        catch (COMException ex)
-        {
-            Log.Write($"core-audio TryToggleMasterMute COMException: 0x{ex.HResult:X8}");
-            return false;
-        }
-        catch (Exception ex)
-        {
-            Log.Write($"core-audio TryToggleMasterMute failed: {ex.Message}");
-            return false;
-        }
-    }
-
-    /// <summary>Toggles the default capture (microphone) endpoint's mute state.</summary>
-    public static bool TryToggleMicMute(out bool muted)
-    {
-        return TryToggleMicMute(out _, out muted);
-    }
+    public static bool TryToggleMasterMute(out double level, out bool muted) =>
+        TryToggleMute(
+            nameof(TryToggleMasterMute),
+            EDataFlow.Render,
+            ERole.Multimedia,
+            ERole.Console,
+            defaultLevel: 0.0,
+            out level,
+            out muted);
 
     /// <summary>Toggles the default capture (microphone) endpoint's mute state and returns its normalized gain level.</summary>
-    internal static bool TryToggleMicMute(out double level, out bool muted)
+    public static bool TryToggleMicMute(out double level, out bool muted) =>
+        TryToggleMute(
+            nameof(TryToggleMicMute),
+            EDataFlow.Capture,
+            ERole.Console,
+            ERole.Communications,
+            defaultLevel: 1.0,
+            out level,
+            out muted);
+
+    private static bool TryToggleMute(
+        string operation,
+        EDataFlow flow,
+        ERole primaryRole,
+        ERole fallbackRole,
+        double defaultLevel,
+        out double level,
+        out bool muted)
     {
-        level = 1.0;
+        level = defaultLevel;
         muted = false;
 
-        try
+        var outLevel = defaultLevel;
+        var outMuted = false;
+        var ok = WithEndpointVolume(operation, flow, primaryRole, fallbackRole, volume =>
         {
-            var outLevel = 1.0;
-            var outMuted = false;
-            var ok = WithEndpointVolume(EDataFlow.Capture, ERole.Console, ERole.Communications, volume =>
-            {
-                if (volume.GetMute(out var currentMuted) < 0) return false;
-                var nextMuted = !currentMuted;
-                if (volume.SetMute(nextMuted, IntPtr.Zero) < 0) return false;
+            if (volume.GetMute(out var currentMuted) < 0) return false;
+            var nextMuted = !currentMuted;
+            if (volume.SetMute(nextMuted, IntPtr.Zero) < 0) return false;
 
-                var scalarHr = volume.GetMasterVolumeLevelScalar(out var scalar);
-                outLevel = scalarHr >= 0 ? VolumeLevel.Clamp(scalar) : 1.0;
-                outMuted = nextMuted;
-                return true;
-            });
+            var scalarHr = volume.GetMasterVolumeLevelScalar(out var scalar);
+            outLevel = scalarHr >= 0 ? VolumeLevel.Clamp(scalar) : defaultLevel;
+            outMuted = nextMuted;
+            return true;
+        });
 
-            if (ok)
-            {
-                level = outLevel;
-                muted = outMuted;
-            }
-            return ok;
-        }
-        catch (COMException ex)
+        if (ok)
         {
-            Log.Write($"core-audio TryToggleMicMute COMException: 0x{ex.HResult:X8}");
-            return false;
+            level = outLevel;
+            muted = outMuted;
         }
-        catch (Exception ex)
-        {
-            Log.Write($"core-audio TryToggleMicMute failed: {ex.Message}");
-            return false;
-        }
+        return ok;
     }
 
     private static bool WithEndpointVolume(
+        string operation,
         EDataFlow flow,
         ERole primaryRole,
         ERole fallbackRole,
@@ -208,6 +163,16 @@ public static class CoreAudioInterop
 
             volume = endpointVolume;
             return action(volume);
+        }
+        catch (COMException ex)
+        {
+            Log.Write($"core-audio {operation} COMException: 0x{ex.HResult:X8}");
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"core-audio {operation} failed: {ex.Message}");
+            return false;
         }
         finally
         {

@@ -1,6 +1,4 @@
-using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Winstinct.Core.Launcher;
 
 namespace Winstinct.Core.WindowManagement;
@@ -14,6 +12,8 @@ public sealed record CustomWindowSize(
     double CenterXFraction = 0.5,
     double CenterYFraction = 0.5)
 {
+    internal const double MinSizeFraction = 0.05;
+
     /// <summary>Resolves this custom proportional size into concrete physical pixels inside <paramref name="monitor"/>.</summary>
     public WindowRect Resolve(MonitorWorkArea monitor, int gapPx = 0)
     {
@@ -21,8 +21,8 @@ public sealed record CustomWindowSize(
         var inner = monitor.WorkArea.Inset(Math.Max(0, gapPx));
         if (inner.IsEmpty) return inner;
 
-        var wf = Math.Clamp(WidthFraction, 0.05, 1.0);
-        var hf = Math.Clamp(HeightFraction, 0.05, 1.0);
+        var wf = Math.Clamp(WidthFraction, MinSizeFraction, 1.0);
+        var hf = Math.Clamp(HeightFraction, MinSizeFraction, 1.0);
         var cx = Math.Clamp(CenterXFraction, 0.0, 1.0);
         var cy = Math.Clamp(CenterYFraction, 0.0, 1.0);
 
@@ -364,18 +364,6 @@ public sealed class WindowLayoutStore
 {
     public const int CurrentFormatVersion = 1;
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
-    };
-
     private readonly string? _filePath;
     private readonly Func<DateTimeOffset> _clock;
     private readonly List<CustomWindowSize> _customSizes = [];
@@ -400,7 +388,7 @@ public sealed class WindowLayoutStore
         try
         {
             var raw = File.ReadAllText(filePath);
-            var doc = JsonSerializer.Deserialize<WindowLayoutStoreDocument>(raw, JsonOptions)
+            var doc = JsonSerializer.Deserialize<WindowLayoutStoreDocument>(raw, CoreJsonOptions.IndentedWithCamelEnumsIgnoreNull)
                 ?? throw new JsonException("Window layout document was null.");
 
             if (doc.CustomSizes is not null)
@@ -428,10 +416,7 @@ public sealed class WindowLayoutStore
 
     // ==================== Custom Window Sizes ====================
 
-    public CustomWindowSize? FindCustomSize(string id) =>
-        string.IsNullOrWhiteSpace(id)
-            ? null
-            : _customSizes.FirstOrDefault(s => string.Equals(s.Id, id, StringComparison.OrdinalIgnoreCase));
+    public CustomWindowSize? FindCustomSize(string id) => FindById(_customSizes, id, static s => s.Id);
 
     public CustomWindowSize SaveCustomSize(CustomWindowSize size)
     {
@@ -444,36 +429,22 @@ public sealed class WindowLayoutStore
 
         var normalized = size with
         {
-            Id = string.IsNullOrWhiteSpace(size.Id) ? Guid.NewGuid().ToString("N") : size.Id.Trim(),
+            Id = NormalizeOrGenerateId(size.Id),
             Name = size.Name.Trim(),
-            WidthFraction = Math.Clamp(size.WidthFraction, 0.05, 1.0),
-            HeightFraction = Math.Clamp(size.HeightFraction, 0.05, 1.0),
+            WidthFraction = Math.Clamp(size.WidthFraction, CustomWindowSize.MinSizeFraction, 1.0),
+            HeightFraction = Math.Clamp(size.HeightFraction, CustomWindowSize.MinSizeFraction, 1.0),
             CenterXFraction = Math.Clamp(size.CenterXFraction, 0.0, 1.0),
             CenterYFraction = Math.Clamp(size.CenterYFraction, 0.0, 1.0),
         };
 
-        var idx = _customSizes.FindIndex(s => string.Equals(s.Id, normalized.Id, StringComparison.OrdinalIgnoreCase));
-        if (idx >= 0) _customSizes[idx] = normalized;
-        else _customSizes.Add(normalized);
-
-        Commit();
-        return normalized;
+        return Upsert(_customSizes, normalized, static s => s.Id);
     }
 
-    public bool DeleteCustomSize(string id)
-    {
-        EnsureAvailable();
-        var removed = _customSizes.RemoveAll(s => string.Equals(s.Id, id, StringComparison.OrdinalIgnoreCase)) > 0;
-        if (removed) Commit();
-        return removed;
-    }
+    public bool DeleteCustomSize(string id) => DeleteById(_customSizes, id, static s => s.Id);
 
     // ==================== Layouts ====================
 
-    public WindowLayoutEntry? FindLayout(string id) =>
-        string.IsNullOrWhiteSpace(id)
-            ? null
-            : _layouts.FirstOrDefault(l => string.Equals(l.Id, id, StringComparison.OrdinalIgnoreCase));
+    public WindowLayoutEntry? FindLayout(string id) => FindById(_layouts, id, static l => l.Id);
 
     public WindowLayoutEntry SaveLayout(WindowLayoutEntry layout)
     {
@@ -486,34 +457,20 @@ public sealed class WindowLayoutStore
 
         var normalized = layout with
         {
-            Id = string.IsNullOrWhiteSpace(layout.Id) ? Guid.NewGuid().ToString("N") : layout.Id.Trim(),
+            Id = NormalizeOrGenerateId(layout.Id),
             Name = layout.Name.Trim(),
             Slots = layout.Slots?.ToList() ?? [],
             UpdatedAt = _clock(),
         };
 
-        var idx = _layouts.FindIndex(l => string.Equals(l.Id, normalized.Id, StringComparison.OrdinalIgnoreCase));
-        if (idx >= 0) _layouts[idx] = normalized;
-        else _layouts.Add(normalized);
-
-        Commit();
-        return normalized;
+        return Upsert(_layouts, normalized, static l => l.Id);
     }
 
-    public bool DeleteLayout(string id)
-    {
-        EnsureAvailable();
-        var removed = _layouts.RemoveAll(l => string.Equals(l.Id, id, StringComparison.OrdinalIgnoreCase)) > 0;
-        if (removed) Commit();
-        return removed;
-    }
+    public bool DeleteLayout(string id) => DeleteById(_layouts, id, static l => l.Id);
 
     // ==================== Rooms ====================
 
-    public WindowRoomEntry? FindRoom(string id) =>
-        string.IsNullOrWhiteSpace(id)
-            ? null
-            : _rooms.FirstOrDefault(r => string.Equals(r.Id, id, StringComparison.OrdinalIgnoreCase));
+    public WindowRoomEntry? FindRoom(string id) => FindById(_rooms, id, static r => r.Id);
 
     public WindowRoomEntry SaveRoom(WindowRoomEntry room)
     {
@@ -532,24 +489,40 @@ public sealed class WindowLayoutStore
 
         var normalized = room with
         {
-            Id = string.IsNullOrWhiteSpace(room.Id) ? Guid.NewGuid().ToString("N") : room.Id.Trim(),
+            Id = NormalizeOrGenerateId(room.Id),
             Name = room.Name.Trim(),
             AppFilters = filters,
             DisplayId = string.IsNullOrWhiteSpace(room.DisplayId) ? null : room.DisplayId.Trim(),
         };
 
-        var idx = _rooms.FindIndex(r => string.Equals(r.Id, normalized.Id, StringComparison.OrdinalIgnoreCase));
-        if (idx >= 0) _rooms[idx] = normalized;
-        else _rooms.Add(normalized);
-
-        Commit();
-        return normalized;
+        return Upsert(_rooms, normalized, static r => r.Id);
     }
 
-    public bool DeleteRoom(string id)
+    public bool DeleteRoom(string id) => DeleteById(_rooms, id, static r => r.Id);
+
+    private static T? FindById<T>(List<T> items, string id, Func<T, string> getId) where T : class =>
+        string.IsNullOrWhiteSpace(id)
+            ? null
+            : items.FirstOrDefault(item => string.Equals(getId(item), id, StringComparison.OrdinalIgnoreCase));
+
+    private static string NormalizeOrGenerateId(string id) =>
+        string.IsNullOrWhiteSpace(id) ? Guid.NewGuid().ToString("N") : id.Trim();
+
+    private T Upsert<T>(List<T> items, T item, Func<T, string> getId)
+    {
+        var id = getId(item);
+        var idx = items.FindIndex(existing => string.Equals(getId(existing), id, StringComparison.OrdinalIgnoreCase));
+        if (idx >= 0) items[idx] = item;
+        else items.Add(item);
+
+        Commit();
+        return item;
+    }
+
+    private bool DeleteById<T>(List<T> items, string id, Func<T, string> getId)
     {
         EnsureAvailable();
-        var removed = _rooms.RemoveAll(r => string.Equals(r.Id, id, StringComparison.OrdinalIgnoreCase)) > 0;
+        var removed = items.RemoveAll(item => string.Equals(getId(item), id, StringComparison.OrdinalIgnoreCase)) > 0;
         if (removed) Commit();
         return removed;
     }
@@ -557,7 +530,7 @@ public sealed class WindowLayoutStore
     public string ExportJson() =>
         JsonSerializer.Serialize(
             new WindowLayoutStoreDocument(CurrentFormatVersion, _customSizes, _layouts, _rooms),
-            JsonOptions);
+            CoreJsonOptions.IndentedWithCamelEnumsIgnoreNull);
 
     private void EnsureAvailable()
     {
@@ -597,18 +570,7 @@ public sealed class RoomParkingLedger
 {
     private sealed record LedgerDocument(int Version, IReadOnlyList<ParkedWindowRecord> ParkedWindows);
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
-
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly string? _filePath;
     private readonly Func<DateTimeOffset> _clock;
     private readonly Dictionary<long, ParkedWindowRecord> _entries = [];
@@ -629,7 +591,7 @@ public sealed class RoomParkingLedger
     {
         get
         {
-            lock (_gate) return _entries.Values.OrderBy(e => e.ParkedAtUtc).ThenBy(e => e.Handle).ToList();
+            lock (_gate) return OrderedLocked();
         }
     }
 
@@ -643,7 +605,7 @@ public sealed class RoomParkingLedger
         try
         {
             var raw = File.ReadAllText(filePath);
-            var doc = JsonSerializer.Deserialize<LedgerDocument>(raw, JsonOptions);
+            var doc = JsonSerializer.Deserialize<LedgerDocument>(raw, CoreJsonOptions.IndentedIgnoreNull);
             if (doc?.ParkedWindows is not null)
             {
                 foreach (var entry in doc.ParkedWindows)
@@ -658,7 +620,6 @@ public sealed class RoomParkingLedger
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
             LoadError = ex.Message;
-            _entries.Clear();
         }
     }
 
@@ -769,7 +730,7 @@ public sealed class RoomParkingLedger
         lock (_gate)
         {
             if (_entries.Count == 0) return [];
-            var all = _entries.Values.OrderBy(e => e.ParkedAtUtc).ThenBy(e => e.Handle).ToList();
+            var all = OrderedLocked();
             _entries.Clear();
             PersistLocked();
             return all;
@@ -793,11 +754,13 @@ public sealed class RoomParkingLedger
         }
     }
 
+    private List<ParkedWindowRecord> OrderedLocked() =>
+        _entries.Values.OrderBy(e => e.ParkedAtUtc).ThenBy(e => e.Handle).ToList();
+
     private void PersistLocked()
     {
         if (string.IsNullOrWhiteSpace(_filePath)) return;
-        var ordered = _entries.Values.OrderBy(e => e.ParkedAtUtc).ThenBy(e => e.Handle).ToList();
-        var json = JsonSerializer.Serialize(new LedgerDocument(1, ordered), JsonOptions);
+        var json = JsonSerializer.Serialize(new LedgerDocument(1, OrderedLocked()), CoreJsonOptions.IndentedIgnoreNull);
         AtomicFile.WriteAllText(_filePath, json);
     }
 }

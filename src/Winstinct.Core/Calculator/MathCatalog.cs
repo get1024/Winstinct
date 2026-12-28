@@ -3,8 +3,6 @@ namespace Winstinct.Core.Calculator;
 /// <summary>Built-in mathematical constants, functions, factorial, and bitwise operations.</summary>
 internal static class MathCatalog
 {
-    private const double SafeIntCeiling = 9_007_199_254_740_992.0; // 2^53
-
     public static readonly IReadOnlyDictionary<string, double> Constants =
         new Dictionary<string, double>(StringComparer.Ordinal)
         {
@@ -168,7 +166,7 @@ internal static class MathCatalog
                     }
                 }
 
-                return Math.Abs((double)acc) < SafeIntCeiling ? acc : null;
+                return Math.Abs((double)acc) < CalculatorFormatter.MaxExactInteger ? acc : null;
             }
             case "clamp":
             {
@@ -267,12 +265,12 @@ internal static class MathCatalog
                 return null;
         }
 
-        return Math.Abs((double)result) < SafeIntCeiling ? result : null;
+        return Math.Abs((double)result) < CalculatorFormatter.MaxExactInteger ? result : null;
     }
 
     private static bool TryToSafeInt64(double value, out long integer)
     {
-        if (double.IsFinite(value) && Math.Abs(value) < SafeIntCeiling && Math.Truncate(value) == value)
+        if (double.IsFinite(value) && Math.Abs(value) < CalculatorFormatter.MaxExactInteger && Math.Truncate(value) == value)
         {
             integer = (long)value;
             return true;
@@ -282,7 +280,7 @@ internal static class MathCatalog
         return false;
     }
 
-    private static long Gcd(long a, long b)
+    public static long Gcd(long a, long b)
     {
         while (b != 0)
         {

@@ -111,10 +111,7 @@ public sealed partial class WaveInAudioCapture : IDisposable
 
                 if (openResult != MmSysErrNoError || _hWaveIn == IntPtr.Zero)
                 {
-                    LastError = DescribeMmError("waveInOpen", openResult);
-                    Log.Write($"dictation waveIn open failed: {LastError}");
-                    CleanupLocked();
-                    return false;
+                    return FailStartLocked("waveInOpen", openResult);
                 }
 
                 var headerSize = (uint)Marshal.SizeOf<WaveHdr>();
@@ -151,10 +148,7 @@ public sealed partial class WaveInAudioCapture : IDisposable
                     var prepResult = WaveInPrepareHeader(_hWaveIn, headerPtr, headerSize);
                     if (prepResult != MmSysErrNoError)
                     {
-                        LastError = DescribeMmError("waveInPrepareHeader", prepResult);
-                        Log.Write($"dictation waveIn prepare failed: {LastError}");
-                        CleanupLocked();
-                        return false;
+                        return FailStartLocked("waveInPrepareHeader", prepResult);
                     }
 
                     _buffers[i].Prepared = true;
@@ -162,20 +156,14 @@ public sealed partial class WaveInAudioCapture : IDisposable
                     var addResult = WaveInAddBuffer(_hWaveIn, headerPtr, headerSize);
                     if (addResult != MmSysErrNoError)
                     {
-                        LastError = DescribeMmError("waveInAddBuffer", addResult);
-                        Log.Write($"dictation waveIn addBuffer failed: {LastError}");
-                        CleanupLocked();
-                        return false;
+                        return FailStartLocked("waveInAddBuffer", addResult);
                     }
                 }
 
                 var startResult = WaveInStart(_hWaveIn);
                 if (startResult != MmSysErrNoError)
                 {
-                    LastError = DescribeMmError("waveInStart", startResult);
-                    Log.Write($"dictation waveIn start failed: {LastError}");
-                    CleanupLocked();
-                    return false;
+                    return FailStartLocked("waveInStart", startResult);
                 }
 
                 _isCapturing = true;
@@ -301,8 +289,7 @@ public sealed partial class WaveInAudioCapture : IDisposable
                         var pcm = (short*)slot.DataPtr;
                         for (var s = 0; s < sampleCount; s++)
                         {
-                            var value = pcm[s] / 32768f;
-                            normalized[s] = value < -1f ? -1f : (value > 1f ? 1f : value);
+                            normalized[s] = Math.Clamp(pcm[s] / 32768f, -1f, 1f);
                         }
                     }
 
@@ -388,21 +375,26 @@ public sealed partial class WaveInAudioCapture : IDisposable
             _buffers = null;
         }
 
-        if (_bufferEvent is not null)
-        {
-            try { _bufferEvent.Dispose(); }
-            catch { }
-            _bufferEvent = null;
-        }
-
-        if (_stopEvent is not null)
-        {
-            try { _stopEvent.Dispose(); }
-            catch { }
-            _stopEvent = null;
-        }
+        DisposeWaitHandle(ref _bufferEvent);
+        DisposeWaitHandle(ref _stopEvent);
 
         _isCapturing = false;
+    }
+
+    private bool FailStartLocked(string apiName, uint code)
+    {
+        LastError = DescribeMmError(apiName, code);
+        Log.Write($"dictation {apiName} failed: {LastError}");
+        CleanupLocked();
+        return false;
+    }
+
+    private static void DisposeWaitHandle<T>(ref T? handle) where T : WaitHandle
+    {
+        if (handle is null) return;
+        try { handle.Dispose(); }
+        catch { }
+        handle = null;
     }
 
     private static string DescribeMmError(string apiName, uint code) => code switch

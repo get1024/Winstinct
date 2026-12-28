@@ -41,16 +41,10 @@ public static class CameraSelectionPolicy
             return null;
         }
 
-        if (!string.IsNullOrWhiteSpace(preferredId))
+        var preferredIndex = FindDeviceIndex(devices, preferredId);
+        if (preferredIndex >= 0)
         {
-            var trimmed = preferredId.Trim();
-            for (var i = 0; i < devices.Count; i++)
-            {
-                if (string.Equals(devices[i].Id, trimmed, StringComparison.OrdinalIgnoreCase))
-                {
-                    return devices[i];
-                }
-            }
+            return devices[preferredIndex];
         }
 
         for (var i = 0; i < devices.Count; i++)
@@ -77,21 +71,29 @@ public static class CameraSelectionPolicy
             return null;
         }
 
-        if (devices.Count == 1 || string.IsNullOrWhiteSpace(currentId))
+        var currentIndex = FindDeviceIndex(devices, currentId);
+        return currentIndex >= 0
+            ? devices[(currentIndex + 1) % devices.Count]
+            : SelectPreferred(devices, preferredId: null);
+    }
+
+    private static int FindDeviceIndex(IReadOnlyList<CameraDeviceInfo> devices, string? deviceId)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId))
         {
-            return SelectPreferred(devices, currentId);
+            return -1;
         }
 
-        var trimmed = currentId.Trim();
+        var trimmed = deviceId.Trim();
         for (var i = 0; i < devices.Count; i++)
         {
             if (string.Equals(devices[i].Id, trimmed, StringComparison.OrdinalIgnoreCase))
             {
-                return devices[(i + 1) % devices.Count];
+                return i;
             }
         }
 
-        return SelectPreferred(devices, preferredId: null);
+        return -1;
     }
 
     /// <summary>

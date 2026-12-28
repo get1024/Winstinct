@@ -4,12 +4,10 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Winstinct.Core.Settings;
 using Winstinct.UI;
-using Path = System.IO.Path;
 
 namespace Winstinct.Features.Settings;
 
@@ -19,6 +17,14 @@ namespace Winstinct.Features.Settings;
 /// </summary>
 public sealed partial class SettingsWindow : Window
 {
+    private static readonly SettingsGroup[] Groups =
+    [
+        SettingsGroup.General,
+        SettingsGroup.Launcher,
+        SettingsGroup.Features,
+        SettingsGroup.System,
+    ];
+
     private readonly AppCore _core;
     private readonly SettingsPaneBuilder _paneBuilder;
     private readonly List<string> _history = [];
@@ -39,11 +45,8 @@ public sealed partial class SettingsWindow : Window
         _core = core ?? throw new ArgumentNullException(nameof(core));
         InitializeComponent();
 
-        var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Winstinct.ico");
-        if (File.Exists(icoPath)) Icon = new WindowIcon(icoPath);
-
-        var pngPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Winstinct.png");
-        if (File.Exists(pngPath)) SidebarLogo.Source = new Bitmap(pngPath);
+        SettingsUiKit.ApplyWindowIcon(this);
+        if (SettingsUiKit.AppLogoBitmap is { } logo) SidebarLogo.Source = logo;
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.4) };
         _toastTimer.Tick += (_, _) =>
@@ -72,6 +75,7 @@ public sealed partial class SettingsWindow : Window
         Closed += (_, _) =>
         {
             IsOpen = false;
+            _toastTimer.Stop();
             _core.SettingsChanged -= OnCoreSettingsChanged;
             _core.Index.Changed -= OnIndexChanged;
         };
@@ -210,8 +214,14 @@ public sealed partial class SettingsWindow : Window
     internal void ForceThemeRefresh(bool isDark)
     {
         _syncingTheme = true;
-        RequestedThemeVariant = isDark ? ThemeVariant.Dark : ThemeVariant.Light;
-        _syncingTheme = false;
+        try
+        {
+            RequestedThemeVariant = isDark ? ThemeVariant.Dark : ThemeVariant.Light;
+        }
+        finally
+        {
+            _syncingTheme = false;
+        }
         _theme = isDark ? PaletteTheme.Dark : PaletteTheme.Light;
         ApplyChromeTheme();
         RenderSidebar();
@@ -265,12 +275,7 @@ public sealed partial class SettingsWindow : Window
         _syncingTheme = true;
         try
         {
-            RequestedThemeVariant = _core.Settings.ThemeMode switch
-            {
-                ThemeMode.Dark => ThemeVariant.Dark,
-                ThemeMode.Light => ThemeVariant.Light,
-                _ => ThemeVariant.Default,
-            };
+            RequestedThemeVariant = SettingsUiKit.ToThemeVariant(_core.Settings.ThemeMode);
         }
         finally
         {
@@ -278,12 +283,7 @@ public sealed partial class SettingsWindow : Window
         }
     }
 
-    private PaletteTheme ResolveTheme()
-    {
-        if (RequestedThemeVariant == ThemeVariant.Dark) return PaletteTheme.Dark;
-        if (RequestedThemeVariant == ThemeVariant.Light) return PaletteTheme.Light;
-        return PaletteTheme.For(ActualThemeVariant);
-    }
+    private PaletteTheme ResolveTheme() => SettingsUiKit.ResolveWindowTheme(this);
 
     private void ApplyChromeTheme()
     {
@@ -305,6 +305,8 @@ public sealed partial class SettingsWindow : Window
         SidebarSearchPrompt.Foreground = theme.TextTertiary;
         SidebarSearchBox.Foreground = theme.TextPrimary;
         SidebarSearchBox.CaretBrush = theme.TextPrimary;
+        SidebarSearchClear.Foreground = theme.TextSecondary;
+        SidebarSearchClearGlyph.Foreground = theme.TextSecondary;
 
         HeaderTitle.Foreground = theme.TextPrimary;
         HeaderSubtitle.Foreground = theme.TextSecondary;
@@ -334,51 +336,36 @@ public sealed partial class SettingsWindow : Window
         }
 
         Border? activeBorder = null;
-        var filtering = !string.IsNullOrWhiteSpace(SidebarSearchBox.Text);
-        if (filtering)
+        void AddTabRow(SettingsTabItem tab)
         {
-            foreach (var tab in matches)
-            {
-                var rowBorder = BuildSidebarRow(tab, theme);
-                if (string.Equals(tab.Id, _activeTabId, StringComparison.OrdinalIgnoreCase)) activeBorder = rowBorder;
-                SidebarList.Children.Add(rowBorder);
-            }
-            if (activeBorder is { } activeFiltered)
-            {
-                Dispatcher.UIThread.Post(() => activeFiltered.BringIntoView(), DispatcherPriority.Loaded);
-            }
-            return;
+            var rowBorder = BuildSidebarRow(tab, theme);
+            if (string.Equals(tab.Id, _activeTabId, StringComparison.OrdinalIgnoreCase)) activeBorder = rowBorder;
+            SidebarList.Children.Add(rowBorder);
         }
 
-        var groups = new[]
+        if (!string.IsNullOrWhiteSpace(SidebarSearchBox.Text))
         {
-            SettingsGroup.General,
-            SettingsGroup.Launcher,
-            SettingsGroup.Features,
-            SettingsGroup.System,
-        };
-
-        var isFirst = true;
-        foreach (var group in groups)
+            foreach (var tab in matches) AddTabRow(tab);
+        }
+        else
         {
-            var groupTabs = matches.Where(t => t.Group == group).ToList();
-            if (groupTabs.Count == 0) continue;
-
-            SidebarList.Children.Add(new TextBlock
+            var isFirst = true;
+            foreach (var group in Groups)
             {
-                Text = SettingsCatalog.GroupTitle(group),
-                FontSize = 11,
-                FontWeight = FontWeight.SemiBold,
-                Foreground = theme.TextTertiary,
-                Margin = new Thickness(10, isFirst ? 2 : 12, 10, 4),
-            });
-            isFirst = false;
+                var groupTabs = matches.Where(t => t.Group == group).ToList();
+                if (groupTabs.Count == 0) continue;
 
-            foreach (var tab in groupTabs)
-            {
-                var rowBorder = BuildSidebarRow(tab, theme);
-                if (string.Equals(tab.Id, _activeTabId, StringComparison.OrdinalIgnoreCase)) activeBorder = rowBorder;
-                SidebarList.Children.Add(rowBorder);
+                SidebarList.Children.Add(new TextBlock
+                {
+                    Text = SettingsCatalog.GroupTitle(group),
+                    FontSize = 11,
+                    FontWeight = FontWeight.SemiBold,
+                    Foreground = theme.TextTertiary,
+                    Margin = new Thickness(10, isFirst ? 2 : 12, 10, 4),
+                });
+                isFirst = false;
+
+                foreach (var tab in groupTabs) AddTabRow(tab);
             }
         }
 
@@ -395,7 +382,6 @@ public sealed partial class SettingsWindow : Window
         var row = new Grid { ColumnSpacing = 9 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         row.Children.Add(SettingsUiKit.CreateIconBadge(tab.Glyph, tab.Tint, size: 22));
 
@@ -410,26 +396,6 @@ public sealed partial class SettingsWindow : Window
         };
         Grid.SetColumn(title, 1);
         row.Children.Add(title);
-
-        if (tab.RoadmapWave is { } wave)
-        {
-            var pill = new Border
-            {
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(5, 1),
-                Background = theme.ControlSurface,
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock
-                {
-                    Text = $"W{wave}",
-                    FontSize = 9.5,
-                    FontWeight = FontWeight.SemiBold,
-                    Foreground = theme.TextTertiary,
-                },
-            };
-            Grid.SetColumn(pill, 2);
-            row.Children.Add(pill);
-        }
 
         var border = new Border
         {
@@ -481,6 +447,7 @@ public sealed partial class SettingsWindow : Window
         ToastText.Foreground = isError ? _theme.Destructive : _theme.TextPrimary;
         ToastBanner.IsVisible = true;
         _toastTimer.Stop();
+        _toastTimer.Interval = TimeSpan.FromSeconds(isError ? 4.5 : 3.4);
         _toastTimer.Start();
     }
 }

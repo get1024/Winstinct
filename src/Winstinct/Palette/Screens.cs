@@ -11,6 +11,7 @@ using Winstinct.Features.Snippets;
 using Winstinct.Launcher;
 using Winstinct.Services;
 using Winstinct.UI;
+using Windows.System;
 
 namespace Winstinct.Palette;
 
@@ -38,7 +39,6 @@ public interface IPaletteHost
 public interface IPaletteScreen
 {
     string Placeholder { get; }
-    bool IsRoot { get; }
     IReadOnlyList<Row> Rows { get; }
     /// <summary>Raised when rows change without a keystroke, such as file hits arriving.</summary>
     event Action? RowsChanged;
@@ -186,7 +186,7 @@ public sealed class RowActions(AppCore core, IPaletteHost host)
         {
             new(PrimaryTitle(row), entry.App is null ? "\uE768" : "\uE8A7", () => Activate(row, query))
             {
-                Shortcut = new Chord(Windows.System.VirtualKey.Enter),
+                Shortcut = new Chord(VirtualKey.Enter),
             },
         };
         if (row.Role is EntryRole.Fallback or EntryRole.Contextual) return items;
@@ -200,19 +200,19 @@ public sealed class RowActions(AppCore core, IPaletteHost host)
                     core.Ranking.Visit(entry.PreferenceKey, null);
                     host.Dismiss();
                 }))
-                { Shortcut = new Chord(Windows.System.VirtualKey.Enter, Control: true, Shift: true) });
+                { Shortcut = new Chord(VirtualKey.Enter, Control: true, Shift: true) });
                 items.Add(new MenuItem(L.OpenFileLocation, "\uED43", () => Guard(() =>
                 {
                     AppLauncher.Reveal(app.TargetPath!);
                     host.Dismiss();
                 }))
-                { Shortcut = new Chord(Windows.System.VirtualKey.Enter, Control: true) });
+                { Shortcut = new Chord(VirtualKey.Enter, Control: true) });
                 items.Add(new MenuItem(L.CopyPath, "\uE8C8", () => Guard(() =>
                 {
                     FileEffects.CopyText(app.TargetPath!);
                     host.ShowNotice(L.CopyPath);
                 }))
-                { Shortcut = new Chord(Windows.System.VirtualKey.C, Control: true, Shift: true), StartsSection = true });
+                { Shortcut = new Chord(VirtualKey.C, Control: true, Shift: true), StartsSection = true });
             }
             if (core.UninstallAppHandler is { } uninstallHandler)
             {
@@ -227,7 +227,7 @@ public sealed class RowActions(AppCore core, IPaletteHost host)
                 FileEffects.CopyText(deeplink);
                 host.ShowNotice(L.CopyDeeplink);
             }))
-            { Shortcut = new Chord(Windows.System.VirtualKey.L, Control: true, Alt: true) });
+            { Shortcut = new Chord(VirtualKey.L, Control: true, Alt: true) });
         }
         items.AddRange(FavoriteItems(entry.PreferenceKey, row.Role == EntryRole.Favorite));
         if (core.Ranking.HasRanking(entry.PreferenceKey))
@@ -256,14 +256,14 @@ public sealed class RowActions(AppCore core, IPaletteHost host)
         {
             new(file.IsFolder ? L.OpenFolder : L.OpenFile, "\uE8E5", () => Guard(() => OpenFile(file)))
             {
-                Shortcut = new Chord(Windows.System.VirtualKey.Enter),
+                Shortcut = new Chord(VirtualKey.Enter),
             },
             new(L.ShowInExplorer, "\uED43", () => Guard(() =>
             {
                 AppLauncher.Reveal(file.Path);
                 host.Dismiss();
             }))
-            { Shortcut = new Chord(Windows.System.VirtualKey.Enter, Control: true) },
+            { Shortcut = new Chord(VirtualKey.Enter, Control: true) },
         };
         if (!file.IsFolder)
         {
@@ -275,26 +275,26 @@ public sealed class RowActions(AppCore core, IPaletteHost host)
         }
         items.Add(new MenuItem(L.Properties, "\uE946", () => Guard(() => AppLauncher.ShowProperties(file.Path)))
         {
-            Shortcut = new Chord(Windows.System.VirtualKey.Enter, Alt: true),
+            Shortcut = new Chord(VirtualKey.Enter, Alt: true),
         });
         items.Add(new MenuItem(L.CopyFile, "\uE8C8", () => Guard(async () =>
         {
             await FileEffects.CopyFileAsync(file.Path, file.IsFolder);
             host.ShowNotice(L.CopyFile);
         }))
-        { Shortcut = new Chord(Windows.System.VirtualKey.C, Control: true, Shift: true), StartsSection = true });
+        { Shortcut = new Chord(VirtualKey.C, Control: true, Shift: true), StartsSection = true });
         items.Add(new MenuItem(L.CopyName, "\uE8AC", () => Guard(() =>
         {
             FileEffects.CopyText(file.Name);
             host.ShowNotice(L.CopyName);
         }))
-        { Shortcut = new Chord(Windows.System.VirtualKey.C, Control: true, Alt: true) });
+        { Shortcut = new Chord(VirtualKey.C, Control: true, Alt: true) });
         items.Add(new MenuItem(L.CopyPath, "\uE71B", () => Guard(() =>
         {
             FileEffects.CopyText(file.Path);
             host.ShowNotice(L.CopyPath);
         }))
-        { Shortcut = new Chord(Windows.System.VirtualKey.C, Control: true, Alt: true, Shift: true) });
+        { Shortcut = new Chord(VirtualKey.C, Control: true, Alt: true, Shift: true) });
         items.AddRange(FavoriteItems(key, core.Favorites.Contains(key)));
         items.Add(new MenuItem(L.MoveToRecycleBin, "\uE74D", () =>
         {
@@ -308,7 +308,7 @@ public sealed class RowActions(AppCore core, IPaletteHost host)
                 host.ShowNotice(L.MoveToRecycleBin, isError: true);
             }
         })
-        { Shortcut = new Chord(Windows.System.VirtualKey.Delete, Control: true), IsDestructive = true, StartsSection = true });
+        { Shortcut = new Chord(VirtualKey.Delete, Control: true), IsDestructive = true, StartsSection = true });
         return items;
     }
 
@@ -320,27 +320,23 @@ public sealed class RowActions(AppCore core, IPaletteHost host)
             core.Favorites.Toggle(key);
             host.Rerender();
         })
-        { Shortcut = new Chord(Windows.System.VirtualKey.F, Control: true, Shift: true), StartsSection = true };
+        { Shortcut = new Chord(VirtualKey.F, Control: true, Shift: true), StartsSection = true };
         if (!favorite) yield break;
         yield return new MenuItem(L.MoveFavoriteUp, "\uE74A", () =>
         {
             core.Favorites.Move(key, -1);
             host.Rerender();
         })
-        { Shortcut = new Chord(Windows.System.VirtualKey.Up, Control: true, Alt: true) };
+        { Shortcut = new Chord(VirtualKey.Up, Control: true, Alt: true) };
         yield return new MenuItem(L.MoveFavoriteDown, "\uE74B", () =>
         {
             core.Favorites.Move(key, 1);
             host.Rerender();
         })
-        { Shortcut = new Chord(Windows.System.VirtualKey.Down, Control: true, Alt: true) };
+        { Shortcut = new Chord(VirtualKey.Down, Control: true, Alt: true) };
     }
 
-    private void Guard(Action action)
-    {
-        try { action(); }
-        catch (Exception e) { host.ShowNotice(e.Message, isError: true); }
-    }
+    private void Guard(Action action) => host.Guard(action);
 
     private async void Guard(Func<Task> action)
     {
@@ -363,7 +359,6 @@ public sealed class LauncherScreen(AppCore core, IPaletteHost host) : IPaletteSc
     private sealed record CustomCommandHit(CustomCommandEntry Entry);
 
     public string Placeholder => L.SearchPlaceholder;
-    public bool IsRoot => true;
     public IReadOnlyList<Row> Rows { get; private set; } = [];
     public Control? TopBanner => _topBanner;
     public event Action? RowsChanged;
@@ -371,29 +366,22 @@ public sealed class LauncherScreen(AppCore core, IPaletteHost host) : IPaletteSc
     public void Update(string query)
     {
         _query = query;
-        var trimmed = query.Trim();
-        _topBanner = trimmed.Length > 0
-            ? (core.Settings.Calculator.Enabled && core.Settings.ShowCalculatorInLauncher
-                ? core.InlineBannerProvider?.Invoke(trimmed, host.CurrentTheme, host)
-                : null)
-            : (core.Settings.Widgets.Enabled && core.Settings.Widgets.ShowInRoot
-                ? core.RootWidgetRowProvider?.Invoke(host.CurrentTheme, host)
-                : null);
+        _topBanner = BuildTopBanner(query.Trim(), host.CurrentTheme);
         Rows = Build();
         RequestFiles();
     }
 
-    public void OnThemeChanged(PaletteTheme theme)
-    {
-        var trimmed = _query.Trim();
-        _topBanner = trimmed.Length > 0
+    public void OnThemeChanged(PaletteTheme theme) =>
+        _topBanner = BuildTopBanner(_query.Trim(), theme);
+
+    private Control? BuildTopBanner(string trimmed, PaletteTheme theme) =>
+        trimmed.Length > 0
             ? (core.Settings.Calculator.Enabled && core.Settings.ShowCalculatorInLauncher
                 ? core.InlineBannerProvider?.Invoke(trimmed, theme, host)
                 : null)
             : (core.Settings.Widgets.Enabled && core.Settings.Widgets.ShowInRoot
                 ? core.RootWidgetRowProvider?.Invoke(theme, host)
                 : null);
-    }
 
     public string PrimaryTitle(Row row)
     {
@@ -445,20 +433,20 @@ public sealed class LauncherScreen(AppCore core, IPaletteHost host) : IPaletteSc
             return
             [
                 new(L.OpenQuicklink, "\uE71B", () => QuicklinksFeature.ExecuteQuicklink(core, host, hit.Entry, hit.InlineArg))
-                { Shortcut = new Chord(Windows.System.VirtualKey.Enter) },
+                { Shortcut = new Chord(VirtualKey.Enter) },
                 new(L.Edit, "\uE70F", () => host.PushScreen(QuicklinksFeature.CreateEditorScreen(core, host, hit.Entry)))
-                { Shortcut = new Chord(Windows.System.VirtualKey.E, Control: true) },
+                { Shortcut = new Chord(VirtualKey.E, Control: true) },
                 new(L.Copy, "\uE8C8", () => { FileEffects.CopyText(hit.Entry.Link); host.ShowNotice(L.Copied); })
-                { Shortcut = new Chord(Windows.System.VirtualKey.C, Control: true) },
+                { Shortcut = new Chord(VirtualKey.C, Control: true) },
             ];
         }
         if (row is CustomRow { Tag: SnippetHit snippetHit })
         {
             return
             [
-                new(L.Paste, "\uE77F", () => Activate(row)) { Shortcut = new Chord(Windows.System.VirtualKey.Enter) },
+                new(L.Paste, "\uE77F", () => Activate(row)) { Shortcut = new Chord(VirtualKey.Enter) },
                 new(L.Edit, "\uE70F", () => host.PushScreen(SnippetsFeature.CreateEditorScreen(core, host, snippetHit.Entry)))
-                { Shortcut = new Chord(Windows.System.VirtualKey.E, Control: true) },
+                { Shortcut = new Chord(VirtualKey.E, Control: true) },
             ];
         }
         return _actions.Actions(row, _query);
@@ -563,19 +551,22 @@ public sealed class LauncherScreen(AppCore core, IPaletteHost host) : IPaletteSc
             {
                 if (core.Quicklinks.Find(fallbackId) is { IsEnabled: true } fallbackLink)
                 {
-                    rows.Add(new CustomRow(
-                        Id: "fallback-ql-" + fallbackLink.Id,
-                        Title: fallbackLink.Name,
-                        Subtitle: trimmed,
-                        Trailing: L.Quicklink,
-                        Glyph: QuicklinksFeature.ResolveGlyph(fallbackLink),
-                        Tint: QuicklinksFeature.ResolveTint(fallbackLink),
-                        Tag: new QuicklinkHit(fallbackLink, trimmed)));
+                    rows.Add(BuildQuicklinkRow("fallback-ql-" + fallbackLink.Id, fallbackLink, trimmed, trimmed));
                 }
             }
         }
         return rows;
     }
+
+    private static CustomRow BuildQuicklinkRow(string id, QuicklinkEntry entry, string subtitle, string? inlineArg) =>
+        new(
+            Id: id,
+            Title: entry.Name,
+            Subtitle: subtitle,
+            Trailing: L.Quicklink,
+            Glyph: QuicklinksFeature.ResolveGlyph(entry),
+            Tint: QuicklinksFeature.ResolveTint(entry),
+            Tag: new QuicklinkHit(entry, inlineArg));
 
     private List<Row> MatchingQuicklinkRows(string trimmed)
     {
@@ -593,28 +584,14 @@ public sealed class LauncherScreen(AppCore core, IPaletteHost host) : IPaletteSc
             var rest = trimmed[(spaceIdx + 1)..].Trim();
             if (rest.Length > 0 && core.Quicklinks.FindByKeyword(kw) is { } kwEntry && seen.Add(kwEntry.Id))
             {
-                list.Add(new CustomRow(
-                    Id: "ql-kw-" + kwEntry.Id,
-                    Title: kwEntry.Name,
-                    Subtitle: rest,
-                    Trailing: L.Quicklink,
-                    Glyph: QuicklinksFeature.ResolveGlyph(kwEntry),
-                    Tint: QuicklinksFeature.ResolveTint(kwEntry),
-                    Tag: new QuicklinkHit(kwEntry, rest)));
+                list.Add(BuildQuicklinkRow("ql-kw-" + kwEntry.Id, kwEntry, rest, rest));
             }
         }
 
         foreach (var entry in core.Quicklinks.Search(trimmed, core.Settings.SearchSensitivity, limit: 4))
         {
             if (!entry.IsEnabled || !seen.Add(entry.Id)) continue;
-            list.Add(new CustomRow(
-                Id: "ql-" + entry.Id,
-                Title: entry.Name,
-                Subtitle: entry.Link,
-                Trailing: L.Quicklink,
-                Glyph: QuicklinksFeature.ResolveGlyph(entry),
-                Tint: QuicklinksFeature.ResolveTint(entry),
-                Tag: new QuicklinkHit(entry, null)));
+            list.Add(BuildQuicklinkRow("ql-" + entry.Id, entry, entry.Link, null));
         }
         return list;
     }
@@ -704,7 +681,6 @@ public sealed class FileSearchScreen(AppCore core, IPaletteHost host) : IPalette
 
     public FileSearchFilter Filter { get; set; } = FileSearchFilter.All;
     public string Placeholder => L.SearchFilesPlaceholder;
-    public bool IsRoot { get; init; }
     public bool UsesSplitPane => true;
     public string? EmptyMessage => L.NoFilesFound;
     public string? FilterButtonTitle => FilterTitle(Filter);

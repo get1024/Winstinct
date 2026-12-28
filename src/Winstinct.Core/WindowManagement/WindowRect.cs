@@ -9,9 +9,6 @@ public readonly record struct WindowRect(int Left, int Top, int Right, int Botto
 {
     public static WindowRect Empty => new(0, 0, 0, 0);
 
-    public static WindowRect FromPositionAndSize(int left, int top, int width, int height) =>
-        new(left, top, left + Math.Max(0, width), top + Math.Max(0, height));
-
     [JsonIgnore]
     public int Width => Math.Max(0, Right - Left);
 
@@ -72,12 +69,13 @@ public readonly record struct WindowRect(int Left, int Top, int Right, int Botto
     /// Shrinks all four sides inward by <paramref name="gap"/> pixels without ever inverting the rectangle.
     /// Non-positive gaps return the rectangle unchanged.
     /// </summary>
-    public WindowRect Inset(int gap)
-    {
-        if (gap <= 0) return this;
+    public WindowRect Inset(int gap) =>
+        gap <= 0 ? this : Inset(gap, gap, gap, gap);
 
-        var left = Left + gap;
-        var right = Right - gap;
+    internal WindowRect Inset(int leftInset, int topInset, int rightInset, int bottomInset)
+    {
+        var left = Left + leftInset;
+        var right = Right - rightInset;
         if (left > right)
         {
             var cx = CenterX;
@@ -85,8 +83,8 @@ public readonly record struct WindowRect(int Left, int Top, int Right, int Botto
             right = cx;
         }
 
-        var top = Top + gap;
-        var bottom = Bottom - gap;
+        var top = Top + topInset;
+        var bottom = Bottom - bottomInset;
         if (top > bottom)
         {
             var cy = CenterY;
@@ -251,26 +249,6 @@ public static class DwmBorderCompensation
     /// <summary>
     /// Converts an outer Win32 window rectangle into its visible extended-frame bounds using <paramref name="insets"/>.
     /// </summary>
-    public static WindowRect ToVisibleBounds(WindowRect windowOuter, DwmBorderInsets insets)
-    {
-        var left = windowOuter.Left + insets.Left;
-        var right = windowOuter.Right - insets.Right;
-        if (left > right)
-        {
-            var cx = windowOuter.CenterX;
-            left = cx;
-            right = cx;
-        }
-
-        var top = windowOuter.Top + insets.Top;
-        var bottom = windowOuter.Bottom - insets.Bottom;
-        if (top > bottom)
-        {
-            var cy = windowOuter.CenterY;
-            top = cy;
-            bottom = cy;
-        }
-
-        return new WindowRect(left, top, right, bottom);
-    }
+    public static WindowRect ToVisibleBounds(WindowRect windowOuter, DwmBorderInsets insets) =>
+        windowOuter.Inset(insets.Left, insets.Top, insets.Right, insets.Bottom);
 }

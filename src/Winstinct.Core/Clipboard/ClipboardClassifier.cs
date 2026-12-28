@@ -20,7 +20,7 @@ public readonly record struct ColorValue
         Alpha = Clamp(alpha);
     }
 
-    public bool HasAlpha => (int)Math.Round(Alpha * 255.0, MidpointRounding.AwayFromZero) < 255;
+    public bool HasAlpha => ToByte(Alpha) < 255;
 
     /// <summary>Packs this color into <c>0xAARRGGBB</c>.</summary>
     public uint ToArgb()
@@ -106,7 +106,7 @@ public readonly record struct ColorValue
             return false;
         }
 
-        if (trimmed[^1] == ')' && IsAsciiLetter(trimmed[0]))
+        if (trimmed[^1] == ')' && char.IsAsciiLetter(trimmed[0]))
         {
             return TryParseFunctional(trimmed, out color);
         }
@@ -135,7 +135,7 @@ public readonly record struct ColorValue
 
         foreach (var c in digits)
         {
-            if (!IsAsciiHexDigit(c)) return false;
+            if (!char.IsAsciiHexDigit(c)) return false;
         }
 
         if (digits.Length is 3 or 4)
@@ -264,12 +264,7 @@ public readonly record struct ColorValue
         if (text.Length == 0) return false;
         var isPercent = text[^1] == '%';
         var numeric = isPercent ? text.AsSpan(0, text.Length - 1) : text.AsSpan();
-        if (!IsPlainDecimal(numeric)) return false;
-        if (!double.TryParse(numeric, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var parsed)
-            || !double.IsFinite(parsed))
-        {
-            return false;
-        }
+        if (!TryParsePlainDecimal(numeric, out var parsed)) return false;
         value = isPercent ? parsed / 100.0 : parsed / scale;
         return double.IsFinite(value);
     }
@@ -284,45 +279,49 @@ public readonly record struct ColorValue
     {
         degrees = 0;
         if (text.Length == 0) return false;
-        var lower = text.ToLowerInvariant();
+
+        var span = text.AsSpan();
         double factor;
         ReadOnlySpan<char> numeric;
-        if (lower.EndsWith("deg", StringComparison.Ordinal))
+        if (span.EndsWith("deg", StringComparison.OrdinalIgnoreCase))
         {
             factor = 1.0;
-            numeric = lower.AsSpan(0, lower.Length - 3);
+            numeric = span[..^3];
         }
-        else if (lower.EndsWith("turn", StringComparison.Ordinal))
+        else if (span.EndsWith("turn", StringComparison.OrdinalIgnoreCase))
         {
             factor = 360.0;
-            numeric = lower.AsSpan(0, lower.Length - 4);
+            numeric = span[..^4];
         }
-        else if (lower.EndsWith("grad", StringComparison.Ordinal))
+        else if (span.EndsWith("grad", StringComparison.OrdinalIgnoreCase))
         {
             factor = 0.9;
-            numeric = lower.AsSpan(0, lower.Length - 4);
+            numeric = span[..^4];
         }
-        else if (lower.EndsWith("rad", StringComparison.Ordinal))
+        else if (span.EndsWith("rad", StringComparison.OrdinalIgnoreCase))
         {
             factor = 180.0 / Math.PI;
-            numeric = lower.AsSpan(0, lower.Length - 3);
+            numeric = span[..^3];
         }
         else
         {
             factor = 1.0;
-            numeric = lower.AsSpan();
+            numeric = span;
         }
 
-        if (!IsPlainDecimal(numeric)) return false;
-        if (!double.TryParse(numeric, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var parsed)
-            || !double.IsFinite(parsed))
-        {
-            return false;
-        }
+        if (!TryParsePlainDecimal(numeric, out var parsed)) return false;
 
         var raw = parsed * factor;
         degrees = ((raw % 360.0) + 360.0) % 360.0;
         return true;
+    }
+
+    private static bool TryParsePlainDecimal(ReadOnlySpan<char> numeric, out double parsed)
+    {
+        parsed = 0;
+        return IsPlainDecimal(numeric)
+            && double.TryParse(numeric, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out parsed)
+            && double.IsFinite(parsed);
     }
 
     private static bool IsPlainDecimal(ReadOnlySpan<char> span)
@@ -352,8 +351,6 @@ public readonly record struct ColorValue
         return hasDigit;
     }
 
-    private static bool IsAsciiLetter(char c) => (c is >= 'a' and <= 'z') || (c is >= 'A' and <= 'Z');
-    private static bool IsAsciiHexDigit(char c) => (c is >= '0' and <= '9') || (c is >= 'a' and <= 'f') || (c is >= 'A' and <= 'F');
     private static bool ContainsAsciiHexLetter(ReadOnlySpan<char> span)
     {
         foreach (var c in span)
@@ -433,7 +430,7 @@ public static class ClipboardClassifier
             return new ClipboardClassification(ClipboardContentKind.Text, null);
         }
 
-        if (IsLink(token))
+        if (IsLinkToken(token))
         {
             return new ClipboardClassification(ClipboardContentKind.Link, null);
         }
@@ -462,11 +459,11 @@ public static class ClipboardClassifier
         }
 
         var token = text.Trim();
-        if (token.Length == 0 || ContainsWhitespace(token))
-        {
-            return false;
-        }
+        return token.Length > 0 && !ContainsWhitespace(token) && IsLinkToken(token);
+    }
 
+    private static bool IsLinkToken(string token)
+    {
         var schemeSep = token.IndexOf("://", StringComparison.Ordinal);
         if (schemeSep >= 0)
         {
@@ -488,19 +485,10 @@ public static class ClipboardClassifier
     }
 
     /// <summary>Computes a lowercase SHA-256 hex digest for UTF-8 text.</summary>
-    public static string ComputeHash(string text)
-    {
-        ArgumentNullException.ThrowIfNull(text);
-        return ComputeHash(Encoding.UTF8.GetBytes(text));
-    }
+    public static string ComputeHash(string text) => CoreFormatting.ComputeSha256Hex(text);
 
     /// <summary>Computes a lowercase SHA-256 hex digest for arbitrary bytes.</summary>
-    public static string ComputeHash(ReadOnlySpan<byte> bytes)
-    {
-        Span<byte> digest = stackalloc byte[32];
-        SHA256.HashData(bytes, digest);
-        return Convert.ToHexStringLower(digest);
-    }
+    public static string ComputeHash(ReadOnlySpan<byte> bytes) => CoreFormatting.ComputeSha256Hex(bytes);
 
     /// <summary>Computes a deduplication SHA-256 hash for a clipboard capture.</summary>
     public static string ComputeHash(ClipboardCapture capture, ClipboardContentKind? kind = null)
@@ -523,11 +511,12 @@ public static class ClipboardClassifier
             {
                 if (capture.ImageBytes is { Length: > 0 } imageBytes)
                 {
-                    var prefix = "image\0"u8;
-                    var combined = new byte[prefix.Length + imageBytes.Length];
-                    prefix.CopyTo(combined);
-                    imageBytes.CopyTo(combined, prefix.Length);
-                    return ComputeHash(combined);
+                    using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                    hasher.AppendData("image\0"u8);
+                    hasher.AppendData(imageBytes);
+                    Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+                    hasher.GetHashAndReset(digest);
+                    return Convert.ToHexStringLower(digest);
                 }
                 return ComputeHash("image-path\0" + (capture.ImageRelativePath?.Trim() ?? string.Empty));
             }
@@ -674,11 +663,11 @@ public static class ClipboardClassifier
 
     private static bool IsValidScheme(ReadOnlySpan<char> scheme)
     {
-        if (scheme.IsEmpty || !IsAsciiLetter(scheme[0])) return false;
+        if (scheme.IsEmpty || !char.IsAsciiLetter(scheme[0])) return false;
         for (var i = 1; i < scheme.Length; i++)
         {
             var c = scheme[i];
-            if (!(IsAsciiLetter(c) || (c is >= '0' and <= '9') || c is '+' or '-' or '.'))
+            if (!(char.IsAsciiLetterOrDigit(c) || c is '+' or '-' or '.'))
             {
                 return false;
             }
@@ -727,7 +716,7 @@ public static class ClipboardClassifier
         if (labelCount < 2 || last.Length < 2) return false;
         foreach (var c in last)
         {
-            if (!IsAsciiLetter(c)) return false;
+            if (!char.IsAsciiLetter(c)) return false;
         }
         tld = last;
         return true;
@@ -738,12 +727,10 @@ public static class ClipboardClassifier
         if (label.IsEmpty || label[0] == '-' || label[^1] == '-') return false;
         foreach (var c in label)
         {
-            if (!(IsAsciiLetter(c) || (c is >= '0' and <= '9') || c == '-')) return false;
+            if (!(char.IsAsciiLetterOrDigit(c) || c == '-')) return false;
         }
         return true;
     }
-
-    private static bool IsAsciiLetter(char c) => (c is >= 'a' and <= 'z') || (c is >= 'A' and <= 'Z');
 
     private static string NormalizeAppName(string raw)
     {

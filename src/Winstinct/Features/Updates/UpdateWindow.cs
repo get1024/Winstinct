@@ -6,14 +6,11 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
-using Avalonia.Threading;
 using Winstinct.Core.Settings;
 using Winstinct.Core.Updates;
-using Winstinct.Features.Settings;
 using Winstinct.Launcher;
 using Winstinct.Services;
 using Winstinct.UI;
-using Path = System.IO.Path;
 
 namespace Winstinct.Features.Updates;
 
@@ -23,7 +20,6 @@ namespace Winstinct.Features.Updates;
 /// </summary>
 public sealed class UpdateWindow : Window
 {
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
     private static UpdateWindow? _active;
 
     private readonly AppCore _core;
@@ -41,6 +37,7 @@ public sealed class UpdateWindow : Window
     private readonly Button _browserButton;
     private readonly Button _skipButton;
     private readonly Button _laterButton;
+    private readonly TextBlock _laterLabel;
 
     private CancellationTokenSource? _downloadCts;
     private VerifiedUpdatePackage? _verifiedPackage;
@@ -62,8 +59,6 @@ public sealed class UpdateWindow : Window
         Title = L.T("Winstinct Software Update", "Winstinct 软件更新");
         Width = 540;
         Height = 460;
-        MinWidth = 480;
-        MinHeight = 400;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         SubWindowChrome.Configure(this, titleBarHeight: 36);
@@ -71,12 +66,11 @@ public sealed class UpdateWindow : Window
         Background = Brushes.Transparent;
         RequestedThemeVariant = _theme.IsDark ? ThemeVariant.Dark : ThemeVariant.Light;
 
-        var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Winstinct.ico");
-        if (File.Exists(icoPath)) Icon = new WindowIcon(icoPath);
+        SubWindowChrome.ApplyWindowIcon(this);
 
         var root = new Grid
         {
-            Background = SettingsUiKit.WindowCanvas(_theme),
+            Background = SubWindowChrome.WindowCanvas(_theme),
             RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto,Auto"),
         };
 
@@ -120,15 +114,14 @@ public sealed class UpdateWindow : Window
             ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
         };
 
-        var pngPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Winstinct.png");
-        if (File.Exists(pngPath))
+        if (SubWindowChrome.AppLogoBitmap is { } logoBitmap)
         {
             var img = new Image
             {
                 Width = 48,
                 Height = 48,
                 Stretch = Stretch.Uniform,
-                Source = new Bitmap(pngPath),
+                Source = logoBitmap,
                 VerticalAlignment = VerticalAlignment.Center,
             };
             RenderOptions.SetBitmapInterpolationMode(img, BitmapInterpolationMode.HighQuality);
@@ -136,7 +129,7 @@ public sealed class UpdateWindow : Window
         }
         else
         {
-            header.Children.Add(SettingsUiKit.CreateIconBadge("\uE896", IconTint.Blue, size: 48));
+            header.Children.Add(SubWindowChrome.CreateIconBadge("\uE896", IconTint.Blue, size: 48));
         }
 
         var headlineStack = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
@@ -154,7 +147,7 @@ public sealed class UpdateWindow : Window
             Text = $"v{_currentVersion}  →  v{_manifest.Version}",
             FontSize = 12.5,
             FontWeight = FontWeight.Medium,
-            Foreground = SettingsUiKit.AccentBrush(_theme),
+            Foreground = _theme.Accent,
             VerticalAlignment = VerticalAlignment.Center,
         });
         if (_manifest.InstallerAsset is { SizeBytes: > 0 } instAsset)
@@ -177,7 +170,7 @@ public sealed class UpdateWindow : Window
             UpdateInstallMode.PerMachineInstaller => L.T("System Install (UAC)", "系统安装（需 UAC）"),
             _ => L.T("Portable Build", "便携版"),
         };
-        var modePill = SettingsUiKit.StatusPill(modeLabel, SettingsUiKit.AccentBrush(_theme), _theme);
+        var modePill = SubWindowChrome.StatusPill(modeLabel, _theme.Accent, _theme);
         modePill.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(modePill, 2);
         header.Children.Add(modePill);
@@ -232,7 +225,7 @@ public sealed class UpdateWindow : Window
             Maximum = 100,
             Value = 0,
             CornerRadius = new CornerRadius(3),
-            Foreground = SettingsUiKit.AccentBrush(_theme),
+            Foreground = _theme.Accent,
             Background = _theme.ControlSurface,
             IsVisible = false,
         };
@@ -289,13 +282,13 @@ public sealed class UpdateWindow : Window
 
         var leftActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         _skipButton = BuildActionButton(L.T("Skip Version", "跳过此版本"), isPrimary: false, out _);
-        _browserButton = BuildActionButton(L.T("GitHub ↗", "浏览器打开 ↗"), isPrimary: false, out _);
+        _browserButton = BuildActionButton(L.T("GitHub", "浏览器打开"), isPrimary: false, out _, glyph: "\uE8A7");
         leftActions.Children.Add(_skipButton);
         leftActions.Children.Add(_browserButton);
         footer.Children.Add(leftActions);
 
         var rightActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        _laterButton = BuildActionButton(L.T("Later", "稍后"), isPrimary: false, out _);
+        _laterButton = BuildActionButton(L.T("Later", "稍后"), isPrimary: false, out _laterLabel);
 
         var canSilentInstall = _manifest.InstallerAsset is not null && _manifest.ChecksumsAsset is not null;
         var primaryText = !canSilentInstall
@@ -356,6 +349,7 @@ public sealed class UpdateWindow : Window
         {
             if (existing._manifest.Version == manifest.Version)
             {
+                if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
                 existing.Activate();
                 return;
             }
@@ -385,7 +379,7 @@ public sealed class UpdateWindow : Window
         _primaryButton.IsEnabled = false;
         _primaryButton.Opacity = 0.65;
         _skipButton.IsEnabled = false;
-        _laterButton.Content = L.T("Cancel", "取消");
+        _laterLabel.Text = L.T("Cancel", "取消");
 
         var cts = new CancellationTokenSource();
         _downloadCts = cts;
@@ -443,7 +437,7 @@ public sealed class UpdateWindow : Window
             _primaryButton.IsEnabled = true;
             _primaryButton.Opacity = 1.0;
             _skipButton.IsEnabled = true;
-            _laterButton.Content = L.T("Later", "稍后");
+            _laterLabel.Text = L.T("Later", "稍后");
         }
     }
 
@@ -483,7 +477,7 @@ public sealed class UpdateWindow : Window
 
     private Button BuildActionButton(string label, bool isPrimary, out TextBlock textBlock, string? glyph = null)
     {
-        var accent = SettingsUiKit.AccentBrush(_theme);
+        var accent = _theme.Accent;
         textBlock = new TextBlock
         {
             Text = label,
@@ -500,7 +494,7 @@ public sealed class UpdateWindow : Window
             stack.Children.Add(new TextBlock
             {
                 Text = glyph,
-                FontFamily = GlyphFont,
+                FontFamily = PaletteTheme.GlyphFont,
                 FontSize = 13,
                 Foreground = isPrimary ? Brushes.White : _theme.TextPrimary,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -573,18 +567,7 @@ public sealed class UpdateWindow : Window
         win._progressBar.Value = 64;
         win._statusText.Text = L.T("Downloading installer… 30.8 / 48.2 MB (64%) · SHA-256 & SignPath verified before install", "正在下载安装包… 30.8 / 48.2 MB（64%）· 安装前自动校验 SHA-256 与 SignPath 签名");
 
-        win.Show();
-        await Task.Delay(220);
-        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
-
-        var scale = win.RenderScaling > 0 ? win.RenderScaling : 1.0;
-        var pxW = Math.Max(1, (int)Math.Round(win.Width * scale));
-        var pxH = Math.Max(1, (int)Math.Round(win.Height * scale));
-        using var rtb = new RenderTargetBitmap(new PixelSize(pxW, pxH), new Vector(96 * scale, 96 * scale));
-        rtb.Render(win);
-        rtb.Save(outputPath, new PngBitmapEncoderOptions());
-
-        win.Close();
+        await SubWindowChrome.CapturePreviewPngAsync(win, win, outputPath, settleDelayMs: 220);
     }
 #endif
 }

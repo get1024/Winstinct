@@ -1,6 +1,5 @@
 using Avalonia.Controls;
 using Avalonia.Input;
-using Avalonia.Threading;
 using Winstinct.Core.Clipboard;
 using Winstinct.Core.Settings;
 using Winstinct.Palette;
@@ -24,20 +23,18 @@ public enum ClipboardViewFilter
 }
 
 /// <summary>
-/// Split-pane Clipboard History screen featuring date-bucket section headers, minimalist rows with
-/// Ctrl+1..9 pinned shortcut slots, a clean flexible preview stage with pinned bottom Information block,
-/// live capture updates, type/pin filtering, and full keyboard Actions menu.
+/// Split-pane Clipboard History screen with date-bucket headers, Ctrl+1..9 pinned slots,
+/// live capture updates, type/pin filtering, and Actions menu.
 /// </summary>
 public sealed class ClipboardScreen : IPaletteScreen
 {
     private readonly AppCore _core;
     private readonly IPaletteHost _host;
-    private readonly ClipboardMonitorService? _monitor;
+    private readonly ClipboardHistorySubscription _subscription;
     private readonly PreviewBitmapCache _bitmapCache = new();
 
     private string _query = string.Empty;
     private ClipboardViewFilter _filter = ClipboardViewFilter.All;
-    private bool _subscribed;
 
     public ClipboardScreen(AppCore core, IPaletteHost host, ClipboardMonitorService? monitor = null)
     {
@@ -45,13 +42,15 @@ public sealed class ClipboardScreen : IPaletteScreen
         ArgumentNullException.ThrowIfNull(host);
         _core = core;
         _host = host;
-        _monitor = monitor;
+        _subscription = new ClipboardHistorySubscription(monitor, () =>
+        {
+            Rows = BuildRows();
+            RowsChanged?.Invoke();
+        });
     }
 
     public string Placeholder => L.SearchClipboardPlaceholder;
-    public bool IsRoot => false;
     public bool UsesSplitPane => true;
-    public bool ClickSelects => true;
     public string? EmptyMessage => EmptyMessageFor(_filter);
     public string? FilterButtonTitle => FilterTitle(_filter);
     public int ActiveFilterIndex => (int)_filter;
@@ -62,20 +61,19 @@ public sealed class ClipboardScreen : IPaletteScreen
         Enum.GetValues<ClipboardViewFilter>().Select(filter => new MenuItem(FilterTitle(filter), FilterGlyph(filter), () =>
         {
             _filter = filter;
-            Update(_query);
             _host.Rerender();
         })).ToList();
 
     public void Update(string query)
     {
-        EnsureSubscribed();
+        _subscription.Subscribe();
         _query = query ?? string.Empty;
         Rows = BuildRows();
     }
 
     public void Deactivate()
     {
-        Unsubscribe();
+        _subscription.Unsubscribe();
         _bitmapCache.Clear();
     }
 
@@ -151,24 +149,24 @@ public sealed class ClipboardScreen : IPaletteScreen
         // Color format conversion actions (HEX, RGB, HSL)
         if (entry.Kind == ClipboardContentKind.Color)
         {
-            var colorValue = ColorValue.FromArgb(entry.ColorArgb ?? 0xFF888888u);
+            var colorValue = ColorValue.FromArgb(entry.ColorArgb ?? ClipboardColorFormats.DefaultArgb);
             var hex = ClipboardColorFormats.ToHex(colorValue);
             var rgb = ClipboardColorFormats.ToRgb(colorValue);
             var hsl = ClipboardColorFormats.ToHsl(colorValue);
 
-            items.Add(new MenuItem(L.T("Copy as HEX", "复制为 HEX"), "\uE790", () => CopyFormattedText(hex))
+            items.Add(new MenuItem(L.T("Copy as HEX", "复制为 HEX"), "\uE790", () => CopyText(hex, L.T($"Copied {hex}", $"已复制 {hex}")))
             {
                 StartsSection = true,
             });
-            items.Add(new MenuItem(L.T("Copy as RGB", "复制为 RGB"), "\uE790", () => CopyFormattedText(rgb)));
-            items.Add(new MenuItem(L.T("Copy as HSL", "复制为 HSL"), "\uE790", () => CopyFormattedText(hsl)));
+            items.Add(new MenuItem(L.T("Copy as RGB", "复制为 RGB"), "\uE790", () => CopyText(rgb, L.T($"Copied {rgb}", $"已复制 {rgb}"))));
+            items.Add(new MenuItem(L.T("Copy as HSL", "复制为 HSL"), "\uE790", () => CopyText(hsl, L.T($"Copied {hsl}", $"已复制 {hsl}"))));
         }
 
         // Link, Image, and File contextual actions
         var addedContextSection = false;
         if (entry.Kind == ClipboardContentKind.Link && TryResolveOpenableUrl(entry.Text) is { } url)
         {
-            items.Add(new MenuItem(L.OpenInBrowser, "\uE774", () => Guard(() =>
+            items.Add(new MenuItem(L.OpenInBrowser, "\uE774", () => _host.Guard(() =>
             {
                 AppLauncher.Open(url);
                 _host.Dismiss();
@@ -184,13 +182,7 @@ public sealed class ClipboardScreen : IPaletteScreen
             {
                 var ocrText = entry.OcrText;
                 items.Add(new MenuItem(L.T("Copy Text", "提取图片文字"), "\uE8C1", () =>
-                {
-                    _core.SuppressNextClipboardCapture?.Invoke();
-                    if (ClipboardMonitorService.CopyTextToClipboard(ocrText))
-                    {
-                        _host.ShowNotice(L.T("Copied recognized text", "已复制图片识别文字"));
-                    }
-                })
+                    CopyText(ocrText, L.T("Copied recognized text", "已复制图片识别文字")))
                 {
                     Shortcut = new Chord(VirtualKey.T, Control: true, Shift: true),
                     StartsSection = true,
@@ -201,7 +193,7 @@ public sealed class ClipboardScreen : IPaletteScreen
             var imgPath = ClipboardMonitorService.ResolveImagePath(entry.ImageRelativePath);
             if (!string.IsNullOrWhiteSpace(imgPath) && File.Exists(imgPath))
             {
-                items.Add(new MenuItem(L.ShowInExplorer, "\uED43", () => Guard(() =>
+                items.Add(new MenuItem(L.ShowInExplorer, "\uED43", () => _host.Guard(() =>
                 {
                     AppLauncher.Reveal(imgPath);
                     _host.Dismiss();
@@ -220,7 +212,7 @@ public sealed class ClipboardScreen : IPaletteScreen
 
             if (exists)
             {
-                items.Add(new MenuItem(isDir ? L.OpenFolder : L.OpenFile, "\uE8E5", () => Guard(() =>
+                items.Add(new MenuItem(isDir ? L.OpenFolder : L.OpenFile, "\uE8E5", () => _host.Guard(() =>
                 {
                     AppLauncher.Open(firstPath);
                     _host.Dismiss();
@@ -228,7 +220,7 @@ public sealed class ClipboardScreen : IPaletteScreen
                 {
                     StartsSection = true,
                 });
-                items.Add(new MenuItem(L.ShowInExplorer, "\uED43", () => Guard(() =>
+                items.Add(new MenuItem(L.ShowInExplorer, "\uED43", () => _host.Guard(() =>
                 {
                     AppLauncher.Reveal(firstPath);
                     _host.Dismiss();
@@ -238,13 +230,7 @@ public sealed class ClipboardScreen : IPaletteScreen
 
             var joinedPaths = string.Join(Environment.NewLine, entry.FilePaths);
             items.Add(new MenuItem(L.CopyPath, "\uE71B", () =>
-            {
-                _core.SuppressNextClipboardCapture?.Invoke();
-                if (ClipboardMonitorService.CopyTextToClipboard(joinedPaths))
-                {
-                    _host.ShowNotice(L.T("Copied path", "已复制路径"));
-                }
-            })
+                CopyText(joinedPaths, L.T("Copied path", "已复制路径")))
             {
                 StartsSection = !addedContextSection,
             });
@@ -255,10 +241,7 @@ public sealed class ClipboardScreen : IPaletteScreen
         if (entry.Kind is ClipboardContentKind.Text or ClipboardContentKind.Link or ClipboardContentKind.Color)
         {
             items.Add(new MenuItem(L.T("Edit Text", "编辑文本"), "\uE70F", () =>
-            {
-                var editor = new ClipboardEditScreen(_core, _host, entry, RefreshNow);
-                _host.PushScreen(editor);
-            })
+                _host.PushScreen(new ClipboardEditScreen(_core, _host, entry)))
             {
                 Shortcut = new Chord(VirtualKey.E, Control: true),
                 StartsSection = true,
@@ -274,7 +257,7 @@ public sealed class ClipboardScreen : IPaletteScreen
                 _host.ShowNotice(updated.IsPinned
                     ? L.T("Pinned to top", "已固定到顶部")
                     : L.T("Unpinned", "已取消固定"));
-                RefreshNow();
+                _host.Rerender();
             }
         })
         {
@@ -301,7 +284,7 @@ public sealed class ClipboardScreen : IPaletteScreen
                 ClipboardMonitorService.DeleteOrphanedImage(orphan);
                 _core.SequentialPaste.RemoveAll(q => q.Id == entry.Id);
                 _host.ShowNotice(L.T("Deleted clipboard entry", "已删除剪贴板记录"));
-                RefreshNow();
+                _host.Rerender();
             }
         })
         {
@@ -315,7 +298,7 @@ public sealed class ClipboardScreen : IPaletteScreen
             var orphans = _core.Clipboard.ClearUnpinned();
             ClipboardMonitorService.DeleteOrphanedImages(orphans);
             _host.ShowNotice(L.T("Cleared unpinned history", "已清空未固定的剪贴板历史"));
-            RefreshNow();
+            _host.Rerender();
         })
         {
             Shortcut = new Chord(VirtualKey.Delete, Control: true, Shift: true),
@@ -387,53 +370,17 @@ public sealed class ClipboardScreen : IPaletteScreen
         }
     }
 
-    private void CopyFormattedText(string text)
+    private void CopyText(string text, string successNotice)
     {
         _core.SuppressNextClipboardCapture?.Invoke();
         if (ClipboardMonitorService.CopyTextToClipboard(text))
         {
-            _host.ShowNotice(L.T($"Copied {text}", $"已复制 {text}"));
+            _host.ShowNotice(successNotice);
         }
         else
         {
             _host.ShowNotice(L.T("Could not copy to clipboard", "无法复制到剪贴板"), isError: true);
         }
-    }
-
-    private void Guard(Action action)
-    {
-        try { action(); }
-        catch (Exception e) { _host.ShowNotice(e.Message, isError: true); }
-    }
-
-    private void RefreshNow()
-    {
-        Rows = BuildRows();
-        _host.Rerender();
-    }
-
-    private void EnsureSubscribed()
-    {
-        if (_subscribed || _monitor is null) return;
-        _monitor.HistoryChanged += OnMonitorHistoryChanged;
-        _subscribed = true;
-    }
-
-    private void Unsubscribe()
-    {
-        if (!_subscribed || _monitor is null) return;
-        _monitor.HistoryChanged -= OnMonitorHistoryChanged;
-        _subscribed = false;
-    }
-
-    private void OnMonitorHistoryChanged()
-    {
-        Dispatcher.UIThread.Post(() =>
-        {
-            if (!_subscribed) return;
-            Rows = BuildRows();
-            RowsChanged?.Invoke();
-        });
     }
 
     private List<Row> BuildRows()

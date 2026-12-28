@@ -11,10 +11,7 @@ public static class CloudSyncFeature
         ArgumentNullException.ThrowIfNull(core);
 
         var service = new CloudSyncService(core);
-        core.SyncNowHandler = async manual =>
-        {
-            await service.SyncAsync(manual).ConfigureAwait(false);
-        };
+        core.SyncNowHandler = manual => service.SyncAsync(manual);
         core.RegisterDisposable(service);
         return service;
     }

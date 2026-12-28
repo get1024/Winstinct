@@ -34,6 +34,39 @@ public static class AppLauncher
         finally { Win32.CoTaskMemFree(pidl); }
     }
 
+    /// <summary>
+    /// Resolves an executable name against PATH (probing .exe/.cmd/.bat/.com when extensionless).
+    /// Returns the trimmed input unchanged if no matching file is found.
+    /// </summary>
+    public static string ResolveExecutable(string executable)
+    {
+        var trimmed = executable.Trim().Trim('"');
+        if (Path.IsPathRooted(trimmed) && File.Exists(trimmed)) return trimmed;
+
+        var pathEnv = Environment.GetEnvironmentVariable("PATH");
+        if (string.IsNullOrWhiteSpace(pathEnv)) return trimmed;
+
+        string[] exts = Path.HasExtension(trimmed) ? [""] : [".exe", ".cmd", ".bat", ".com"];
+        foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var cleanDir = dir.Trim().Trim('"');
+            if (cleanDir.Length == 0) continue;
+            foreach (var ext in exts)
+            {
+                try
+                {
+                    var candidate = Path.Combine(cleanDir, trimmed + ext);
+                    if (File.Exists(candidate)) return candidate;
+                }
+                catch
+                {
+                    // Ignore malformed PATH entries.
+                }
+            }
+        }
+        return trimmed;
+    }
+
     private static void Execute(string file, string? verb, string? parameters = null, bool invokeIdList = false)
     {
         Win32.AllowSetForegroundWindow(-1 /* ASFW_ANY */);

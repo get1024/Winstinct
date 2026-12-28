@@ -1,10 +1,12 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Winstinct.Core.Quicklinks;
+using Winstinct.Features.TextInjection;
 using Winstinct.Palette;
 using Winstinct.Services;
 using Winstinct.UI;
@@ -14,13 +16,11 @@ using MenuItem = Winstinct.Palette.MenuItem;
 namespace Winstinct.Features.Quicklinks;
 
 /// <summary>
-/// Liquid Glass in-palette prompt collecting dynamic placeholder arguments for a quicklink,
+/// In-palette prompt collecting dynamic placeholder arguments for a quicklink,
 /// with a live resolved target preview card.
 /// </summary>
 public sealed class QuicklinkArgumentScreen : IPaletteScreen
 {
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
-
     private sealed record ArgumentField(
         QuicklinkPlaceholder Placeholder,
         TextBox Input,
@@ -50,7 +50,6 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
     private bool _initialized;
 
     public string Placeholder => "";
-    public bool IsRoot => false;
     public bool ShowSearchBox => false;
     public IReadOnlyList<Row> Rows => [];
     public Control CustomBody => _root;
@@ -63,7 +62,7 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
         _host = host;
         _entry = entry;
         _clipboardSnapshot = QuicklinkTemplate.UsesClipboard(entry.Link)
-            ? QuicklinksFeature.TryReadClipboardText()
+            ? WindowsTextInjector.TryGetClipboardText()
             : null;
 
         var stack = new StackPanel { Spacing = 14 };
@@ -249,7 +248,7 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
 
         _previewUrlText = new SelectableTextBlock
         {
-            FontFamily = MonoFont,
+            FontFamily = PaletteTheme.MonoFont,
             FontSize = 12,
             LineHeight = 18,
             TextWrapping = TextWrapping.Wrap,
@@ -278,8 +277,8 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
         {
             Focusable = false,
             Padding = new Thickness(22, 10, 22, 16),
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Content = stack,
         };
 
@@ -414,7 +413,7 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
         }
 
         var clipboard = freshClipboard && QuicklinkTemplate.UsesClipboard(_entry.Link)
-            ? QuicklinksFeature.TryReadClipboardText()
+            ? WindowsTextInjector.TryGetClipboardText()
             : _clipboardSnapshot;
 
         return QuicklinkTemplate.Resolve(
@@ -467,9 +466,7 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
         _previewUrlText.Foreground = theme.TextPrimary;
         _openWithHint.Foreground = theme.TextTertiary;
 
-        _errorText.Foreground = theme.Destructive;
-        _errorBanner.Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)36 : (byte)24, 255, 69, 58));
-        _errorBanner.BorderBrush = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)110 : (byte)90, 255, 69, 58));
+        QuicklinksScreen.StyleErrorBanner(_errorBanner, _errorText, theme);
 
         foreach (var field in _fields)
         {

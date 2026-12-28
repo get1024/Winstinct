@@ -1,6 +1,4 @@
-using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Winstinct.Core.Launcher;
 
 namespace Winstinct.Core.CloudSync;
@@ -235,17 +233,6 @@ public sealed class SyncStateStore
 
     private readonly record struct StoreKey(SyncCategory Category, string Key);
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
-
     private readonly string? _filePath;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, SyncDeviceInfo> _devices = new(StringComparer.OrdinalIgnoreCase);
@@ -307,18 +294,16 @@ public sealed class SyncStateStore
         _filePath = filePath;
         _deviceId = string.Empty;
 
-        var loadedFromDisk = false;
         if (!string.IsNullOrWhiteSpace(filePath) && File.Exists(filePath))
         {
             try
             {
-                var doc = JsonSerializer.Deserialize<PersistedDocument>(File.ReadAllText(filePath), JsonOptions);
+                var doc = JsonSerializer.Deserialize<PersistedDocument>(File.ReadAllText(filePath), CoreJsonOptions.IndentedWithCamelEnums);
                 if (doc is not null)
                 {
                     if (!string.IsNullOrWhiteSpace(doc.DeviceId))
                     {
                         _deviceId = doc.DeviceId.Trim();
-                        loadedFromDisk = true;
                     }
 
                     _lastSyncUtc = doc.LastSyncUtc?.ToUniversalTime();
@@ -360,7 +345,7 @@ public sealed class SyncStateStore
                 : Guid.NewGuid().ToString("N");
 
             // Persist newly generated DeviceId immediately so restarts reuse the exact same identity.
-            if (!loadedFromDisk && !string.IsNullOrWhiteSpace(_filePath))
+            if (!string.IsNullOrWhiteSpace(_filePath))
             {
                 CommitUnsafe();
             }
@@ -416,13 +401,13 @@ public sealed class SyncStateStore
                         continue;
                     }
 
-                    var keyState = new SyncedKeyState(
-                        Key: record.Key.Trim(),
+                    var keyState = NormalizeKeyState(new SyncedKeyState(
+                        Key: record.Key,
                         Category: record.Category,
                         LastSyncedRevision: record.Revision,
-                        ContentSha256: (record.ContentSha256 ?? string.Empty).Trim(),
-                        ModifiedUtc: record.ModifiedUtc.ToUniversalTime(),
-                        IsDeleted: record.IsDeleted);
+                        ContentSha256: record.ContentSha256,
+                        ModifiedUtc: record.ModifiedUtc,
+                        IsDeleted: record.IsDeleted));
                     _keyStates[new StoreKey(keyState.Category, keyState.Key)] = keyState;
                 }
             }
@@ -460,49 +445,6 @@ public sealed class SyncStateStore
         }
     }
 
-    /// <summary>Updates the persisted sync watermark for one <see cref="SyncRecord"/>.</summary>
-    public void RecordKeySynced(SyncRecord record)
-    {
-        ArgumentNullException.ThrowIfNull(record);
-        RecordKeySynced(
-            record.Key,
-            record.Category,
-            record.Revision,
-            record.ContentSha256,
-            record.ModifiedUtc,
-            record.IsDeleted);
-    }
-
-    /// <summary>Updates the persisted sync watermark for (<paramref name="key"/>, <paramref name="category"/>).</summary>
-    public void RecordKeySynced(
-        string key,
-        SyncCategory category,
-        long lastSyncedRevision,
-        string contentSha256,
-        DateTimeOffset modifiedUtc,
-        bool isDeleted = false)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        if (category == SyncCategory.None)
-        {
-            throw new ArgumentOutOfRangeException(nameof(category), category, "SyncCategory cannot be None.");
-        }
-
-        var entry = new SyncedKeyState(
-            Key: key.Trim(),
-            Category: category,
-            LastSyncedRevision: lastSyncedRevision,
-            ContentSha256: (contentSha256 ?? string.Empty).Trim(),
-            ModifiedUtc: modifiedUtc.ToUniversalTime(),
-            IsDeleted: isDeleted);
-
-        lock (_gate)
-        {
-            _keyStates[new StoreKey(entry.Category, entry.Key)] = entry;
-            CommitUnsafe();
-        }
-    }
-
     /// <summary>Removes one persisted per-key sync watermark.</summary>
     public bool RemoveKeyState(string key, SyncCategory category)
     {
@@ -512,17 +454,6 @@ public sealed class SyncStateStore
             if (!_keyStates.Remove(new StoreKey(category, key.Trim()))) return false;
             CommitUnsafe();
             return true;
-        }
-    }
-
-    /// <summary>Clears all persisted per-key sync watermarks while preserving <see cref="DeviceId"/>.</summary>
-    public void ClearKeyStates()
-    {
-        lock (_gate)
-        {
-            if (_keyStates.Count == 0) return;
-            _keyStates.Clear();
-            CommitUnsafe();
         }
     }
 
@@ -567,6 +498,6 @@ public sealed class SyncStateStore
             KnownDevices = BuildSortedDevicesUnsafe(),
             SyncedKeys = BuildSortedKeysUnsafe(),
         };
-        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, JsonOptions));
+        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, CoreJsonOptions.IndentedWithCamelEnums));
     }
 }

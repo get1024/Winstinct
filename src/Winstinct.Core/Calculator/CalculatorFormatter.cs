@@ -6,7 +6,7 @@ namespace Winstinct.Core.Calculator;
 /// <summary>Locale-independent canonical formatting for calculator values.</summary>
 internal static class CalculatorFormatter
 {
-    private const double MaxExactInteger = 9_007_199_254_740_992.0; // 2^53
+    internal const double MaxExactInteger = 9_007_199_254_740_992.0; // 2^53
 
     private static readonly (double Seconds, string Symbol)[] TimespanSteps =
     [
@@ -40,6 +40,26 @@ internal static class CalculatorFormatter
         }
 
         return sb.ToString();
+    }
+
+    public static string CollapseSpaces(string text) =>
+        string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    public static CalculatorResult CreateNumberResult(
+        string expression,
+        double value,
+        string sourceBadge = "Expression",
+        string targetBadge = "Result")
+    {
+        var raw = FormatNumber(value);
+        return new CalculatorResult(
+            Expression: expression,
+            FormattedAnswer: GroupDigits(raw),
+            CopyText: raw,
+            Kind: CalculatorResultKind.Number,
+            SourceBadge: sourceBadge,
+            TargetBadge: targetBadge,
+            NumericValue: value);
     }
 
     /// <summary>Human-facing canonical display: up to 10 significant digits, trimmed, comma-grouped.</summary>
@@ -109,12 +129,11 @@ internal static class CalculatorFormatter
         var wholeFeet = Math.Truncate(magnitude);
         var inches = (magnitude - wholeFeet) * 12.0;
 
-        var inchText = Display(inches);
-        if (double.TryParse(inchText.Replace(",", ""), CultureInfo.InvariantCulture, out var shownInches)
+        var inchText = FormatNumber(inches);
+        if (double.TryParse(inchText, CultureInfo.InvariantCulture, out var shownInches)
             && shownInches >= 12.0)
         {
             wholeFeet += 1;
-            inches = 0;
             inchText = "0";
         }
 

@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -43,6 +45,12 @@ public static class ExtensionWireProtocol
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
     };
 
+    private static readonly JsonWriterOptions WireWriterOptions = new()
+    {
+        Indented = false,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
     /// <summary>Encodes an <see cref="ExtRpcRequest"/> into a single compact JSON-RPC 2.0 NDJSON line (without trailing newline).</summary>
     public static string EncodeRequest(ExtRpcRequest request)
     {
@@ -56,35 +64,17 @@ public static class ExtensionWireProtocol
             throw new ArgumentException("JSON-RPC request method cannot be empty.", nameof(request));
         }
 
-        using var stream = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = false, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+        return WriteJsonRpcLine(writer =>
         {
-            writer.WriteStartObject();
-            writer.WriteString("jsonrpc", "2.0");
             writer.WriteString("id", request.Id);
             writer.WriteString("method", request.Method);
-            if (request.Params is { } p && p.ValueKind != JsonValueKind.Undefined)
-            {
-                writer.WritePropertyName("params");
-                p.WriteTo(writer);
-            }
-            writer.WriteEndObject();
-        }
-
-        return System.Text.Encoding.UTF8.GetString(stream.GetBuffer(), 0, (int)stream.Length);
+            WriteOptionalProperty(writer, "params", request.Params);
+        });
     }
 
     /// <summary>Encodes a JSON-RPC 2.0 request with an arbitrary serializable parameter payload into a compact NDJSON line.</summary>
-    public static string EncodeRequest(string id, string method, object? parameters = null)
-    {
-        JsonElement? paramElem = parameters is null
-            ? null
-            : parameters is JsonElement existing
-                ? existing
-                : JsonSerializer.SerializeToElement(parameters, CompactJsonOptions);
-
-        return EncodeRequest(new ExtRpcRequest(id, method, paramElem));
-    }
+    public static string EncodeRequest(string id, string method, object? parameters = null) =>
+        EncodeRequest(new ExtRpcRequest(id, method, ToJsonElement(parameters)));
 
     /// <summary>Encodes an <see cref="ExtRpcResponse"/> into a single compact JSON-RPC 2.0 NDJSON line.</summary>
     public static string EncodeResponse(ExtRpcResponse response)
@@ -95,23 +85,15 @@ public static class ExtensionWireProtocol
             throw new ArgumentException("JSON-RPC response cannot contain both result and error.", nameof(response));
         }
 
-        using var stream = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = false, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+        return WriteJsonRpcLine(writer =>
         {
-            writer.WriteStartObject();
-            writer.WriteString("jsonrpc", "2.0");
             writer.WriteString("id", response.Id);
             if (response.Error is { } err)
             {
-                writer.WritePropertyName("error");
-                writer.WriteStartObject();
+                writer.WriteStartObject("error");
                 writer.WriteNumber("code", err.Code);
                 writer.WriteString("message", err.Message);
-                if (err.Data is { } data && data.ValueKind != JsonValueKind.Undefined)
-                {
-                    writer.WritePropertyName("data");
-                    data.WriteTo(writer);
-                }
+                WriteOptionalProperty(writer, "data", err.Data);
                 writer.WriteEndObject();
             }
             else
@@ -126,10 +108,7 @@ public static class ExtensionWireProtocol
                     writer.WriteNullValue();
                 }
             }
-            writer.WriteEndObject();
-        }
-
-        return System.Text.Encoding.UTF8.GetString(stream.GetBuffer(), 0, (int)stream.Length);
+        });
     }
 
     /// <summary>Encodes an <see cref="ExtRpcNotification"/> into a single compact JSON-RPC 2.0 NDJSON line.</summary>
@@ -141,34 +120,45 @@ public static class ExtensionWireProtocol
             throw new ArgumentException("JSON-RPC notification method cannot be empty.", nameof(notification));
         }
 
-        using var stream = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = false, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+        return WriteJsonRpcLine(writer =>
         {
-            writer.WriteStartObject();
-            writer.WriteString("jsonrpc", "2.0");
             writer.WriteString("method", notification.Method);
-            if (notification.Params is { } p && p.ValueKind != JsonValueKind.Undefined)
-            {
-                writer.WritePropertyName("params");
-                p.WriteTo(writer);
-            }
-            writer.WriteEndObject();
-        }
-
-        return System.Text.Encoding.UTF8.GetString(stream.GetBuffer(), 0, (int)stream.Length);
+            WriteOptionalProperty(writer, "params", notification.Params);
+        });
     }
 
     /// <summary>Encodes a JSON-RPC 2.0 notification with an arbitrary serializable parameter payload.</summary>
-    public static string EncodeNotification(string method, object? parameters = null)
-    {
-        JsonElement? paramElem = parameters is null
-            ? null
-            : parameters is JsonElement existing
-                ? existing
-                : JsonSerializer.SerializeToElement(parameters, CompactJsonOptions);
+    public static string EncodeNotification(string method, object? parameters = null) =>
+        EncodeNotification(new ExtRpcNotification(method, ToJsonElement(parameters)));
 
-        return EncodeNotification(new ExtRpcNotification(method, paramElem));
+    private static string WriteJsonRpcLine(Action<Utf8JsonWriter> writeBody)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer, WireWriterOptions))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("jsonrpc", "2.0");
+            writeBody(writer);
+            writer.WriteEndObject();
+        }
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
+
+    private static void WriteOptionalProperty(Utf8JsonWriter writer, string name, JsonElement? value)
+    {
+        if (value is { } elem && elem.ValueKind != JsonValueKind.Undefined)
+        {
+            writer.WritePropertyName(name);
+            elem.WriteTo(writer);
+        }
+    }
+
+    private static JsonElement? ToJsonElement(object? parameters) => parameters switch
+    {
+        null => null,
+        JsonElement existing => existing,
+        _ => JsonSerializer.SerializeToElement(parameters, CompactJsonOptions),
+    };
 
     /// <summary>Attempts to decode a single JSON-RPC 2.0 NDJSON line.</summary>
     public static bool TryDecodeLine(string? line, out ExtRpcMessage? message) =>
@@ -421,26 +411,16 @@ public static class ExtensionWireProtocol
 
     private static bool TryParseViewKind(string? raw, out ExtViewKind kind)
     {
-        kind = ExtViewKind.List;
-        if (string.IsNullOrWhiteSpace(raw)) return false;
-
-        switch (raw.Trim().ToLowerInvariant())
+        var parsed = raw?.Trim().ToLowerInvariant() switch
         {
-            case "list":
-                kind = ExtViewKind.List;
-                return true;
-            case "grid":
-                kind = ExtViewKind.Grid;
-                return true;
-            case "detail":
-                kind = ExtViewKind.Detail;
-                return true;
-            case "form":
-                kind = ExtViewKind.Form;
-                return true;
-            default:
-                return false;
-        }
+            "list" => (ExtViewKind?)ExtViewKind.List,
+            "grid" => ExtViewKind.Grid,
+            "detail" => ExtViewKind.Detail,
+            "form" => ExtViewKind.Form,
+            _ => null,
+        };
+        kind = parsed ?? ExtViewKind.List;
+        return parsed.HasValue;
     }
 
     private static bool TryParseItems(JsonElement root, out IReadOnlyList<ExtListItem> items, out string? error)
@@ -749,16 +729,6 @@ public sealed class ExtensionRegistryStore
         public Dictionary<string, string> Preferences { get; set; } = new(StringComparer.Ordinal);
     }
 
-    private static readonly JsonSerializerOptions StateJsonOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
-
     private readonly Lock _gate = new();
     private readonly Dictionary<string, ExtensionState> _states = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (ExtensionManifest Manifest, bool IsDevMode)> _discovered = new(StringComparer.OrdinalIgnoreCase);
@@ -847,54 +817,26 @@ public sealed class ExtensionRegistryStore
     }
 
     /// <summary>Sets and atomically persists the enabled flag for <paramref name="extensionId"/>.</summary>
-    public void SetEnabled(string extensionId, bool enabled)
-    {
-        var id = NormalizeExtensionId(extensionId);
-        lock (_gate)
-        {
-            var current = GetStateCopyUnsafe(id);
-            _states[id] = current with { Enabled = enabled };
-            CommitStateUnsafe();
-        }
-    }
+    public void SetEnabled(string extensionId, bool enabled) =>
+        UpdateState(extensionId, current => current with { Enabled = enabled });
 
     /// <summary>Replaces and atomically persists the granted permissions mask for <paramref name="extensionId"/>.</summary>
     public void SetGrantedPermissions(string extensionId, ExtensionPermission permissions)
     {
-        var id = NormalizeExtensionId(extensionId);
         var sanitized = permissions & ExtensionPermissionPolicy.AllKnown;
-        lock (_gate)
-        {
-            var current = GetStateCopyUnsafe(id);
-            _states[id] = current with { GrantedPermissions = sanitized };
-            CommitStateUnsafe();
-        }
+        UpdateState(extensionId, current => current with { GrantedPermissions = sanitized });
     }
 
     /// <summary>Grants additional known permissions to <paramref name="extensionId"/> and persists atomically.</summary>
     public void GrantPermission(string extensionId, ExtensionPermission permission)
     {
-        var id = NormalizeExtensionId(extensionId);
         var sanitized = permission & ExtensionPermissionPolicy.AllKnown;
-        lock (_gate)
-        {
-            var current = GetStateCopyUnsafe(id);
-            _states[id] = current with { GrantedPermissions = current.GrantedPermissions | sanitized };
-            CommitStateUnsafe();
-        }
+        UpdateState(extensionId, current => current with { GrantedPermissions = current.GrantedPermissions | sanitized });
     }
 
     /// <summary>Revokes permissions from <paramref name="extensionId"/> and persists atomically.</summary>
-    public void RevokePermission(string extensionId, ExtensionPermission permission)
-    {
-        var id = NormalizeExtensionId(extensionId);
-        lock (_gate)
-        {
-            var current = GetStateCopyUnsafe(id);
-            _states[id] = current with { GrantedPermissions = current.GrantedPermissions & ~permission };
-            CommitStateUnsafe();
-        }
-    }
+    public void RevokePermission(string extensionId, ExtensionPermission permission) =>
+        UpdateState(extensionId, current => current with { GrantedPermissions = current.GrantedPermissions & ~permission });
 
     /// <summary>Sets a single user preference key/value for <paramref name="extensionId"/> and persists atomically.</summary>
     public void SetPreference(string extensionId, string key, string value)
@@ -905,16 +847,14 @@ public sealed class ExtensionRegistryStore
             throw new ArgumentException("Preference key cannot be empty.", nameof(key));
         }
 
-        lock (_gate)
+        UpdateState(id, current =>
         {
-            var current = GetStateCopyUnsafe(id);
             var prefs = new Dictionary<string, string>(current.Preferences, StringComparer.Ordinal)
             {
                 [key.Trim()] = value ?? string.Empty,
             };
-            _states[id] = current with { Preferences = prefs };
-            CommitStateUnsafe();
-        }
+            return current with { Preferences = prefs };
+        });
     }
 
     /// <summary>Removes a single user preference key for <paramref name="extensionId"/> and persists atomically.</summary>
@@ -935,23 +875,12 @@ public sealed class ExtensionRegistryStore
         }
     }
 
-    /// <summary>Replaces all user preferences for <paramref name="extensionId"/> and persists atomically.</summary>
-    public void SetPreferences(string extensionId, IReadOnlyDictionary<string, string> preferences)
+    private void UpdateState(string extensionId, Func<ExtensionState, ExtensionState> transform)
     {
         var id = NormalizeExtensionId(extensionId);
-        ArgumentNullException.ThrowIfNull(preferences);
-
-        var copy = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var (k, v) in preferences)
-        {
-            if (string.IsNullOrWhiteSpace(k)) continue;
-            copy[k.Trim()] = v ?? string.Empty;
-        }
-
         lock (_gate)
         {
-            var current = GetStateCopyUnsafe(id);
-            _states[id] = current with { Preferences = copy };
+            _states[id] = transform(GetStateCopyUnsafe(id));
             CommitStateUnsafe();
         }
     }
@@ -1104,7 +1033,7 @@ public sealed class ExtensionRegistryStore
 
         try
         {
-            var doc = JsonSerializer.Deserialize<PersistedStateDocument>(File.ReadAllText(StateFilePath), StateJsonOptions);
+            var doc = JsonSerializer.Deserialize<PersistedStateDocument>(File.ReadAllText(StateFilePath), CoreJsonOptions.Indented);
             if (doc?.Extensions is null) return;
 
             foreach (var (id, record) in doc.Extensions)
@@ -1161,7 +1090,7 @@ public sealed class ExtensionRegistryStore
             };
         }
 
-        AtomicFile.WriteAllText(StateFilePath, JsonSerializer.Serialize(doc, StateJsonOptions));
+        AtomicFile.WriteAllText(StateFilePath, JsonSerializer.Serialize(doc, CoreJsonOptions.Indented));
     }
 
     private ExtensionState GetStateCopyUnsafe(string extensionId)
@@ -1211,20 +1140,10 @@ public sealed class ExtensionRegistryStore
             if (!string.IsNullOrWhiteSpace(cmd.Subtitle)) keywords.Add(cmd.Subtitle);
         }
 
-        var profile = EntryNaming.Profile(new EntryNaming.Sources(ext.Manifest.Name)
+        return EntryNaming.Profile(new EntryNaming.Sources(ext.Manifest.Name)
         {
             Subtitle = string.IsNullOrWhiteSpace(ext.Manifest.Description) ? null : ext.Manifest.Description,
             Keywords = keywords,
-        });
-
-        var direct = new SearchText(ext.Manifest.Name, transliterated: false);
-        if (!direct.IsEmpty && !direct.Equals(profile.Title))
-        {
-            var expanded = new List<SearchText>(profile.AlternateTitles.Count + 1) { direct };
-            expanded.AddRange(profile.AlternateTitles);
-            return profile with { AlternateTitles = expanded };
-        }
-
-        return profile;
+        }).WithDirectTitle(ext.Manifest.Name);
     }
 }

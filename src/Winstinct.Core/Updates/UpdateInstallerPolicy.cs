@@ -148,11 +148,6 @@ public static class UpdateInstallerPolicy
                     RequiresSha256: true,
                     Reason: $"Installer signer '{downloadedPublisherCn}' does not match installed publisher '{currentPublisherCn}'.");
             }
-
-            return new SignatureTrustDecision(
-                Allowed: true,
-                RequiresSha256: true,
-                Reason: $"Verified digital signature ({downloadedPublisherCn ?? "trusted publisher"}).");
         }
 
         if (downloadedSigned)

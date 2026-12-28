@@ -176,13 +176,6 @@ public static class UninstallProtection
             && candidate.StartsWith(ancestor, StringComparison.OrdinalIgnoreCase);
     }
 
-    internal static bool IsDirectChild(string candidate, string parent)
-    {
-        var candidateParent = GetParentNormalized(candidate);
-        return candidateParent is not null
-            && candidateParent.Equals(parent, StringComparison.OrdinalIgnoreCase);
-    }
-
     internal static string? GetParentNormalized(string normalizedPath)
     {
         if (IsDriveOrShareRoot(normalizedPath)) return null;
@@ -283,98 +276,98 @@ public static class UninstallProtection
     private static IEnumerable<(string Path, string Label)> EnumerateProtectedContainers(UninstallEnvironment env)
     {
         var yielded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var list = new List<(string, string)>();
 
-        void Add(string? raw, string label, List<(string, string)> target)
+        string? Add(string? raw, string label)
         {
             var norm = NormalizePath(raw);
             if (norm is not null && yielded.Add(norm))
             {
-                target.Add((norm, label));
+                list.Add((norm, label));
             }
+            return norm;
         }
 
-        var list = new List<(string, string)>();
+        Add(env.SystemDriveRoot, "System drive");
+        var pf = Add(env.ProgramFiles, "Program Files");
+        var pf86 = Add(env.ProgramFilesX86, "Program Files (x86)");
+        var programData = Add(env.ProgramData, "ProgramData");
+        var usersDir = Add(env.UsersDirectory, "Users");
+        var profile = Add(env.UserProfile, "User profile");
+        var roaming = Add(env.AppDataRoaming, "AppData\\Roaming");
+        var local = Add(env.AppDataLocal, "AppData\\Local");
+        var startMenu = Add(env.StartMenuPrograms, "Start Menu\\Programs");
+        var commonStartMenu = Add(env.CommonStartMenuPrograms, "Common Start Menu\\Programs");
+        Add(env.DesktopDirectory, "Desktop");
+        Add(env.PublicDesktopDirectory, "Public Desktop");
+        Add(env.TempDirectory, "Temp");
 
-        Add(env.SystemDriveRoot, "System drive", list);
-        Add(env.ProgramFiles, "Program Files", list);
-        Add(env.ProgramFilesX86, "Program Files (x86)", list);
-        Add(env.ProgramData, "ProgramData", list);
-        Add(env.UsersDirectory, "Users", list);
-        Add(env.UserProfile, "User profile", list);
-        Add(env.AppDataRoaming, "AppData\\Roaming", list);
-        Add(env.AppDataLocal, "AppData\\Local", list);
-        Add(env.StartMenuPrograms, "Start Menu\\Programs", list);
-        Add(env.CommonStartMenuPrograms, "Common Start Menu\\Programs", list);
-        Add(env.DesktopDirectory, "Desktop", list);
-        Add(env.PublicDesktopDirectory, "Public Desktop", list);
-        Add(env.TempDirectory, "Temp", list);
-
-        if (NormalizePath(env.UserProfile) is { } profile)
+        if (profile is not null)
         {
-            Add(CombineNormalized(profile, "AppData"), "AppData", list);
-            Add(CombineNormalized(CombineNormalized(profile, "AppData"), "LocalLow"), "AppData\\LocalLow", list);
+            Add(CombineNormalized(profile, "AppData"), "AppData");
+            Add(CombineNormalized(profile, @"AppData\LocalLow"), "AppData\\LocalLow");
 
             foreach (var folder in ProtectedUserSubfolders)
             {
-                Add(CombineNormalized(profile, folder), $"User {folder}", list);
+                Add(CombineNormalized(profile, folder), $"User {folder}");
             }
         }
 
-        if (NormalizePath(env.UsersDirectory) is { } usersDir)
+        if (usersDir is not null)
         {
-            Add(CombineNormalized(usersDir, "Public"), "Public profile", list);
-            Add(CombineNormalized(usersDir, "Default"), "Default profile", list);
+            Add(CombineNormalized(usersDir, "Public"), "Public profile");
+            Add(CombineNormalized(usersDir, "Default"), "Default profile");
         }
 
-        if (NormalizePath(env.AppDataRoaming) is { } roaming)
+        if (roaming is not null)
         {
             if (GetParentNormalized(roaming) is { } appDataParent)
             {
-                Add(appDataParent, "AppData", list);
+                Add(appDataParent, "AppData");
             }
-            Add(CombineNormalized(roaming, "Microsoft"), "AppData\\Roaming\\Microsoft", list);
-            Add(CombineNormalized(CombineNormalized(roaming, "Microsoft"), "Windows"), "AppData\\Roaming\\Microsoft\\Windows", list);
+            Add(CombineNormalized(roaming, "Microsoft"), "AppData\\Roaming\\Microsoft");
+            Add(CombineNormalized(roaming, @"Microsoft\Windows"), "AppData\\Roaming\\Microsoft\\Windows");
         }
 
-        if (NormalizePath(env.AppDataLocal) is { } local)
+        if (local is not null)
         {
             if (GetParentNormalized(local) is { } appDataParent)
             {
-                Add(appDataParent, "AppData", list);
+                Add(appDataParent, "AppData");
             }
-            Add(CombineNormalized(local, "Microsoft"), "AppData\\Local\\Microsoft", list);
-            Add(CombineNormalized(CombineNormalized(local, "Microsoft"), "Windows"), "AppData\\Local\\Microsoft\\Windows", list);
-            Add(CombineNormalized(local, "Packages"), "AppData\\Local\\Packages", list);
+            Add(CombineNormalized(local, "Microsoft"), "AppData\\Local\\Microsoft");
+            Add(CombineNormalized(local, @"Microsoft\Windows"), "AppData\\Local\\Microsoft\\Windows");
+            Add(CombineNormalized(local, "Packages"), "AppData\\Local\\Packages");
         }
 
-        if (NormalizePath(env.ProgramData) is { } programData)
+        if (programData is not null)
         {
-            Add(CombineNormalized(programData, "Microsoft"), "ProgramData\\Microsoft", list);
-            Add(CombineNormalized(CombineNormalized(programData, "Microsoft"), "Windows"), "ProgramData\\Microsoft\\Windows", list);
+            Add(CombineNormalized(programData, "Microsoft"), "ProgramData\\Microsoft");
+            Add(CombineNormalized(programData, @"Microsoft\Windows"), "ProgramData\\Microsoft\\Windows");
         }
 
-        if (NormalizePath(env.ProgramFiles) is { } pf)
+        if (pf is not null)
         {
-            Add(CombineNormalized(pf, "Common Files"), "Program Files\\Common Files", list);
-            Add(CombineNormalized(pf, "WindowsApps"), "Program Files\\WindowsApps", list);
-            Add(CombineNormalized(pf, "Windows Defender"), "Program Files\\Windows Defender", list);
-            Add(CombineNormalized(pf, "Windows NT"), "Program Files\\Windows NT", list);
-            Add(CombineNormalized(pf, "WindowsPowerShell"), "Program Files\\WindowsPowerShell", list);
+            Add(CombineNormalized(pf, "Common Files"), "Program Files\\Common Files");
+            Add(CombineNormalized(pf, "WindowsApps"), "Program Files\\WindowsApps");
+            Add(CombineNormalized(pf, "Windows Defender"), "Program Files\\Windows Defender");
+            Add(CombineNormalized(pf, "Windows NT"), "Program Files\\Windows NT");
+            Add(CombineNormalized(pf, "WindowsPowerShell"), "Program Files\\WindowsPowerShell");
         }
 
-        if (NormalizePath(env.ProgramFilesX86) is { } pf86)
+        if (pf86 is not null)
         {
-            Add(CombineNormalized(pf86, "Common Files"), "Program Files (x86)\\Common Files", list);
+            Add(CombineNormalized(pf86, "Common Files"), "Program Files (x86)\\Common Files");
         }
 
-        if (NormalizePath(env.StartMenuPrograms) is { } startMenu && GetParentNormalized(startMenu) is { } startMenuRoot)
+        if (startMenu is not null && GetParentNormalized(startMenu) is { } startMenuRoot)
         {
-            Add(startMenuRoot, "Start Menu", list);
+            Add(startMenuRoot, "Start Menu");
         }
 
-        if (NormalizePath(env.CommonStartMenuPrograms) is { } commonStartMenu && GetParentNormalized(commonStartMenu) is { } commonRoot)
+        if (commonStartMenu is not null && GetParentNormalized(commonStartMenu) is { } commonRoot)
         {
-            Add(commonRoot, "Common Start Menu", list);
+            Add(commonRoot, "Common Start Menu");
         }
 
         return list;
@@ -486,39 +479,18 @@ public static class UninstallPlanner
             var canonicalKey = normalizedPath ?? candidate.Path.Trim();
 
             var protection = UninstallProtection.Evaluate(candidate.Path, env);
-            if (protection.IsProtected)
-            {
-                UpsertLeftover(
-                    matchedByPath,
-                    canonicalKey,
-                    new UninstallLeftover(
-                        Path: canonicalKey,
-                        Kind: candidate.Kind,
-                        SizeBytes: size,
-                        IsProtected: true,
-                        ProtectionReason: protection.Reason,
-                        SelectedByDefault: false));
-                continue;
-            }
+            var isProtected = protection.IsProtected;
+            var protectionReason = protection.Reason;
 
-            if (matchKind == CandidateMatchKind.PublisherDirectory && normalizedPath is not null)
+            if (!isProtected && matchKind == CandidateMatchKind.PublisherDirectory && normalizedPath is not null)
             {
                 var siblings = FindUnrelatedSiblings(candidate, normalizedPath, observedChildrenByParent, matcher);
                 if (siblings.Count > 0)
                 {
                     var sample = string.Join(", ", siblings.Take(3));
                     var suffix = siblings.Count > 3 ? ", ..." : string.Empty;
-                    UpsertLeftover(
-                        matchedByPath,
-                        canonicalKey,
-                        new UninstallLeftover(
-                            Path: canonicalKey,
-                            Kind: candidate.Kind,
-                            SizeBytes: size,
-                            IsProtected: true,
-                            ProtectionReason: $"Shared publisher directory contains sibling applications ({sample}{suffix}).",
-                            SelectedByDefault: false));
-                    continue;
+                    isProtected = true;
+                    protectionReason = $"Shared publisher directory contains sibling applications ({sample}{suffix}).";
                 }
             }
 
@@ -529,9 +501,9 @@ public static class UninstallPlanner
                     Path: canonicalKey,
                     Kind: candidate.Kind,
                     SizeBytes: size,
-                    IsProtected: false,
-                    ProtectionReason: null,
-                    SelectedByDefault: true));
+                    IsProtected: isProtected,
+                    ProtectionReason: protectionReason,
+                    SelectedByDefault: !isProtected));
         }
 
         var leftovers = matchedByPath.Values.ToList();
@@ -690,27 +662,10 @@ public static class UninstallPlanner
         }
     }
 
-    private static bool IsVersionOrNumericToken(string token)
-    {
-        var allDigits = true;
-        foreach (var c in token)
-        {
-            if (!char.IsAsciiDigit(c))
-            {
-                allDigits = false;
-                break;
-            }
-        }
-        if (allDigits) return true;
-
+    private static bool IsVersionOrNumericToken(string token) =>
+        token.All(char.IsAsciiDigit)
         // Matches version tags like "v1", "v2026", "r2".
-        if (token.Length >= 2 && (token[0] == 'v' || token[0] == 'r') && token[1..].All(char.IsAsciiDigit))
-        {
-            return true;
-        }
-
-        return false;
-    }
+        || (token.Length >= 2 && token[0] is 'v' or 'r' && token[1..].All(char.IsAsciiDigit));
 
     private static string CompactAlphaNumeric(string text)
     {
@@ -744,6 +699,7 @@ public static class UninstallPlanner
         private readonly IReadOnlyList<string> _publisherTokens;
         private readonly IReadOnlyList<string> _appSpecificTokens;
         private readonly string _appCompactStem;
+        private readonly string _appCompact;
         private readonly string _appSpecificCompact;
         private readonly string _publisherCompact;
 
@@ -763,6 +719,7 @@ public static class UninstallPlanner
             _publisherTokens = publisherTokens;
             _appSpecificTokens = appSpecificTokens;
             _appCompactStem = appCompactStem;
+            _appCompact = string.Concat(appTokens);
             _appSpecificCompact = string.Concat(appSpecificTokens);
             _publisherCompact = string.Concat(publisherTokens);
         }
@@ -838,35 +795,10 @@ public static class UninstallPlanner
                 return CandidateMatchKind.DirectApp;
             }
 
-            // 2. Exact InstallLocation leaf name match (e.g. "7-Zip", "Notepad++", "Code")
-            if (_installLeafName is not null
-                && leaf.Equals(_installLeafName, StringComparison.OrdinalIgnoreCase))
+            // 2-4. InstallLeaf, compact stem, or app token match
+            if (MatchesAppLeaf(leaf, leafCompact, leafTokens, allowAppSpecificPrefix: parentMatchesPublisher))
             {
                 return CandidateMatchKind.DirectApp;
-            }
-
-            // 3. Exact compact stem match (e.g. "7-Zip 24.08 (x64)" -> "7zip" matches "7-Zip")
-            if (_appCompactStem.Length >= MinTokenLength
-                && leafCompact.Equals(_appCompactStem, StringComparison.OrdinalIgnoreCase))
-            {
-                return CandidateMatchKind.DirectApp;
-            }
-
-            // 4. App-specific tokens match (e.g. "Photoshop" in "Adobe\Photoshop" or "Photoshop 2026")
-            if (_appSpecificTokens.Count > 0)
-            {
-                if (TokensMatchLeaf(_appSpecificTokens, _appSpecificCompact, leafTokens, leafCompact, parentMatchesPublisher))
-                {
-                    return CandidateMatchKind.DirectApp;
-                }
-            }
-            else if (_appTokens.Count > 0)
-            {
-                // App name and publisher share the same core token(s), e.g. "Spotify" / "Spotify AB".
-                if (TokensMatchLeaf(_appTokens, string.Concat(_appTokens), leafTokens, leafCompact, allowPrefix: true))
-                {
-                    return CandidateMatchKind.DirectApp;
-                }
             }
 
             // 5. Shared publisher container match (subject to Sibling Guard!)
@@ -888,27 +820,32 @@ public static class UninstallPlanner
             var leaf = StripShortcutExtension(childName.Trim());
             if (leaf.Length == 0) return false;
 
-            var leafCompact = CompactAlphaNumeric(leaf);
-            var leafTokens = NormalizeTokens(leaf);
+            return MatchesAppLeaf(leaf, CompactAlphaNumeric(leaf), NormalizeTokens(leaf), allowAppSpecificPrefix: true);
+        }
 
+        private bool MatchesAppLeaf(string leaf, string leafCompact, IReadOnlyList<string> leafTokens, bool allowAppSpecificPrefix)
+        {
+            // Exact InstallLocation leaf name match (e.g. "7-Zip", "Notepad++", "Code")
             if (_installLeafName is not null && leaf.Equals(_installLeafName, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
 
+            // Exact compact stem match (e.g. "7-Zip 24.08 (x64)" -> "7zip" matches "7-Zip")
             if (_appCompactStem.Length >= MinTokenLength
                 && leafCompact.Equals(_appCompactStem, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
 
+            // App-specific tokens (e.g. "Photoshop" in "Adobe\Photoshop") or shared app/publisher tokens (e.g. "Spotify").
             if (_appSpecificTokens.Count > 0)
             {
-                return TokensMatchLeaf(_appSpecificTokens, _appSpecificCompact, leafTokens, leafCompact, allowPrefix: true);
+                return TokensMatchLeaf(_appSpecificTokens, _appSpecificCompact, leafTokens, leafCompact, allowAppSpecificPrefix);
             }
 
             return _appTokens.Count > 0
-                && TokensMatchLeaf(_appTokens, string.Concat(_appTokens), leafTokens, leafCompact, allowPrefix: true);
+                && TokensMatchLeaf(_appTokens, _appCompact, leafTokens, leafCompact, allowPrefix: true);
         }
 
         private bool MatchesPublisherName(string name)

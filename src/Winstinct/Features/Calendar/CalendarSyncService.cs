@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Net.Http;
 using System.Text;
 using Avalonia.Threading;
 using Winstinct.Core.Calendar;
@@ -49,7 +48,7 @@ public sealed class CalendarSyncService : IDisposable
 
         var cal = core.Settings.Calendar;
         _autoJoinPolicy = new AutoJoinPolicy(
-            joinWindowMinutes: Math.Clamp(cal.JoinWindowMinutes, 1, 30),
+            joinWindowMinutes: ResolveJoinWindowMinutes(core),
             knownServicesOnly: cal.KnownServicesOnly,
             enabled: cal.Enabled && cal.AutoJoinEnabled);
 
@@ -102,20 +101,8 @@ public sealed class CalendarSyncService : IDisposable
         var combined = new List<CalendarEvent>();
         var seenIds = new HashSet<string>(StringComparer.Ordinal);
 
-        // 1. User-created local events from LocalCalendarStore
-        foreach (var ev in _core.Calendar.GetEvents())
-        {
-            var overlaps = ev.EndUtc > ev.StartUtc
-                ? ev.EndUtc > start && ev.StartUtc < end
-                : ev.StartUtc >= start && ev.StartUtc <= end;
-            if (overlaps && seenIds.Add(ev.Id))
-            {
-                combined.Add(ev);
-            }
-        }
-
-        // 2. Enabled local file-backed .ics feeds
-        foreach (var ev in _core.Calendar.LoadLocalIcsFeedEvents(start, end, tz))
+        // 1. User-created local events and enabled local file-backed .ics feeds
+        foreach (var ev in _core.Calendar.GetCombinedLocalEvents(start, end, tz))
         {
             if (seenIds.Add(ev.Id))
             {
@@ -123,7 +110,7 @@ public sealed class CalendarSyncService : IDisposable
             }
         }
 
-        // 3. Enabled remote .ics feeds from memory/disk cache
+        // 2. Enabled remote .ics feeds from memory/disk cache
         var remoteFeeds = _core.Calendar.GetFeeds().Where(f => f.IsEnabled && f.IsRemoteUrl).ToArray();
         foreach (var feed in remoteFeeds)
         {
@@ -169,7 +156,13 @@ public sealed class CalendarSyncService : IDisposable
     /// <summary>Returns all combined events spanning the requested <see cref="CalendarSpan"/> with timezone padding.</summary>
     public IReadOnlyList<CalendarEvent> GetEventsForSpan(CalendarSpan span, DateTimeOffset? nowUtc = null)
     {
-        var now = (nowUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
+        var (windowStart, windowEnd) = GetSpanWindow(span, nowUtc ?? DateTimeOffset.UtcNow);
+        return GetCombinedEvents(windowStart, windowEnd, TimeZoneInfo.Local);
+    }
+
+    internal static (DateTimeOffset Start, DateTimeOffset End) GetSpanWindow(CalendarSpan span, DateTimeOffset nowUtc)
+    {
+        var now = nowUtc.ToUniversalTime();
         var days = span switch
         {
             CalendarSpan.Today => 1,
@@ -177,19 +170,18 @@ public sealed class CalendarSyncService : IDisposable
             CalendarSpan.SevenDays => 7,
             _ => 2,
         };
-
-        var windowStart = now.AddDays(-1);
-        var windowEnd = now.AddDays(days + 1);
-        return GetCombinedEvents(windowStart, windowEnd, TimeZoneInfo.Local);
+        return (now.AddDays(-1), now.AddDays(days + 1));
     }
+
+    internal static int ResolveJoinWindowMinutes(AppCore core) =>
+        Math.Clamp(core.Settings.Calendar.JoinWindowMinutes, 1, 30);
 
     /// <summary>Finds the best currently joinable or starting-soon meeting across local and subscribed calendars.</summary>
     public CalendarEvent? GetJoinableMeeting(DateTimeOffset? nowUtc = null)
     {
         var now = (nowUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
         var events = GetCombinedEvents(now.AddHours(-12), now.AddHours(24), TimeZoneInfo.Local);
-        var windowMinutes = Math.Clamp(_core.Settings.Calendar.JoinWindowMinutes, 1, 30);
-        return CalendarScheduleEngine.GetJoinableMeeting(events, now, windowMinutes);
+        return CalendarScheduleEngine.GetJoinableMeeting(events, now, ResolveJoinWindowMinutes(_core));
     }
 
     /// <summary>Returns true when <paramref name="eventId"/> belongs to the user-editable local calendar store.</summary>
@@ -209,20 +201,13 @@ public sealed class CalendarSyncService : IDisposable
     public void NotifyEventsChanged()
     {
         if (Volatile.Read(ref _disposed) != 0) return;
-        if (Dispatcher.UIThread.CheckAccess())
+        RunOnUiThread(() =>
         {
-            EventsChanged?.Invoke();
-        }
-        else
-        {
-            Dispatcher.UIThread.Post(() =>
+            if (Volatile.Read(ref _disposed) == 0)
             {
-                if (Volatile.Read(ref _disposed) == 0)
-                {
-                    EventsChanged?.Invoke();
-                }
-            });
-        }
+                EventsChanged?.Invoke();
+            }
+        });
     }
 
     /// <summary>
@@ -294,7 +279,7 @@ public sealed class CalendarSyncService : IDisposable
     /// <summary>
     /// Joins <paramref name="calendarEvent"/> by launching <c>NativeLaunchUri ?? Url</c> via
     /// <see cref="AppLauncher.Open"/>, optionally opening the Camera preview window first when
-    /// <see cref="CalendarSettings.PreMeetingCameraPreview"/> is enabled, and showing a Liquid Glass HUD toast.
+    /// <see cref="CalendarSettings.PreMeetingCameraPreview"/> is enabled, and showing a HUD toast.
     /// </summary>
     public static bool JoinMeeting(AppCore core, CalendarEvent calendarEvent)
     {
@@ -362,19 +347,11 @@ public sealed class CalendarSyncService : IDisposable
 
         _core.SettingsChanged -= OnSettingsChanged;
 
-        if (Dispatcher.UIThread.CheckAccess())
+        RunOnUiThread(() =>
         {
             _timer.Stop();
             _timer.Tick -= OnTimerTick;
-        }
-        else
-        {
-            Dispatcher.UIThread.Post(() =>
-            {
-                _timer.Stop();
-                _timer.Tick -= OnTimerTick;
-            });
-        }
+        });
 
         try { _cts.Cancel(); }
         catch { /* shutting down */ }
@@ -435,7 +412,7 @@ public sealed class CalendarSyncService : IDisposable
         var cal = _core.Settings.Calendar;
         _autoJoinPolicy.Enabled = cal.Enabled && cal.AutoJoinEnabled;
         _autoJoinPolicy.KnownServicesOnly = cal.KnownServicesOnly;
-        _autoJoinPolicy.JoinWindowMinutes = Math.Clamp(cal.JoinWindowMinutes, 1, 30);
+        _autoJoinPolicy.JoinWindowMinutes = ResolveJoinWindowMinutes(_core);
     }
 
     private async Task<string?> FetchRemoteIcsSafeAsync(CalendarFeedSubscription feed, CancellationToken cancellationToken)
@@ -481,7 +458,7 @@ public sealed class CalendarSyncService : IDisposable
                 ms.Write(buffer, 0, read);
             }
 
-            var text = Encoding.UTF8.GetString(ms.ToArray());
+            var text = Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
             if (!text.Contains("BEGIN:VCALENDAR", StringComparison.OrdinalIgnoreCase))
             {
                 return null;
@@ -532,21 +509,9 @@ public sealed class CalendarSyncService : IDisposable
 
             foreach (var feed in _core.Calendar.GetFeeds())
             {
-                if (!feed.IsRemoteUrl) continue;
-                var path = CachePathForFeed(feed.Id);
-                if (!File.Exists(path)) continue;
-
-                try
+                if (feed.IsRemoteUrl)
                 {
-                    var text = File.ReadAllText(path);
-                    lock (_cacheGate)
-                    {
-                        _remoteIcsCache[feed.Id] = text;
-                    }
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    // Skip unreadable cache entry.
+                    GetCachedRemoteIcs(feed.Id);
                 }
             }
         }
@@ -580,7 +545,12 @@ public sealed class CalendarSyncService : IDisposable
         return Path.Combine(FeedCacheDirectory, safeName + ".ics");
     }
 
-    private static string NormalizeFeedUrl(string source)
+    internal static bool IsRemoteFeedUrl(string source) =>
+        source.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+        || source.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+        || source.StartsWith("webcal://", StringComparison.OrdinalIgnoreCase);
+
+    internal static string NormalizeFeedUrl(string source)
     {
         var trimmed = source.Trim();
         if (trimmed.StartsWith("webcal://", StringComparison.OrdinalIgnoreCase))
@@ -588,5 +558,17 @@ public sealed class CalendarSyncService : IDisposable
             return "https://" + trimmed["webcal://".Length..];
         }
         return trimmed;
+    }
+
+    private static void RunOnUiThread(Action action)
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            action();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(action);
+        }
     }
 }

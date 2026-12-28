@@ -10,7 +10,6 @@ using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using Winstinct.Core.Files;
 using Winstinct.Core.Settings;
 using Winstinct.Native;
 using Winstinct.Services;
@@ -96,8 +95,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         _core = core;
         InitializeComponent();
 
-        var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Winstinct.ico");
-        if (File.Exists(icoPath)) Icon = new WindowIcon(icoPath);
+        SubWindowChrome.ApplyWindowIcon(this);
 
         _hwnd = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
         _launcher = new LauncherScreen(core, this);
@@ -139,17 +137,12 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         WireEvents();
 
         _subclass = WindowProc;
+        _hotKeys = new HotKeyService(_hwnd);
+        _tray = new TrayIcon(_hwnd, "Winstinct", initiallyVisible: core.Settings.ShowTrayIcon);
         if (_hwnd != IntPtr.Zero)
         {
             Win32.SetWindowSubclass(_hwnd, _subclass, 1, 0);
-            _hotKeys = new HotKeyService(_hwnd);
             RegisterHotKey();
-            _tray = new TrayIcon(_hwnd, "Winstinct");
-        }
-        else
-        {
-            _hotKeys = new HotKeyService(IntPtr.Zero);
-            _tray = new TrayIcon(IntPtr.Zero, "Winstinct");
         }
         _settingsStamp = SettingsStamp();
 
@@ -159,7 +152,6 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         });
         core.SettingsChanged += diff => Dispatcher.UIThread.Post(() => OnSettingsChanged(diff));
         ApplySettingsAppearance();
-        _tray.SetVisible(core.Settings.ShowTrayIcon);
         SetScreen(_launcher, "");
         ApplyTheme();
     }
@@ -243,11 +235,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         MenuSearch.TextChanged += (_, _) => ApplyMenuFilter();
         MenuSearch.AddHandler(InputElement.KeyDownEvent, OnMenuKeyDown, RoutingStrategies.Tunnel);
 
-        ListScroller.ScrollChanged += (_, _) =>
-        {
-            _dissolve.Refresh();
-            InvalidateGlassOverlays();
-        };
+        ListScroller.ScrollChanged += (_, _) => InvalidateGlassOverlays();
     }
 
     private void InvalidateGlassOverlays()
@@ -353,8 +341,14 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         Activate();
         if (_hwnd != IntPtr.Zero) Win32.SetForegroundWindow(_hwnd);
         FocusSearch(selectAll: true);
+        _dissolve.ScheduleRefresh();
         GlassPanel.InvalidateVisual();
         InvalidateGlassOverlays();
+        Dispatcher.UIThread.Post(() =>
+        {
+            _dissolve.Refresh();
+            InvalidateGlassOverlays();
+        }, DispatcherPriority.Render);
         if (_hotKeyProblem is { } problem)
         {
             ShowNotice(problem, isError: true);
@@ -556,7 +550,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
 
     public void OpenFileSearch(string query)
     {
-        var screen = new FileSearchScreen(_core, this) { IsRoot = !_isVisible };
+        var screen = new FileSearchScreen(_core, this);
         if (_isVisible) Push(screen, query);
         else SetScreen(screen, query);
     }
@@ -603,12 +597,11 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
 
     private void SetScreen(IPaletteScreen screen, string query, string? selectId = null)
     {
+        _screen.RowsChanged -= OnRowsChanged;
         if (!ReferenceEquals(_screen, screen))
         {
-            _screen.RowsChanged -= OnRowsChanged;
             _screen.Deactivate();
         }
-        _screen.RowsChanged -= OnRowsChanged;
         _screen = screen;
         _screen.RowsChanged += OnRowsChanged;
         _suppressTextChanged = true;
@@ -630,7 +623,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         ApplyFrame();
     }
 
-    private void OnRowsChanged() => Dispatcher.UIThread.Post(() => Render(SelectedRow?.Id ?? null, preserveScroll: true));
+    private void OnRowsChanged() => Dispatcher.UIThread.Post(() => Render(SelectedRow?.Id, preserveScroll: true));
 
     public void Rerender() => Refresh(keepSelection: true);
 
@@ -705,7 +698,6 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
             TopBannerHost.Child = null;
             TopBannerHost.IsVisible = false;
         }
-        List.Margin = new Thickness(8, 0, 8, 0);
     }
 
     private void UpdatePrompt()
@@ -1127,19 +1119,22 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         NoticeSubtitle.IsVisible = true;
 
         var fillRatio = isMuted ? 0.0 : isMic ? 1.0 : clamped;
-        NoticeVolumeFill.Width = Math.Round(52.0 * fillRatio, 1);
+        NoticeVolumeFill.Width = Math.Round(NoticeVolumeTrack.Width * fillRatio, 1);
         NoticeVolumeTrack.IsVisible = true;
 
         ApplyNoticeTheme();
         PresentNoticePill(durationSeconds: 2.8);
     }
 
+    private static readonly IBrush NoticeTrackDark = new SolidColorBrush(Color.FromArgb(46, 255, 255, 255));
+    private static readonly IBrush NoticeTrackLight = new SolidColorBrush(Color.FromArgb(32, 15, 23, 42));
+    private static readonly IBrush NoticeFillDark = new SolidColorBrush(Color.FromArgb(235, 255, 255, 255));
+    private static readonly IBrush NoticeFillLight = new SolidColorBrush(Color.FromArgb(235, 26, 111, 235));
+
     private void ApplyNoticeTheme()
     {
         NoticeText.Foreground = _theme.TextPrimary;
-        NoticeVolumeTrack.Background = _theme.IsDark
-            ? new SolidColorBrush(Color.FromArgb(46, 255, 255, 255))
-            : new SolidColorBrush(Color.FromArgb(32, 15, 23, 42));
+        NoticeVolumeTrack.Background = _theme.IsDark ? NoticeTrackDark : NoticeTrackLight;
 
         if (_noticeIsVolume)
         {
@@ -1147,9 +1142,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
             NoticeSubtitle.Foreground = _noticeIsMuted ? _theme.Destructive : _theme.TextSecondary;
             NoticeVolumeFill.Background = _noticeIsMuted
                 ? _theme.Destructive
-                : _theme.IsDark
-                    ? new SolidColorBrush(Color.FromArgb(235, 255, 255, 255))
-                    : new SolidColorBrush(Color.FromArgb(235, 26, 111, 235));
+                : _theme.IsDark ? NoticeFillDark : NoticeFillLight;
         }
         else
         {
@@ -1202,7 +1195,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         AddInfo(L.Name, file.Name);
         AddInfo(L.Where, file.ParentPath);
         AddInfo(L.Type, FileTypeNames.Describe(file.Path, file.IsFolder));
-        if (!file.IsFolder && file.Size is { } size) AddInfo(L.Size, FormatSize(size));
+        if (!file.IsFolder && file.Size is { } size) AddInfo(L.Size, Core.CoreFormatting.FormatBytes(size));
         if (file.Modified is { } modified) AddInfo(L.Modified, modified.LocalDateTime.ToString("g"));
         PreviewImage.IsVisible = true;
         PreviewTextScroller.IsVisible = false;
@@ -1259,19 +1252,6 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         row.Children.Add(text);
         rowBorder.Child = row;
         PreviewInfo.Children.Add(rowBorder);
-    }
-
-    private static string FormatSize(long bytes)
-    {
-        string[] units = ["B", "KB", "MB", "GB", "TB"];
-        double value = bytes;
-        var unit = 0;
-        while (value >= 1024 && unit < units.Length - 1)
-        {
-            value /= 1024;
-            unit++;
-        }
-        return unit == 0 ? $"{bytes} B" : $"{value:0.#} {units[unit]}";
     }
 
     // MARK: - Menus
@@ -1438,8 +1418,6 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         }
     }
 
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
-
     private Border MenuRowView(MenuItem item, int index)
     {
         var selected = index == _menuSelection;
@@ -1461,7 +1439,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         row.Children.Add(new TextBlock
         {
             Text = item.Glyph,
-            FontFamily = GlyphFont,
+            FontFamily = PaletteTheme.GlyphFont,
             FontSize = 15,
             Foreground = item.IsDestructive ? _theme.Destructive : _theme.MenuSymbol,
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -1489,7 +1467,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
             var check = new TextBlock
             {
                 Text = "\uE73E",
-                FontFamily = GlyphFont,
+                FontFamily = PaletteTheme.GlyphFont,
                 FontSize = 12,
                 Foreground = _theme.TextSecondary,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -1577,24 +1555,9 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         Root.Classes.Set("light-chrome", !dark);
 
         GlassPanel.IsDark = dark;
-
-        MenuCapsule.IsDark = dark;
-        MenuCapsule.TintColor = Colors.White;
-        MenuCapsule.TintAlpha = dark ? 0.095 : 0.72;
-        MenuCapsule.SharpMix = dark ? 0.15 : 0.12;
-        MenuCapsule.RimBoost = dark ? 1.0 : 0.95;
-
-        ActionCapsule.IsDark = dark;
-        ActionCapsule.TintColor = Colors.White;
-        ActionCapsule.TintAlpha = dark ? 0.095 : 0.72;
-        ActionCapsule.SharpMix = dark ? 0.15 : 0.12;
-        ActionCapsule.RimBoost = dark ? 1.0 : 0.95;
-
-        NoticePill.IsDark = dark;
-        NoticePill.TintColor = Colors.White;
-        NoticePill.TintAlpha = dark ? 0.095 : 0.72;
-        NoticePill.SharpMix = dark ? 0.15 : 0.12;
-        NoticePill.RimBoost = dark ? 1.0 : 0.95;
+        ApplyCapsuleTheme(MenuCapsule, dark);
+        ApplyCapsuleTheme(ActionCapsule, dark);
+        ApplyCapsuleTheme(NoticePill, dark);
 
         MenuPanel.IsDark = dark;
         MenuPanel.TintColor = dark ? Color.FromRgb(26, 31, 42) : Color.FromRgb(250, 252, 255);
@@ -1644,11 +1607,19 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         PreviewInfoTitle.Foreground = _theme.TextSecondary;
 
         _screen.OnThemeChanged(_theme);
-        Render(SelectedRow?.Id, preserveScroll: true);
         _previewPath = null;
-        UpdatePreview();
+        Render(SelectedRow?.Id, preserveScroll: true);
         GlassPanel.InvalidateVisual();
         InvalidateGlassOverlays();
+    }
+
+    private static void ApplyCapsuleTheme(LiquidGlassSurface surface, bool dark)
+    {
+        surface.IsDark = dark;
+        surface.TintColor = Colors.White;
+        surface.TintAlpha = dark ? 0.095 : 0.72;
+        surface.SharpMix = dark ? 0.15 : 0.12;
+        surface.RimBoost = dark ? 1.0 : 0.95;
     }
 
     private void SetCaps(StackPanel host, IReadOnlyList<string> caps)

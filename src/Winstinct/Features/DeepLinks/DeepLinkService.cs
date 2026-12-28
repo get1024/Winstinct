@@ -37,39 +37,35 @@ public static class DeepLinkService
             using var rootKey = Registry.CurrentUser.CreateSubKey(ProtocolKeyPath, writable: true);
             if (rootKey is null) return;
 
-            rootKey.SetValue(null, "URL:Winstinct Protocol", RegistryValueKind.String);
-            rootKey.SetValue("URL Protocol", string.Empty, RegistryValueKind.String);
-
-            using (var iconKey = rootKey.CreateSubKey("DefaultIcon", writable: true))
-            {
-                iconKey?.SetValue(null, $"\"{processPath}\",0", RegistryValueKind.String);
-            }
-
-            using (var commandKey = rootKey.CreateSubKey(@"shell\open\command", writable: true))
-            {
-                commandKey?.SetValue(null, $"\"{processPath}\" \"%1\"", RegistryValueKind.String);
-            }
+            WriteProtocolHandler(rootKey, "URL:Winstinct Protocol", processPath);
 
             // If a legacy spotright:// handler already exists from an earlier installation,
             // point it to Winstinct so existing scripts and shortcuts continue working.
             using var legacyRoot = Registry.CurrentUser.OpenSubKey(LegacyProtocolKeyPath, writable: true);
             if (legacyRoot is not null)
             {
-                legacyRoot.SetValue(null, "URL:Winstinct Protocol (Legacy)", RegistryValueKind.String);
-                legacyRoot.SetValue("URL Protocol", string.Empty, RegistryValueKind.String);
-                using (var iconKey = legacyRoot.CreateSubKey("DefaultIcon", writable: true))
-                {
-                    iconKey?.SetValue(null, $"\"{processPath}\",0", RegistryValueKind.String);
-                }
-                using (var commandKey = legacyRoot.CreateSubKey(@"shell\open\command", writable: true))
-                {
-                    commandKey?.SetValue(null, $"\"{processPath}\" \"%1\"", RegistryValueKind.String);
-                }
+                WriteProtocolHandler(legacyRoot, "URL:Winstinct Protocol (Legacy)", processPath);
             }
         }
         catch (Exception ex)
         {
             Log.Write($"DeepLink protocol registration skipped: {ex.Message}");
+        }
+    }
+
+    private static void WriteProtocolHandler(RegistryKey key, string description, string processPath)
+    {
+        key.SetValue(null, description, RegistryValueKind.String);
+        key.SetValue("URL Protocol", string.Empty, RegistryValueKind.String);
+
+        using (var iconKey = key.CreateSubKey("DefaultIcon", writable: true))
+        {
+            iconKey?.SetValue(null, $"\"{processPath}\",0", RegistryValueKind.String);
+        }
+
+        using (var commandKey = key.CreateSubKey(@"shell\open\command", writable: true))
+        {
+            commandKey?.SetValue(null, $"\"{processPath}\" \"%1\"", RegistryValueKind.String);
         }
     }
 
@@ -104,7 +100,7 @@ public static class DeepLinkService
         if (!allowed)
         {
             var targetHost = EnsurePaletteHost(core, host);
-            targetHost.PushScreen(new DeepLinkConsentScreen(core, targetHost, request, alwaysAllow =>
+            targetHost.PushScreen(new DeepLinkConsentScreen(targetHost, request, alwaysAllow =>
             {
                 if (alwaysAllow)
                 {
@@ -242,12 +238,6 @@ public static class DeepLinkService
         var slug = request.TargetId.Trim();
         var arg = request.FallbackText ?? request.Arguments.FirstOrDefault() ?? string.Empty;
 
-        if (slug.Equals("settings", StringComparison.OrdinalIgnoreCase))
-        {
-            host?.Dismiss();
-            core.OpenSettings(string.IsNullOrWhiteSpace(arg) ? null : arg);
-            return;
-        }
         if (slug.Equals("about", StringComparison.OrdinalIgnoreCase))
         {
             host?.Dismiss();
@@ -302,55 +292,33 @@ public static class DeepLinkService
 
     private static bool TryResolveCommandId(string slug, out CommandId commandId)
     {
-        if (Enum.TryParse(slug, ignoreCase: true, out commandId))
-        {
-            return true;
-        }
-
         var normalized = slug.Replace("-", "", StringComparison.Ordinal).Replace("_", "", StringComparison.Ordinal);
         if (Enum.TryParse(normalized, ignoreCase: true, out commandId))
         {
             return true;
         }
 
-        switch (slug.ToLowerInvariant())
+        CommandId? alias = slug.ToLowerInvariant() switch
         {
-            case "emoji":
-            case "search-emoji":
-                commandId = CommandId.SearchEmoji;
-                return true;
-            case "file-search":
-            case "search-files":
-                commandId = CommandId.SearchFiles;
-                return true;
-            case "dictionary":
-            case "define-word":
-                commandId = CommandId.DefineWord;
-                return true;
-            case "window-switcher":
-            case "switch-windows":
-                commandId = CommandId.SwitchWindows;
-                return true;
-            case "notes":
-            case "show-notes":
-                commandId = CommandId.ShowNotes;
-                return true;
-            case "custom-commands":
-            case "search-custom-commands":
-                commandId = CommandId.SearchCustomCommands;
-                return true;
-            case "uninstall":
-            case "uninstall-applications":
-                commandId = CommandId.UninstallApplications;
-                return true;
-            case "automations":
-            case "windows-automations":
-                commandId = CommandId.WindowsAutomations;
-                return true;
-            default:
-                commandId = default;
-                return false;
+            "emoji" => CommandId.SearchEmoji,
+            "file-search" => CommandId.SearchFiles,
+            "dictionary" => CommandId.DefineWord,
+            "window-switcher" => CommandId.SwitchWindows,
+            "notes" => CommandId.ShowNotes,
+            "custom-commands" => CommandId.SearchCustomCommands,
+            "uninstall" => CommandId.UninstallApplications,
+            "automations" => CommandId.WindowsAutomations,
+            _ => null,
+        };
+
+        if (alias is { } resolved)
+        {
+            commandId = resolved;
+            return true;
         }
+
+        commandId = default;
+        return false;
     }
 
     private static IPaletteHost EnsurePaletteHost(AppCore core, IPaletteHost? host)

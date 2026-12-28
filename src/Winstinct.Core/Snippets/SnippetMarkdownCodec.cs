@@ -135,17 +135,11 @@ public static class SnippetMarkdownCodec
                     id = DecodeScalar(rawValue, i + 1);
                     break;
                 case "name":
-                {
-                    var decoded = DecodeScalar(rawValue, i + 1);
-                    name = string.IsNullOrWhiteSpace(decoded) ? null : decoded;
+                    name = DecodeOptionalScalar(rawValue, i + 1);
                     break;
-                }
                 case "keyword":
-                {
-                    var decoded = DecodeScalar(rawValue, i + 1);
-                    keyword = string.IsNullOrWhiteSpace(decoded) ? null : decoded;
+                    keyword = DecodeOptionalScalar(rawValue, i + 1);
                     break;
-                }
                 case "enabled":
                     enabled = DecodeBoolean(rawValue, i + 1);
                     break;
@@ -153,11 +147,8 @@ public static class SnippetMarkdownCodec
                     autoExpand = DecodeBoolean(rawValue, i + 1);
                     break;
                 case "shortcut":
-                {
-                    var decoded = DecodeScalar(rawValue, i + 1);
-                    shortcut = string.IsNullOrWhiteSpace(decoded) ? null : decoded;
+                    shortcut = DecodeOptionalScalar(rawValue, i + 1);
                     break;
-                }
                 case "tags":
                 {
                     if (rawValue.Length == 0)
@@ -312,6 +303,12 @@ public static class SnippetMarkdownCodec
         }
         sb.Append('"');
         return sb.ToString();
+    }
+
+    private static string? DecodeOptionalScalar(string raw, int lineNumber)
+    {
+        var decoded = DecodeScalar(raw, lineNumber);
+        return string.IsNullOrWhiteSpace(decoded) ? null : decoded;
     }
 
     private static string DecodeScalar(string raw, int lineNumber)

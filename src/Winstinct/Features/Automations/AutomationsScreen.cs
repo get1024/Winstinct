@@ -19,9 +19,6 @@ namespace Winstinct.Features.Automations;
 /// </summary>
 public sealed class AutomationsScreen(AppCore core, IPaletteHost host) : IPaletteScreen
 {
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
-
     private enum AutomationFilter
     {
         All,
@@ -30,15 +27,14 @@ public sealed class AutomationsScreen(AppCore core, IPaletteHost host) : IPalett
     }
 
     private readonly AutomationCatalog _catalog = new();
+    private CancellationTokenSource? _tasksCts;
     private string _query = "";
     private AutomationFilter _filter = AutomationFilter.All;
     private bool _initialized;
     private bool _loadingTasks;
 
     public string Placeholder => L.SearchAutomationsPlaceholder;
-    public bool IsRoot { get; init; }
     public bool UsesSplitPane => true;
-    public bool ClickSelects => true;
     public string? EmptyMessage => L.T("No automations found", "未找到自动化脚本或计划任务");
     public string? FilterButtonTitle => FilterLabel(_filter);
     public int ActiveFilterIndex => (int)_filter;
@@ -141,7 +137,9 @@ public sealed class AutomationsScreen(AppCore core, IPaletteHost host) : IPalett
     {
         if (selectedRow is not CustomRow { Tag: AutomationEntry entry })
         {
-            return BuildEmptyPreview(theme);
+            return PreviewUi.BuildEmptyPreview(
+                L.T("Select a script or scheduled task to inspect and run", "选择脚本或计划任务以预览并运行"),
+                theme);
         }
 
         var stack = new StackPanel { Spacing = 14 };
@@ -218,7 +216,7 @@ public sealed class AutomationsScreen(AppCore core, IPaletteHost host) : IPalett
             Child = new SelectableTextBlock
             {
                 Text = previewContent,
-                FontFamily = MonoFont,
+                FontFamily = PaletteTheme.MonoFont,
                 FontSize = 11.5,
                 LineHeight = 17,
                 Foreground = theme.TextPrimary,
@@ -236,15 +234,15 @@ public sealed class AutomationsScreen(AppCore core, IPaletteHost host) : IPalett
             Foreground = theme.TextSecondary,
             Margin = new Thickness(0, 0, 0, 4),
         });
-        info.Children.Add(MakeInfoRow(L.Type, entry.KindLabel, theme));
-        info.Children.Add(MakeInfoRow(L.Where, entry.Target, theme));
+        info.Children.Add(PreviewUi.MakeInfoRow(L.Type, entry.KindLabel, theme));
+        info.Children.Add(PreviewUi.MakeInfoRow(L.Where, entry.Target, theme));
         if (!string.IsNullOrWhiteSpace(entry.Arguments))
         {
-            info.Children.Add(MakeInfoRow(L.T("Arguments", "参数"), entry.Arguments, theme));
+            info.Children.Add(PreviewUi.MakeInfoRow(L.T("Arguments", "参数"), entry.Arguments, theme));
         }
         if (entry.LastModified is { } dt)
         {
-            info.Children.Add(MakeInfoRow(L.Modified, dt.ToLocalTime().ToString("yyyy-MM-dd HH:mm"), theme));
+            info.Children.Add(PreviewUi.MakeInfoRow(L.Modified, dt.ToLocalTime().ToString("yyyy-MM-dd HH:mm"), theme));
         }
         stack.Children.Add(info);
 
@@ -258,7 +256,13 @@ public sealed class AutomationsScreen(AppCore core, IPaletteHost host) : IPalett
         };
     }
 
-    public void Deactivate() { }
+    public void Deactivate()
+    {
+        _tasksCts?.Cancel();
+        _tasksCts?.Dispose();
+        _tasksCts = null;
+        _loadingTasks = false;
+    }
 
     private void ReloadAll()
     {
@@ -279,11 +283,18 @@ public sealed class AutomationsScreen(AppCore core, IPaletteHost host) : IPalett
         if (_loadingTasks) return;
         _loadingTasks = true;
 
+        _tasksCts?.Cancel();
+        _tasksCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        var token = cts.Token;
+        _tasksCts = cts;
+
         _ = Task.Run(async () =>
         {
-            var tasks = await AutomationsFeature.DiscoverScheduledTasksAsync().ConfigureAwait(false);
+            var tasks = await AutomationsFeature.DiscoverScheduledTasksAsync(token).ConfigureAwait(false);
             Dispatcher.UIThread.Post(() =>
             {
+                if (token.IsCancellationRequested) return;
                 _loadingTasks = false;
                 if (tasks.Count > 0)
                 {
@@ -292,7 +303,7 @@ public sealed class AutomationsScreen(AppCore core, IPaletteHost host) : IPalett
                 Rows = BuildRows(_query);
                 RowsChanged?.Invoke();
             });
-        });
+        }, token);
     }
 
     private List<Row> BuildRows(string query)
@@ -355,19 +366,12 @@ public sealed class AutomationsScreen(AppCore core, IPaletteHost host) : IPalett
         Tint: TintFor(entry.Kind),
         Tag: entry);
 
-    private void OpenAutomationsFolder()
+    private void OpenAutomationsFolder() => host.Guard(() =>
     {
-        try
-        {
-            Directory.CreateDirectory(core.AutomationsDirectory);
-            AppLauncher.Open(core.AutomationsDirectory);
-            host.Dismiss();
-        }
-        catch (Exception ex)
-        {
-            host.ShowNotice(ex.Message, isError: true);
-        }
-    }
+        Directory.CreateDirectory(core.AutomationsDirectory);
+        AppLauncher.Open(core.AutomationsDirectory);
+        host.Dismiss();
+    });
 
     private MenuItem MakeFilterItem(AutomationFilter filter, string glyph) => new(FilterLabel(filter), glyph, () =>
     {
@@ -385,10 +389,8 @@ public sealed class AutomationsScreen(AppCore core, IPaletteHost host) : IPalett
 
     private static string GlyphFor(AutomationKind kind) => kind switch
     {
-        AutomationKind.PowerShellScript => "\uE756",
-        AutomationKind.BatchScript => "\uE756",
+        AutomationKind.PowerShellScript or AutomationKind.BatchScript => "\uE756",
         AutomationKind.ScheduledTask => "\uE823",
-        AutomationKind.PowerAutomate => "\uE945",
         _ => "\uE945",
     };
 
@@ -418,66 +420,5 @@ public sealed class AutomationsScreen(AppCore core, IPaletteHost host) : IPalett
         {
             return null;
         }
-    }
-
-    private static Control BuildEmptyPreview(PaletteTheme theme) => new StackPanel
-    {
-        Spacing = 8,
-        HorizontalAlignment = HorizontalAlignment.Center,
-        VerticalAlignment = VerticalAlignment.Center,
-        Margin = new Thickness(24),
-        Children =
-        {
-            new TextBlock
-            {
-                Text = "\uE945",
-                FontFamily = GlyphFont,
-                FontSize = 28,
-                Foreground = theme.TextTertiary,
-                HorizontalAlignment = HorizontalAlignment.Center,
-            },
-            new TextBlock
-            {
-                Text = L.T("Select a script or scheduled task to inspect and run", "选择脚本或计划任务以预览并运行"),
-                FontSize = 13,
-                Foreground = theme.TextSecondary,
-                TextAlignment = TextAlignment.Center,
-                TextWrapping = TextWrapping.Wrap,
-            },
-        },
-    };
-
-    private static Border MakeInfoRow(string label, string value, PaletteTheme theme)
-    {
-        var grid = new Grid { ColumnSpacing = 12 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.Children.Add(new TextBlock
-        {
-            Text = label,
-            FontSize = 13,
-            Foreground = theme.TextSecondary,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        var valueBlock = new SelectableTextBlock
-        {
-            Text = value,
-            FontSize = 13,
-            Foreground = theme.TextPrimary,
-            TextAlignment = TextAlignment.Right,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        ToolTip.SetTip(valueBlock, value);
-        Grid.SetColumn(valueBlock, 1);
-        grid.Children.Add(valueBlock);
-
-        return new Border
-        {
-            Padding = new Thickness(0, 7),
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            BorderBrush = theme.Separator,
-            Child = grid,
-        };
     }
 }

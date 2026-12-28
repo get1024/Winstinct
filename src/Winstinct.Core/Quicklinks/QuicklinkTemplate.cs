@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using Winstinct.Core.Launcher;
 
 namespace Winstinct.Core.Quicklinks;
 
@@ -109,14 +110,8 @@ public static partial class QuicklinkTemplate
         return ordered;
     }
 
-    /// <summary>True when the template declares at least one user-supplied argument.</summary>
-    public static bool HasArguments(string link) => ExtractPlaceholders(link).Any(p => p.Kind == QuicklinkPlaceholderKind.Argument);
-
     /// <summary>True when opening this template requires reading the clipboard.</summary>
     public static bool UsesClipboard(string link) => ExtractPlaceholders(link).Any(p => p.Kind == QuicklinkPlaceholderKind.Clipboard);
-
-    /// <summary>True when opening this template requires reading the current text selection.</summary>
-    public static bool UsesSelection(string link) => ExtractPlaceholders(link).Any(p => p.Kind == QuicklinkPlaceholderKind.Selection);
 
     /// <summary>
     /// Decides whether substituted values should be percent-encoded by default, inspected from the template prefix
@@ -201,7 +196,7 @@ public static partial class QuicklinkTemplate
             }
         }
 
-        if (BareHostRegex().IsMatch(rescued))
+        if (WebAddress.IsBareHost(rescued))
         {
             var withScheme = "https://" + rescued;
             if (Uri.TryCreate(withScheme, UriKind.Absolute, out var webUri) && !string.IsNullOrEmpty(webUri.Host))
@@ -459,39 +454,18 @@ public static partial class QuicklinkTemplate
         var keyword = firstSpace < 0 ? head : head[..firstSpace];
         var attrText = firstSpace < 0 ? string.Empty : head[(firstSpace + 1)..].Trim();
 
-        QuicklinkPlaceholderKind kind;
-        var isQueryAlias = false;
-
-        if (keyword.Equals("argument", StringComparison.OrdinalIgnoreCase))
+        var parsedKind = keyword.ToLowerInvariant() switch
         {
-            kind = QuicklinkPlaceholderKind.Argument;
-        }
-        else if (keyword.Equals("query", StringComparison.OrdinalIgnoreCase))
-        {
-            kind = QuicklinkPlaceholderKind.Argument;
-            isQueryAlias = true;
-        }
-        else if (keyword.Equals("clipboard", StringComparison.OrdinalIgnoreCase))
-        {
-            kind = QuicklinkPlaceholderKind.Clipboard;
-        }
-        else if (keyword.Equals("selection", StringComparison.OrdinalIgnoreCase)
-            || keyword.Equals("selectedText", StringComparison.OrdinalIgnoreCase))
-        {
-            kind = QuicklinkPlaceholderKind.Selection;
-        }
-        else if (keyword.Equals("date", StringComparison.OrdinalIgnoreCase))
-        {
-            kind = QuicklinkPlaceholderKind.Date;
-        }
-        else if (keyword.Equals("time", StringComparison.OrdinalIgnoreCase))
-        {
-            kind = QuicklinkPlaceholderKind.Time;
-        }
-        else
-        {
-            return null;
-        }
+            "argument" => (Kind: QuicklinkPlaceholderKind.Argument, IsQueryAlias: false),
+            "query" => (Kind: QuicklinkPlaceholderKind.Argument, IsQueryAlias: true),
+            "clipboard" => (Kind: QuicklinkPlaceholderKind.Clipboard, IsQueryAlias: false),
+            "selection" or "selectedtext" => (Kind: QuicklinkPlaceholderKind.Selection, IsQueryAlias: false),
+            "date" => (Kind: QuicklinkPlaceholderKind.Date, IsQueryAlias: false),
+            "time" => (Kind: QuicklinkPlaceholderKind.Time, IsQueryAlias: false),
+            _ => ((QuicklinkPlaceholderKind Kind, bool IsQueryAlias)?)null,
+        };
+        if (parsedKind is null) return null;
+        var (kind, isQueryAlias) = parsedKind.Value;
 
         var attrs = ParseAttributes(attrText);
         attrs.TryGetValue("name", out var explicitName);
@@ -661,13 +635,13 @@ public static partial class QuicklinkTemplate
         return -1;
     }
 
+    private static bool IsTildePath(string text) =>
+        text == "~" || text.StartsWith("~/", StringComparison.Ordinal) || text.StartsWith(@"~\", StringComparison.Ordinal);
+
     private static bool LooksLikeLocalPath(string text)
     {
         if (text.Length == 0) return false;
-        if (text == "~" || text.StartsWith("~/", StringComparison.Ordinal) || text.StartsWith(@"~\", StringComparison.Ordinal))
-        {
-            return true;
-        }
+        if (IsTildePath(text)) return true;
         if (text.StartsWith(@"\\", StringComparison.Ordinal)) return true;
         if (text[0] == '/') return true;
         if (text.Length >= 2 && char.IsAsciiLetter(text[0]) && text[1] == ':'
@@ -699,7 +673,7 @@ public static partial class QuicklinkTemplate
         }
 
         // Expand leading ~ against injected home directory.
-        if (path == "~" || path.StartsWith("~/", StringComparison.Ordinal) || path.StartsWith(@"~\", StringComparison.Ordinal))
+        if (IsTildePath(path))
         {
             var home = !string.IsNullOrEmpty(homeDirectory)
                 ? homeDirectory
@@ -740,10 +714,6 @@ public static partial class QuicklinkTemplate
 
     [GeneratedRegex(@"^([a-zA-Z][a-zA-Z0-9+.-]*):")]
     private static partial Regex SchemePrefixRegex();
-
-    [GeneratedRegex(@"^(localhost|([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63})(:\d{1,5})?([/?#].*)?$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex BareHostRegex();
 
     [GeneratedRegex(@"%([A-Za-z_][A-Za-z0-9_]*)%")]
     private static partial Regex EnvVarRegex();

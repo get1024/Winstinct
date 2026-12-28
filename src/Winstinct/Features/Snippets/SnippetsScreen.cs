@@ -1,6 +1,7 @@
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -21,9 +22,6 @@ namespace Winstinct.Features.Snippets;
 /// </summary>
 public sealed class SnippetsScreen : IPaletteScreen
 {
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
-
     private readonly AppCore _core;
     private readonly IPaletteHost _host;
     private IReadOnlyList<SnippetEntry> _allSnippets = [];
@@ -32,9 +30,7 @@ public sealed class SnippetsScreen : IPaletteScreen
     private bool _subscribed;
 
     public string Placeholder => L.SearchSnippetsPlaceholder;
-    public bool IsRoot { get; init; }
     public bool UsesSplitPane => true;
-    public bool ClickSelects => true;
     public string? EmptyMessage => L.T("No snippets found", "未找到文本片段");
     public IReadOnlyList<Row> Rows { get; private set; } = [];
 
@@ -96,7 +92,7 @@ public sealed class SnippetsScreen : IPaletteScreen
             return
             [
                 new PaletteMenuItem(title, "\uE710", perform) { Shortcut = new Chord(VirtualKey.Enter) },
-                new PaletteMenuItem(L.T("Open Snippets Folder", "打开片段文件夹"), "\uED43", OpenSnippetsFolder) { StartsSection = true },
+                new PaletteMenuItem(L.T("Open Snippets Folder", "打开片段文件夹"), "\uED43", () => _host.Guard(OpenSnippetsFolder)) { StartsSection = true },
             ];
         }
 
@@ -108,7 +104,7 @@ public sealed class SnippetsScreen : IPaletteScreen
                 {
                     Shortcut = new Chord(VirtualKey.N, Control: true),
                 },
-                new PaletteMenuItem(L.T("Open Snippets Folder", "打开片段文件夹"), "\uED43", OpenSnippetsFolder)
+                new PaletteMenuItem(L.T("Open Snippets Folder", "打开片段文件夹"), "\uED43", () => _host.Guard(OpenSnippetsFolder))
                 {
                     StartsSection = true,
                 },
@@ -116,30 +112,18 @@ public sealed class SnippetsScreen : IPaletteScreen
         }
 
         var copyDefault = _core.Settings.Snippets.DefaultAction == SnippetDefaultAction.Copy;
-        var items = new List<PaletteMenuItem>();
+        var pasteItem = new PaletteMenuItem(L.Paste, "\uE77F", () => _host.Guard(() => ExecuteSnippet(snippet, paste: true)))
+        {
+            Shortcut = copyDefault
+                ? new Chord(VirtualKey.Enter, Control: true, Shift: true)
+                : new Chord(VirtualKey.Enter),
+        };
+        var copyItem = new PaletteMenuItem(L.T("Copy Expanded", "复制展开结果"), "\uE8C8", () => _host.Guard(() => ExecuteSnippet(snippet, paste: false)))
+        {
+            Shortcut = new Chord(VirtualKey.C, Control: true),
+        };
 
-        if (copyDefault)
-        {
-            items.Add(new PaletteMenuItem(L.T("Copy Expanded", "复制展开结果"), "\uE8C8", () => Guard(() => ExecuteSnippet(snippet, paste: false)))
-            {
-                Shortcut = new Chord(VirtualKey.C, Control: true),
-            });
-            items.Add(new PaletteMenuItem(L.Paste, "\uE77F", () => Guard(() => ExecuteSnippet(snippet, paste: true)))
-            {
-                Shortcut = new Chord(VirtualKey.Enter, Control: true, Shift: true),
-            });
-        }
-        else
-        {
-            items.Add(new PaletteMenuItem(L.Paste, "\uE77F", () => Guard(() => ExecuteSnippet(snippet, paste: true)))
-            {
-                Shortcut = new Chord(VirtualKey.Enter),
-            });
-            items.Add(new PaletteMenuItem(L.T("Copy Expanded", "复制展开结果"), "\uE8C8", () => Guard(() => ExecuteSnippet(snippet, paste: false)))
-            {
-                Shortcut = new Chord(VirtualKey.C, Control: true),
-            });
-        }
+        List<PaletteMenuItem> items = copyDefault ? [copyItem, pasteItem] : [pasteItem, copyItem];
 
         items.Add(new PaletteMenuItem(L.Edit, "\uE70F", () => OpenEditor(snippet))
         {
@@ -150,7 +134,7 @@ public sealed class SnippetsScreen : IPaletteScreen
         {
             Shortcut = new Chord(VirtualKey.N, Control: true),
         });
-        items.Add(new PaletteMenuItem(L.Duplicate, "\uE8C8", () => Guard(() => DuplicateSnippet(snippet)))
+        items.Add(new PaletteMenuItem(L.Duplicate, "\uE8C8", () => _host.Guard(() => DuplicateSnippet(snippet)))
         {
             Shortcut = new Chord(VirtualKey.D, Control: true),
         });
@@ -159,10 +143,10 @@ public sealed class SnippetsScreen : IPaletteScreen
                 ? L.T("Disable Auto-Expand", "停用自动展开")
                 : L.T("Enable Auto-Expand", "启用自动展开"),
             "\uE945",
-            () => Guard(() => ToggleAutoExpand(snippet))));
-        items.Add(new PaletteMenuItem(L.T("Open Snippets Folder", "打开片段文件夹"), "\uED43", () => Guard(OpenSnippetsFolder)));
+            () => _host.Guard(() => ToggleAutoExpand(snippet))));
+        items.Add(new PaletteMenuItem(L.T("Open Snippets Folder", "打开片段文件夹"), "\uED43", () => _host.Guard(OpenSnippetsFolder)));
 
-        items.Add(new PaletteMenuItem(L.Delete, "\uE74D", () => Guard(() => DeleteSnippet(snippet)))
+        items.Add(new PaletteMenuItem(L.Delete, "\uE74D", () => _host.Guard(() => DeleteSnippet(snippet)))
         {
             Shortcut = new Chord(VirtualKey.Delete, Control: true),
             IsDestructive = true,
@@ -187,7 +171,9 @@ public sealed class SnippetsScreen : IPaletteScreen
     {
         if (selectedRow is not CustomRow { Tag: SnippetEntry snippet })
         {
-            return BuildEmptyPreview(theme);
+            return PreviewUi.BuildEmptyPreview(
+                L.T("Select a snippet to preview\nPress Ctrl+N to create a new snippet", "选择一个文本片段查看预览\n按 Ctrl+N 新建文本片段"),
+                theme);
         }
 
         var context = SnippetTemplateHelper.BuildContext(_core, _allSnippets);
@@ -274,9 +260,8 @@ public sealed class SnippetsScreen : IPaletteScreen
         if (expanded.CursorOffsetFromEnd.HasValue || expanded.UnresolvedArguments.Count > 0)
         {
             var notes = new List<string>();
-            if (expanded.CursorOffsetFromEnd is { } fromEnd)
+            if (SnippetTemplateHelper.ResolveCursorOffset(expanded) is { } fromStart)
             {
-                var fromStart = Math.Clamp(expanded.Text.Length - fromEnd, 0, expanded.Text.Length);
                 notes.Add(L.T($"Cursor placed at char {fromStart}", $"光标将定位至第 {fromStart} 个字符"));
             }
             if (expanded.UnresolvedArguments.Count > 0)
@@ -323,7 +308,7 @@ public sealed class SnippetsScreen : IPaletteScreen
             Child = new SelectableTextBlock
             {
                 Text = snippet.Content,
-                FontFamily = MonoFont,
+                FontFamily = PaletteTheme.MonoFont,
                 FontSize = 11.5,
                 LineHeight = 17,
                 Foreground = theme.TextSecondary,
@@ -344,20 +329,20 @@ public sealed class SnippetsScreen : IPaletteScreen
         });
         if (!string.IsNullOrWhiteSpace(snippet.Keyword))
         {
-            infoSection.Children.Add(CreateInfoRow(L.T("Keyword", "触发词"), snippet.Keyword.Trim(), theme));
+            infoSection.Children.Add(PreviewUi.MakeInfoRow(L.T("Keyword", "触发词"), snippet.Keyword.Trim(), theme));
         }
-        infoSection.Children.Add(CreateInfoRow(
+        infoSection.Children.Add(PreviewUi.MakeInfoRow(
             L.T("Auto-Expand", "自动展开"),
             snippet.AutoExpand ? L.T("Enabled", "已开启") : L.T("Disabled", "已关闭"),
             theme));
         if (snippet.UpdatedAt != default)
         {
-            infoSection.Children.Add(CreateInfoRow(
+            infoSection.Children.Add(PreviewUi.MakeInfoRow(
                 L.Modified,
                 snippet.UpdatedAt.LocalDateTime.ToString("g", CultureInfo.CurrentCulture),
                 theme));
         }
-        infoSection.Children.Add(CreateInfoRow(
+        infoSection.Children.Add(PreviewUi.MakeInfoRow(
             L.File,
             snippet.FilePath ?? _core.SnippetsDirectory,
             theme));
@@ -367,8 +352,8 @@ public sealed class SnippetsScreen : IPaletteScreen
         {
             Focusable = false,
             Padding = new Thickness(16, 10, 16, 14),
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Content = stack,
         };
     }
@@ -554,47 +539,6 @@ public sealed class SnippetsScreen : IPaletteScreen
         _host.Dismiss();
     }
 
-    private void Guard(Action action)
-    {
-        try { action(); }
-        catch (Exception ex) { _host.ShowNotice(ex.Message, isError: true); }
-    }
-
-    private static Control BuildEmptyPreview(PaletteTheme theme)
-    {
-        var panel = new StackPanel
-        {
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Spacing = 8,
-            Margin = new Thickness(24),
-        };
-        panel.Children.Add(new TextBlock
-        {
-            Text = "\uE8C1",
-            FontFamily = GlyphFont,
-            FontSize = 28,
-            Foreground = theme.TextTertiary,
-            HorizontalAlignment = HorizontalAlignment.Center,
-        });
-        panel.Children.Add(new TextBlock
-        {
-            Text = L.T("Select a snippet to preview", "选择一个文本片段查看预览"),
-            FontSize = 13,
-            Foreground = theme.TextSecondary,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            TextAlignment = TextAlignment.Center,
-        });
-        panel.Children.Add(new TextBlock
-        {
-            Text = L.T("Press Ctrl+N to create a new snippet", "按 Ctrl+N 新建文本片段"),
-            FontSize = 12,
-            Foreground = theme.TextTertiary,
-            HorizontalAlignment = HorizontalAlignment.Center,
-        });
-        return panel;
-    }
-
     private static Border CreatePill(string text, PaletteTheme theme, bool monospace = false, IconTint? accentTint = null)
     {
         IBrush background = theme.ControlSurface;
@@ -622,47 +566,11 @@ public sealed class SnippetsScreen : IPaletteScreen
             Child = new TextBlock
             {
                 Text = text,
-                FontFamily = monospace ? MonoFont : FontFamily.Default,
+                FontFamily = monospace ? PaletteTheme.MonoFont : FontFamily.Default,
                 FontSize = 11.5,
                 FontWeight = monospace ? FontWeight.Medium : FontWeight.Normal,
                 Foreground = foreground,
             },
-        };
-    }
-
-    private static Border CreateInfoRow(string label, string value, PaletteTheme theme)
-    {
-        var grid = new Grid { ColumnSpacing = 12 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-        grid.Children.Add(new TextBlock
-        {
-            Text = label,
-            FontSize = 12.5,
-            Foreground = theme.TextSecondary,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-
-        var valueBlock = new SelectableTextBlock
-        {
-            Text = value,
-            FontSize = 12.5,
-            Foreground = theme.TextPrimary,
-            TextAlignment = TextAlignment.Right,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        ToolTip.SetTip(valueBlock, value);
-        Grid.SetColumn(valueBlock, 1);
-        grid.Children.Add(valueBlock);
-
-        return new Border
-        {
-            Padding = new Thickness(0, 6, 0, 6),
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            BorderBrush = theme.Separator,
-            Child = grid,
         };
     }
 }

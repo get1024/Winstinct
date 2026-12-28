@@ -49,11 +49,8 @@ public static class WindowSwitchOrder
 
         var eligible = windows
             .Where(w => w is not null && IsSwitchable(w))
-            .Select((window, index) => (Window: window, Index: index))
-            .OrderBy(x => x.Window.IsMinimized ? 1 : 0)
-            .ThenBy(x => x.Window.ZOrder)
-            .ThenBy(x => x.Index)
-            .Select(x => x.Window)
+            .OrderBy(w => w.IsMinimized ? 1 : 0)
+            .ThenBy(w => w.ZOrder)
             .ToList();
 
         if (eligible.Count == 0) return [];

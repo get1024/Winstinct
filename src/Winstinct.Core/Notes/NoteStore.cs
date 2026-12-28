@@ -236,7 +236,7 @@ public sealed class NoteStore
         var seenKeywords = new HashSet<string>(StringComparer.Ordinal);
         var indexedLines = 0;
 
-        foreach (var rawLine in EnumerateContentLines(note.Content))
+        foreach (var rawLine in NoteMarkdown.EnumerateLines(note.Content))
         {
             if (indexedLines >= MaxIndexedContentLines) break;
             var trimmed = rawLine.Trim();
@@ -263,24 +263,6 @@ public sealed class NoteStore
         }
 
         return new SearchProfile(title, alternates, subtitle, keywords);
-    }
-
-    private static IEnumerable<string> EnumerateContentLines(string content)
-    {
-        if (string.IsNullOrEmpty(content)) yield break;
-        var start = 0;
-        while (start < content.Length)
-        {
-            var end = content.IndexOfAny(['\r', '\n'], start);
-            if (end < 0)
-            {
-                yield return content[start..];
-                yield break;
-            }
-            yield return content[start..end];
-            start = end + 1;
-            if (content[end] == '\r' && start < content.Length && content[start] == '\n') start++;
-        }
     }
 
     private IEnumerable<string> EnumerateMarkdownFilesUnsafe() =>

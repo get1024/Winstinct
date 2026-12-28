@@ -50,12 +50,13 @@ public sealed class SearchText : IEquatable<SearchText>
         {
             var c = raw[offset];
             if (c >= 0x80) return [];
-            if ((IsLower(previous) && IsUpper(c)) || (IsDigit(previous) && (IsLower(c) || IsUpper(c))))
+            if ((char.IsAsciiLetterLower(previous) && char.IsAsciiLetterUpper(c))
+                || (char.IsAsciiDigit(previous) && char.IsAsciiLetter(c)))
             {
                 humps.Add(offset);
             }
             // The capital before this lowercase letter ends an acronym and starts a word.
-            else if (IsUpper(beforePrevious) && IsUpper(previous) && IsLower(c))
+            else if (char.IsAsciiLetterUpper(beforePrevious) && char.IsAsciiLetterUpper(previous) && char.IsAsciiLetterLower(c))
             {
                 humps.Add(offset - 1);
             }
@@ -63,10 +64,6 @@ public sealed class SearchText : IEquatable<SearchText>
         }
         return humps.ToArray();
     }
-
-    private static bool IsLower(char c) => c is >= 'a' and <= 'z';
-    private static bool IsUpper(char c) => c is >= 'A' and <= 'Z';
-    private static bool IsDigit(char c) => c is >= '0' and <= '9';
 
     public bool Equals(SearchText? other) => other is not null && Units.AsSpan().SequenceEqual(other.Units);
     public override bool Equals(object? obj) => Equals(obj as SearchText);

@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Avalonia.Threading;
 using Winstinct.Palette;
 
 namespace Winstinct.Features.Clipboard;
@@ -45,4 +46,29 @@ public static class ClipboardFeature
             monitor.NotifyHistoryChanged();
         }
     }
+}
+
+/// <summary>Manages UI-thread-dispatched <see cref="ClipboardMonitorService.HistoryChanged"/> subscription for clipboard screens.</summary>
+internal sealed class ClipboardHistorySubscription(ClipboardMonitorService? monitor, Action onHistoryChanged)
+{
+    private bool _subscribed;
+
+    public void Subscribe()
+    {
+        if (_subscribed || monitor is null) return;
+        monitor.HistoryChanged += OnChanged;
+        _subscribed = true;
+    }
+
+    public void Unsubscribe()
+    {
+        if (!_subscribed || monitor is null) return;
+        monitor.HistoryChanged -= OnChanged;
+        _subscribed = false;
+    }
+
+    private void OnChanged() => Dispatcher.UIThread.Post(() =>
+    {
+        if (_subscribed) onHistoryChanged();
+    });
 }

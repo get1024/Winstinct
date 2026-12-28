@@ -150,7 +150,7 @@
                     <!-- Feature custom split-pane preview (Clipboard, Snippets, Quicklinks, etc.) beside a 290px list. -->
                     <Grid x:Name="CustomPreviewPane" Margin="291,56,0,52" IsVisible="False">
                         <Rectangle x:Name="CustomPreviewSeparator" Width="1" HorizontalAlignment="Left" Margin="-1,0,0,0" />
-                        <ContentControl x:Name="CustomPreviewHost" Margin="1,0,0,0" />
+                        <ContentControl x:Name="CustomPreviewHost" />
                     </Grid>
                 </Grid>
 
@@ -244,15 +244,7 @@
                         Width="36" Height="36"
                         HorizontalAlignment="Left"
                         VerticalAlignment="Center"
-                        GlassCornerRadius="18"
-                        BlurSigma="12"
-                        Refraction="4.0"
-                        Dispersion="0.08"
-                        BevelWidth="7.0"
-                        TintAlpha="0.095"
-                        SharpMix="0.15"
-                        RimBoost="1.0"
-                        ShadowElevation="2">
+                        GlassCornerRadius="18">
                         <Button
                             x:Name="MenuButton"
                             Width="36" Height="36"
@@ -273,14 +265,6 @@
                         HorizontalAlignment="Left"
                         VerticalAlignment="Center"
                         GlassCornerRadius="18"
-                        BlurSigma="12"
-                        Refraction="4.0"
-                        Dispersion="0.08"
-                        BevelWidth="7.0"
-                        TintAlpha="0.095"
-                        SharpMix="0.15"
-                        RimBoost="1.0"
-                        ShadowElevation="2"
                         IsVisible="False">
                         <Grid ColumnDefinitions="Auto,*,Auto,Auto" Margin="12,0,13,0" VerticalAlignment="Center">
                             <TextBlock
@@ -332,15 +316,7 @@
                         HorizontalAlignment="Right"
                         VerticalAlignment="Center"
                         Height="36"
-                        GlassCornerRadius="18"
-                        BlurSigma="12"
-                        Refraction="4.0"
-                        Dispersion="0.08"
-                        BevelWidth="7.0"
-                        TintAlpha="0.095"
-                        SharpMix="0.15"
-                        RimBoost="1.0"
-                        ShadowElevation="2">
+                        GlassCornerRadius="18">
                         <StackPanel Orientation="Horizontal" Spacing="2" Margin="3,0" VerticalAlignment="Center">
                             <Button
                                 x:Name="PrimaryButton"

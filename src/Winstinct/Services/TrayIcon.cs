@@ -12,7 +12,7 @@ public sealed class TrayIcon : IDisposable
 
     public static readonly uint TaskbarCreated = Win32.RegisterWindowMessage("TaskbarCreated");
 
-    public TrayIcon(IntPtr hwnd, string tooltip)
+    public TrayIcon(IntPtr hwnd, string tooltip, bool initiallyVisible = true)
     {
         _hwnd = hwnd;
         var icon = Win32.LoadImage(IntPtr.Zero, Path.Combine(AppContext.BaseDirectory, "Assets", "Winstinct.ico"),
@@ -30,14 +30,15 @@ public sealed class TrayIcon : IDisposable
             szInfo = "",
             szInfoTitle = "",
         };
-        Add();
+        if (initiallyVisible) Add();
     }
 
     /// <summary>Explorer restarts drop every icon; TaskbarCreated is the cue to add it back.</summary>
     public void Add()
     {
-        if (_hwnd == IntPtr.Zero || _added) return;
+        if (_hwnd == IntPtr.Zero) return;
         _added = Win32.Shell_NotifyIcon(Win32.NIM_ADD, ref _data);
+        if (!_added) return;
         _data.uVersion = 4;
         Win32.Shell_NotifyIcon(Win32.NIM_SETVERSION, ref _data);
     }
@@ -45,7 +46,10 @@ public sealed class TrayIcon : IDisposable
     public void SetVisible(bool visible)
     {
         if (_hwnd == IntPtr.Zero) return;
-        if (visible) Add();
+        if (visible)
+        {
+            if (!_added) Add();
+        }
         else if (_added)
         {
             Win32.Shell_NotifyIcon(Win32.NIM_DELETE, ref _data);

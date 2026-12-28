@@ -34,13 +34,13 @@ internal struct CalcValue
 /// <summary>Precedence-climbing expression parser and evaluator for numbers, units, currencies, bases, and percent phrases.</summary>
 internal static class ExpressionEvaluator
 {
-    public static double? EvaluateScalar(IReadOnlyList<CalcToken> tokens)
+    private static double? EvaluateScalar(IReadOnlyList<CalcToken> tokens)
     {
         var val = EvaluateRawValue(tokens, CurrencyRateSnapshot.Fallback);
         return val is { Kind: CalcValueKind.Scalar } v ? v.Effective : null;
     }
 
-    public static CalcValue? EvaluateRawValue(IReadOnlyList<CalcToken> tokens, ICurrencyRates rates)
+    private static CalcValue? EvaluateRawValue(IReadOnlyList<CalcToken> tokens, ICurrencyRates rates)
     {
         var parser = new Parser(tokens, rates);
         var val = parser.Parse();
@@ -144,15 +144,13 @@ internal static class ExpressionEvaluator
             sourceBadge = valueTokens[0].Base.DisplayName();
             sourceExpr = firstWord;
         }
-        else if (valueTokens.Count == 1 && TryGetDecimalToken(valueTokens[0], out var dec)
-            && dec >= 0 && Math.Truncate(dec) == dec && dec <= 9_007_199_254_740_992.0)
+        else if (valueTokens.Count == 1 && TryGetDecimalToken(valueTokens[0], out var dec) && IsExactNonNegativeInt(dec))
         {
             sourceVal = (ulong)dec;
             sourceBadge = "Decimal";
             sourceExpr = firstWord;
         }
-        else if (EvaluateScalar(valueTokens) is { } computed
-            && computed >= 0 && Math.Truncate(computed) == computed && computed <= 9_007_199_254_740_992.0)
+        else if (EvaluateScalar(valueTokens) is { } computed && IsExactNonNegativeInt(computed))
         {
             sourceVal = (ulong)computed;
             sourceBadge = "Decimal";
@@ -238,7 +236,7 @@ internal static class ExpressionEvaluator
         var (exprTokens, targetName) = SplitConversionTarget(tokens);
         if (targetName is not null && targetName is not ("timespan" or "duration")
             && IsSimpleConversionSource(exprTokens)
-            && (UnitCatalog.TryLookup(targetName, out _) || CurrencyCatalog.ByName.ContainsKey(targetName.ToLowerInvariant())))
+            && (UnitCatalog.TryLookup(targetName, out _) || CurrencyCatalog.ByName.ContainsKey(targetName)))
         {
             return null;
         }
@@ -257,15 +255,7 @@ internal static class ExpressionEvaluator
         {
             if (targetName is not null) return null;
             if (parser.OperationCount == 0 && (preserveStandaloneUnit || exprTokens.Count <= 1)) return null;
-            var raw = CalculatorFormatter.FormatNumber(v.Effective);
-            return new CalculatorResult(
-                Expression: CalculatorFormatter.FormatExpression(query),
-                FormattedAnswer: CalculatorFormatter.GroupDigits(raw),
-                CopyText: raw,
-                Kind: CalculatorResultKind.Number,
-                SourceBadge: "Expression",
-                TargetBadge: "Result",
-                NumericValue: v.Effective);
+            return CalculatorFormatter.CreateNumberResult(CalculatorFormatter.FormatExpression(query), v.Effective);
         }
 
         if (v.IsBoolean)
@@ -329,25 +319,10 @@ internal static class ExpressionEvaluator
             case CalcValueKind.Scalar:
             {
                 if (parser.OperationCount == 0) return null;
-                var raw = CalculatorFormatter.FormatNumber(v.Effective);
-                return new CalculatorResult(
-                    Expression: FormatTokenExpression(exprTokens),
-                    FormattedAnswer: CalculatorFormatter.GroupDigits(raw),
-                    CopyText: raw,
-                    Kind: CalculatorResultKind.Number,
-                    SourceBadge: "Expression",
-                    TargetBadge: "Result",
-                    NumericValue: v.Effective);
+                return CalculatorFormatter.CreateNumberResult(FormatTokenExpression(exprTokens), v.Effective);
             }
             case CalcValueKind.Unit:
             {
-                if (!preserveStandaloneUnit && parser.OperationCount == 0 && parser.DimensionCount == 1
-                    && exprTokens.Count > 0 && exprTokens[^1].Kind == CalcTokenKind.Ident
-                    && UnitCatalog.TryLookup(exprTokens[^1].Text!, out _))
-                {
-                    return null;
-                }
-
                 if (parser.OperationCount == 0 && parser.DimensionCount <= 1 && !preserveStandaloneUnit)
                 {
                     return null;
@@ -451,10 +426,8 @@ internal static class ExpressionEvaluator
         if (hasConnector)
         {
             if (ordered[^1].Kind != CalcTokenKind.Ident || ordered[^3].Kind != CalcTokenKind.Ident) return null;
-            var fromName = ordered[^3].Text!.ToLowerInvariant();
-            var toName = ordered[^1].Text!.ToLowerInvariant();
-            CurrencyCatalog.ByName.TryGetValue(fromName, out from);
-            CurrencyCatalog.ByName.TryGetValue(toName, out to);
+            CurrencyCatalog.ByName.TryGetValue(ordered[^3].Text!, out from);
+            CurrencyCatalog.ByName.TryGetValue(ordered[^1].Text!, out to);
             valueTokens = ordered.Take(ordered.Count - 3).ToList();
 
             if (from is null && to is null) return null;
@@ -490,8 +463,8 @@ internal static class ExpressionEvaluator
                 return null;
             }
 
-            if (!CurrencyCatalog.ByName.TryGetValue(ordered[^2].Text!.ToLowerInvariant(), out from)
-                || !CurrencyCatalog.ByName.TryGetValue(ordered[^1].Text!.ToLowerInvariant(), out to))
+            if (!CurrencyCatalog.ByName.TryGetValue(ordered[^2].Text!, out from)
+                || !CurrencyCatalog.ByName.TryGetValue(ordered[^1].Text!, out to))
             {
                 return null;
             }
@@ -575,7 +548,7 @@ internal static class ExpressionEvaluator
         // Adjusted amounts: `20% off 500`, `15% on 80`, `15% tip on 42`, `20% of 150`, `30 is 20% of what`
         if (TryMatchPercentAdjustment(cleaned, rates, out var adjValue, out var adjBadge))
         {
-            return MakeValueResult(adjValue, CollapseSpaces(query), sourceBadge: "Expression", targetBadgeOverride: adjBadge);
+            return MakeValueResult(adjValue, CalculatorFormatter.CollapseSpaces(query), sourceBadge: "Expression", targetBadgeOverride: adjBadge);
         }
 
         // Percentages: `50 as % of 200`, `50 is what % of 200`, `% change from 10 to 20`, `0.125 as %`
@@ -583,7 +556,7 @@ internal static class ExpressionEvaluator
         {
             var raw = CalculatorFormatter.FormatNumber(pctVal);
             return new CalculatorResult(
-                Expression: CollapseSpaces(query),
+                Expression: CalculatorFormatter.CollapseSpaces(query),
                 FormattedAnswer: CalculatorFormatter.GroupDigits(raw) + "%",
                 CopyText: raw + "%",
                 Kind: CalculatorResultKind.Number,
@@ -611,12 +584,12 @@ internal static class ExpressionEvaluator
                 && Math.Truncate(a) == a && Math.Truncate(b) == b
                 && Math.Abs(a) <= 1e15 && Math.Abs(b) <= 1e15 && (a != 0 || b != 0))
             {
-                var g = GcdDouble(Math.Abs(a), Math.Abs(b));
+                var g = MathCatalog.Gcd((long)Math.Abs(a), (long)Math.Abs(b));
                 if (g > 0)
                 {
                     var ratioText = $"{CalculatorFormatter.Display(a / g)} : {CalculatorFormatter.Display(b / g)}";
                     return new CalculatorResult(
-                        Expression: CollapseSpaces(query),
+                        Expression: CalculatorFormatter.CollapseSpaces(query),
                         FormattedAnswer: ratioText,
                         CopyText: ratioText,
                         Kind: CalculatorResultKind.Ratio,
@@ -635,21 +608,21 @@ internal static class ExpressionEvaluator
         var ordered = ReorderLeadingCurrencySign(tokens);
         if (ordered.Count >= 3 && ordered[^2].IsConnector
             && ordered[^1].Kind == CalcTokenKind.Ident && ordered[^3].Kind == CalcTokenKind.Ident
-            && CurrencyCatalog.ByName.ContainsKey(ordered[^1].Text!.ToLowerInvariant())
-            && CurrencyCatalog.ByName.ContainsKey(ordered[^3].Text!.ToLowerInvariant()))
+            && CurrencyCatalog.ByName.ContainsKey(ordered[^1].Text!)
+            && CurrencyCatalog.ByName.ContainsKey(ordered[^3].Text!))
         {
             return true;
         }
 
         return ordered.Count >= 3 && ordered[^2].Kind == CalcTokenKind.Ident && ordered[^1].Kind == CalcTokenKind.Ident
-            && CurrencyCatalog.ByName.ContainsKey(ordered[^2].Text!.ToLowerInvariant())
-            && CurrencyCatalog.ByName.ContainsKey(ordered[^1].Text!.ToLowerInvariant());
+            && CurrencyCatalog.ByName.ContainsKey(ordered[^2].Text!)
+            && CurrencyCatalog.ByName.ContainsKey(ordered[^1].Text!);
     }
 
     private static List<CalcToken> ReorderLeadingCurrencySign(IReadOnlyList<CalcToken> tokens)
     {
         if (tokens.Count >= 2 && tokens[0].Kind == CalcTokenKind.Ident
-            && CurrencyCatalog.ByName.ContainsKey(tokens[0].Text!.ToLowerInvariant())
+            && CurrencyCatalog.ByName.ContainsKey(tokens[0].Text!)
             && tokens[1].Kind is CalcTokenKind.Number or CalcTokenKind.CompactNumber)
         {
             var copy = tokens.ToList();
@@ -664,7 +637,7 @@ internal static class ExpressionEvaluator
     {
         target = null!;
         if (string.IsNullOrWhiteSpace(regionCurrency)) return false;
-        if (!CurrencyCatalog.ByName.TryGetValue(regionCurrency.Trim().ToLowerInvariant(), out var regional))
+        if (!CurrencyCatalog.ByName.TryGetValue(regionCurrency.Trim(), out var regional))
         {
             return false;
         }
@@ -725,17 +698,7 @@ internal static class ExpressionEvaluator
                     NumericValue: value.Amount);
             }
             default:
-            {
-                var raw = CalculatorFormatter.FormatNumber(value.Effective);
-                return new CalculatorResult(
-                    Expression: expression,
-                    FormattedAnswer: CalculatorFormatter.GroupDigits(raw),
-                    CopyText: raw,
-                    Kind: CalculatorResultKind.Number,
-                    SourceBadge: sourceBadge,
-                    TargetBadge: targetBadgeOverride ?? "Result",
-                    NumericValue: value.Effective);
-            }
+                return CalculatorFormatter.CreateNumberResult(expression, value.Effective, sourceBadge, targetBadgeOverride ?? "Result");
         }
     }
 
@@ -774,9 +737,7 @@ internal static class ExpressionEvaluator
                 }
             }
 
-            var slice = new List<CalcToken>(end - i - 1);
-            for (var k = i + 1; k < end; k++) slice.Add(tokens[k]);
-            if (CompoundUnitParser.Parse(slice) is not null)
+            if (CompoundUnitParser.Parse(tokens, i + 1, end) is not null)
             {
                 return (i, FormatTargetTokens(tokens, i + 1, end));
             }
@@ -823,7 +784,27 @@ internal static class ExpressionEvaluator
         return false;
     }
 
-    public static string FormatTokenExpression(IReadOnlyList<CalcToken> tokens)
+    private static bool IsExactNonNegativeInt(double value) =>
+        value >= 0 && Math.Truncate(value) == value && value <= CalculatorFormatter.MaxExactInteger;
+
+    private static bool TryReadPrefixCurrency(
+        IReadOnlyList<CalcToken> tokens, int index, out CurrencyDefinition currency, out double amount)
+    {
+        if (tokens[index].Kind == CalcTokenKind.Ident
+            && !UnitCatalog.TryLookup(tokens[index].Text!, out _)
+            && CurrencyCatalog.ByName.TryGetValue(tokens[index].Text!, out currency!)
+            && index + 1 < tokens.Count
+            && TryGetDecimalToken(tokens[index + 1], out amount))
+        {
+            return true;
+        }
+
+        currency = null!;
+        amount = 0;
+        return false;
+    }
+
+    private static string FormatTokenExpression(IReadOnlyList<CalcToken> tokens)
     {
         var parts = new List<string>(tokens.Count);
         var attachNext = true;
@@ -844,10 +825,7 @@ internal static class ExpressionEvaluator
 
         for (var i = 0; i < tokens.Count; i++)
         {
-            var tok = tokens[i];
-            if (tok.Kind == CalcTokenKind.Ident && !UnitCatalog.TryLookup(tok.Text!, out _)
-                && CurrencyCatalog.ByName.TryGetValue(tok.Text!.ToLowerInvariant(), out var currDef)
-                && i + 1 < tokens.Count && TryGetDecimalToken(tokens[i + 1], out var currAmt))
+            if (TryReadPrefixCurrency(tokens, i, out var currDef, out var currAmt))
             {
                 Add(CalculatorFormatter.FormatNumber(currAmt));
                 Add(currDef.Code);
@@ -855,6 +833,7 @@ internal static class ExpressionEvaluator
                 continue;
             }
 
+            var tok = tokens[i];
             switch (tok.Kind)
             {
                 case CalcTokenKind.Number:
@@ -869,7 +848,7 @@ internal static class ExpressionEvaluator
                     var name = tok.Text!;
                     var rendered = UnitCatalog.TryLookup(name, out var u)
                         ? u.Symbol
-                        : CurrencyCatalog.ByName.TryGetValue(name.ToLowerInvariant(), out var c)
+                        : CurrencyCatalog.ByName.TryGetValue(name, out var c)
                             ? c.Code
                             : name;
                     Add(rendered);
@@ -929,7 +908,7 @@ internal static class ExpressionEvaluator
         if (prev.Kind == CalcTokenKind.Ident)
         {
             var name = prev.Text!;
-            return !UnitCatalog.TryLookup(name, out _) && !CurrencyCatalog.ByName.ContainsKey(name.ToLowerInvariant())
+            return !UnitCatalog.TryLookup(name, out _) && !CurrencyCatalog.ByName.ContainsKey(name)
                 && !MathCatalog.Constants.ContainsKey(name);
         }
 
@@ -977,6 +956,68 @@ internal static class ExpressionEvaluator
         return list;
     }
 
+    private static readonly CalcToken PercentToken = CalcToken.FromOp(CalcOp.Percent);
+
+    private static CalcToken W(string s) => CalcToken.FromIdent(s);
+
+    private static readonly (CalcToken?[] Pattern, string Badge, int AmountIndex, Func<double, double> Factor)[] PercentAdjustmentPatterns =
+    [
+        ([null, PercentToken, W("tip"), W("on"), null], "Tip", 1, p => p / 100.0),
+        ([null, PercentToken, W("tip"), W("of"), null], "Tip", 1, p => p / 100.0),
+        ([null, PercentToken, W("off"), W("of"), null], "Discounted", 1, p => 1.0 - p / 100.0),
+        ([null, PercentToken, W("off"), null], "Discounted", 1, p => 1.0 - p / 100.0),
+        ([W("take"), null, PercentToken, W("off"), null], "Discounted", 1, p => 1.0 - p / 100.0),
+        ([null, PercentToken, W("of"), null], "Result", 1, p => p / 100.0),
+        ([null, PercentToken, W("from"), null], "Result", 1, p => p / 100.0),
+        ([null, PercentToken, W("on"), null], "Increased", 1, p => 1.0 + p / 100.0),
+        ([null, PercentToken, W("increase"), W("from"), null], "Increased", 1, p => 1.0 + p / 100.0),
+        ([null, PercentToken, W("increase"), W("on"), null], "Increased", 1, p => 1.0 + p / 100.0),
+        ([null, PercentToken, W("decrease"), W("from"), null], "Decreased", 1, p => 1.0 - p / 100.0),
+        ([null, PercentToken, W("decrease"), W("on"), null], "Decreased", 1, p => 1.0 - p / 100.0),
+        ([null, W("is"), null, PercentToken, W("of"), W("what")], "Total", 0, p => 100.0 / p),
+        ([null, W("is"), null, PercentToken, W("off"), W("what")], "Total", 0, p => 1.0 / (1.0 - p / 100.0)),
+        ([null, W("is"), null, PercentToken, W("on"), W("what")], "Total", 0, p => 1.0 / (1.0 + p / 100.0)),
+        ([null, PercentToken, W("of"), W("what"), W("is"), null], "Total", 1, p => 100.0 / p),
+        ([null, PercentToken, W("off"), W("what"), W("is"), null], "Total", 1, p => 1.0 / (1.0 - p / 100.0)),
+        ([null, PercentToken, W("on"), W("what"), W("is"), null], "Total", 1, p => 1.0 / (1.0 + p / 100.0)),
+        ([null, PercentToken, W("tax"), W("in"), null], "Tax", 1, p => p / (100.0 + p)),
+        ([null, PercentToken, W("vat"), W("in"), null], "Tax", 1, p => p / (100.0 + p)),
+        ([null, PercentToken, W("gst"), W("in"), null], "Tax", 1, p => p / (100.0 + p)),
+    ];
+
+    private static readonly (CalcToken?[] Pattern, string Badge, Func<List<List<CalcToken>>, ICurrencyRates, double?> Eval)[] PercentRatioPatterns =
+    [
+        ([null, W("as"), PercentToken, W("of"), null], "Percentage", (s, r) => EvaluatePercentShare(s[0], s[1], r)),
+        ([null, W("as"), W("a"), PercentToken, W("of"), null], "Percentage", (s, r) => EvaluatePercentShare(s[0], s[1], r)),
+        ([null, W("is"), W("what"), PercentToken, W("of"), null], "Percentage", (s, r) => EvaluatePercentShare(s[0], s[1], r)),
+        ([W("what"), PercentToken, W("is"), null, W("of"), null], "Percentage", (s, r) => EvaluatePercentShare(s[0], s[1], r)),
+        ([null, W("is"), PercentToken, W("of"), null], "Percentage", (s, r) => EvaluatePercentShare(s[0], s[1], r)),
+        ([null, W("out"), W("of"), null], "Percentage", (s, r) => EvaluatePercentShare(s[0], s[1], r)),
+        ([null, W("is"), W("what"), PercentToken, W("off"), null], "Percent Change", (s, r) => EvaluatePercentShare(s[0], s[1], r) is { } v ? 100.0 - v : null),
+        ([null, W("is"), W("what"), PercentToken, W("on"), null], "Percent Change", (s, r) => EvaluatePercentShare(s[0], s[1], r) is { } v ? v - 100.0 : null),
+        ([null, W("to"), null, W("is"), W("what"), PercentToken], "Percent Change", (s, r) => EvaluatePercentShare(s[1], s[0], r) is { } v ? v - 100.0 : null),
+        ([null, W("to"), null, W("as"), PercentToken], "Percent Change", (s, r) => EvaluatePercentShare(s[1], s[0], r) is { } v ? v - 100.0 : null),
+        ([PercentToken, W("change"), W("from"), null, W("to"), null], "Percent Change", (s, r) => EvaluatePercentShare(s[1], s[0], r) is { } v ? v - 100.0 : null),
+        ([PercentToken, W("increase"), W("from"), null, W("to"), null], "Percent Change", (s, r) => EvaluatePercentShare(s[1], s[0], r) is { } v ? v - 100.0 : null),
+        ([PercentToken, W("decrease"), W("from"), null, W("to"), null], "Percent Change", (s, r) => EvaluatePercentShare(s[1], s[0], r) is { } v ? v - 100.0 : null),
+        ([null, W("as"), PercentToken], "Percentage", (s, _) => EvaluateScalar(s[0]) is { } v ? v * 100.0 : null),
+        ([null, W("is"), W("what"), PercentToken], "Percentage", (s, _) => EvaluateScalar(s[0]) is { } v ? v * 100.0 : null),
+    ];
+
+    private static double? EvaluatePercentShare(List<CalcToken> part, List<CalcToken> whole, ICurrencyRates rates)
+    {
+        var quotient = new List<CalcToken>(part.Count + whole.Count + 5) { CalcToken.FromOp(CalcOp.Open) };
+        quotient.AddRange(part);
+        quotient.Add(CalcToken.FromOp(CalcOp.Close));
+        quotient.Add(CalcToken.FromOp(CalcOp.Divide));
+        quotient.Add(CalcToken.FromOp(CalcOp.Open));
+        quotient.AddRange(whole);
+        quotient.Add(CalcToken.FromOp(CalcOp.Close));
+        var parser = new Parser(quotient, rates);
+        var val = parser.Parse();
+        return val is { Kind: CalcValueKind.Scalar, IsBoolean: false } v ? v.Effective * 100.0 : null;
+    }
+
     private static bool TryMatchPercentAdjustment(
         List<CalcToken> tokens, ICurrencyRates rates, out CalcValue result, out string badge)
     {
@@ -986,42 +1027,14 @@ internal static class ExpressionEvaluator
         // `$100 + 10% tax`
         if (tokens.Count >= 4 && tokens[^1].Kind == CalcTokenKind.Ident && TaxWords.Contains(tokens[^1].Text!)
             && tokens[^2].IsOp(CalcOp.Percent)
-            && EvaluateRawValue(tokens.Take(tokens.Count - 1).ToList(), rates) is { IsPercent: false } taxTotal)
+            && EvaluateRawValue(tokens.GetRange(0, tokens.Count - 1), rates) is { IsPercent: false } taxTotal)
         {
             result = taxTotal;
             badge = "Total";
             return true;
         }
 
-        var pct = CalcToken.FromOp(CalcOp.Percent);
-        static CalcToken W(string s) => CalcToken.FromIdent(s);
-
-        (CalcToken?[] Pattern, string Badge, int AmountIndex, Func<double, double> Factor)[] patterns =
-        [
-            ([null, pct, W("tip"), W("on"), null], "Tip", 1, p => p / 100.0),
-            ([null, pct, W("tip"), W("of"), null], "Tip", 1, p => p / 100.0),
-            ([null, pct, W("off"), W("of"), null], "Discounted", 1, p => 1.0 - p / 100.0),
-            ([null, pct, W("off"), null], "Discounted", 1, p => 1.0 - p / 100.0),
-            ([W("take"), null, pct, W("off"), null], "Discounted", 1, p => 1.0 - p / 100.0),
-            ([null, pct, W("of"), null], "Result", 1, p => p / 100.0),
-            ([null, pct, W("from"), null], "Result", 1, p => p / 100.0),
-            ([null, pct, W("on"), null], "Increased", 1, p => 1.0 + p / 100.0),
-            ([null, pct, W("increase"), W("from"), null], "Increased", 1, p => 1.0 + p / 100.0),
-            ([null, pct, W("increase"), W("on"), null], "Increased", 1, p => 1.0 + p / 100.0),
-            ([null, pct, W("decrease"), W("from"), null], "Decreased", 1, p => 1.0 - p / 100.0),
-            ([null, pct, W("decrease"), W("on"), null], "Decreased", 1, p => 1.0 - p / 100.0),
-            ([null, W("is"), null, pct, W("of"), W("what")], "Total", 0, p => 100.0 / p),
-            ([null, W("is"), null, pct, W("off"), W("what")], "Total", 0, p => 1.0 / (1.0 - p / 100.0)),
-            ([null, W("is"), null, pct, W("on"), W("what")], "Total", 0, p => 1.0 / (1.0 + p / 100.0)),
-            ([null, pct, W("of"), W("what"), W("is"), null], "Total", 1, p => 100.0 / p),
-            ([null, pct, W("off"), W("what"), W("is"), null], "Total", 1, p => 1.0 / (1.0 - p / 100.0)),
-            ([null, pct, W("on"), W("what"), W("is"), null], "Total", 1, p => 1.0 / (1.0 + p / 100.0)),
-            ([null, pct, W("tax"), W("in"), null], "Tax", 1, p => p / (100.0 + p)),
-            ([null, pct, W("vat"), W("in"), null], "Tax", 1, p => p / (100.0 + p)),
-            ([null, pct, W("gst"), W("in"), null], "Tax", 1, p => p / (100.0 + p)),
-        ];
-
-        foreach (var (pattern, bdg, amtIdx, factor) in patterns)
+        foreach (var (pattern, bdg, amtIdx, factor) in PercentAdjustmentPatterns)
         {
             if (MatchPattern(tokens, pattern) is not { } slots) continue;
             var amtVal = EvaluateRawValue(slots[amtIdx], rates);
@@ -1043,46 +1056,11 @@ internal static class ExpressionEvaluator
     {
         percent = 0;
         badge = "Percentage";
-        var pct = CalcToken.FromOp(CalcOp.Percent);
-        static CalcToken W(string s) => CalcToken.FromIdent(s);
 
-        double? Share(List<CalcToken> part, List<CalcToken> whole)
-        {
-            var quotient = new List<CalcToken>(part.Count + whole.Count + 5) { CalcToken.FromOp(CalcOp.Open) };
-            quotient.AddRange(part);
-            quotient.Add(CalcToken.FromOp(CalcOp.Close));
-            quotient.Add(CalcToken.FromOp(CalcOp.Divide));
-            quotient.Add(CalcToken.FromOp(CalcOp.Open));
-            quotient.AddRange(whole);
-            quotient.Add(CalcToken.FromOp(CalcOp.Close));
-            var parser = new Parser(quotient, rates);
-            var val = parser.Parse();
-            return val is { Kind: CalcValueKind.Scalar, IsBoolean: false } v ? v.Effective * 100.0 : null;
-        }
-
-        (CalcToken?[] Pattern, string Badge, Func<List<List<CalcToken>>, double?> Eval)[] patterns =
-        [
-            ([null, W("as"), pct, W("of"), null], "Percentage", s => Share(s[0], s[1])),
-            ([null, W("as"), W("a"), pct, W("of"), null], "Percentage", s => Share(s[0], s[1])),
-            ([null, W("is"), W("what"), pct, W("of"), null], "Percentage", s => Share(s[0], s[1])),
-            ([W("what"), pct, W("is"), null, W("of"), null], "Percentage", s => Share(s[0], s[1])),
-            ([null, W("is"), pct, W("of"), null], "Percentage", s => Share(s[0], s[1])),
-            ([null, W("out"), W("of"), null], "Percentage", s => Share(s[0], s[1])),
-            ([null, W("is"), W("what"), pct, W("off"), null], "Percent Change", s => Share(s[0], s[1]) is { } r ? 100.0 - r : null),
-            ([null, W("is"), W("what"), pct, W("on"), null], "Percent Change", s => Share(s[0], s[1]) is { } r ? r - 100.0 : null),
-            ([null, W("to"), null, W("is"), W("what"), pct], "Percent Change", s => Share(s[1], s[0]) is { } r ? r - 100.0 : null),
-            ([null, W("to"), null, W("as"), pct], "Percent Change", s => Share(s[1], s[0]) is { } r ? r - 100.0 : null),
-            ([pct, W("change"), W("from"), null, W("to"), null], "Percent Change", s => Share(s[1], s[0]) is { } r ? r - 100.0 : null),
-            ([pct, W("increase"), W("from"), null, W("to"), null], "Percent Change", s => Share(s[1], s[0]) is { } r ? r - 100.0 : null),
-            ([pct, W("decrease"), W("from"), null, W("to"), null], "Percent Change", s => Share(s[1], s[0]) is { } r ? r - 100.0 : null),
-            ([null, W("as"), pct], "Percentage", s => EvaluateScalar(s[0]) is { } r ? r * 100.0 : null),
-            ([null, W("is"), W("what"), pct], "Percentage", s => EvaluateScalar(s[0]) is { } r ? r * 100.0 : null),
-        ];
-
-        foreach (var (pattern, bdg, eval) in patterns)
+        foreach (var (pattern, bdg, eval) in PercentRatioPatterns)
         {
             if (MatchPattern(tokens, pattern) is not { } slots) continue;
-            if (eval(slots) is { } val && double.IsFinite(val))
+            if (eval(slots, rates) is { } val && double.IsFinite(val))
             {
                 percent = val;
                 badge = bdg;
@@ -1140,15 +1118,6 @@ internal static class ExpressionEvaluator
 
         return pos == tokens.Count ? slots : null;
     }
-
-    private static double GcdDouble(double a, double b)
-    {
-        while (b > 0) (a, b) = (b, a % b);
-        return a;
-    }
-
-    private static string CollapseSpaces(string query) =>
-        string.Join(' ', query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     // ---- Precedence-climbing Parser ----
 
@@ -1432,16 +1401,11 @@ internal static class ExpressionEvaluator
                 return convLeft.HasValue ? CalcValue.FromCurrency(convLeft.Value + dir * right.Amount, right.Currency) : null;
             }
 
-            if (left.Kind == CalcValueKind.Unit && right.Kind == CalcValueKind.Currency)
+            if ((left.Kind == CalcValueKind.Unit && right.Kind == CalcValueKind.Currency)
+                || (left.Kind == CalcValueKind.Currency && right.Kind == CalcValueKind.Unit))
             {
                 var verb = op == CalcOp.Add ? "add" : "subtract";
-                return Fail($"Cannot {verb} {UnitCatalog.GetCategoryDisplayName(left.Unit!.Category)} and {CurrencyCatalog.CategoryName}.");
-            }
-
-            if (left.Kind == CalcValueKind.Currency && right.Kind == CalcValueKind.Unit)
-            {
-                var verb = op == CalcOp.Add ? "add" : "subtract";
-                return Fail($"Cannot {verb} {CurrencyCatalog.CategoryName} and {UnitCatalog.GetCategoryDisplayName(right.Unit!.Category)}.");
+                return Fail($"Cannot {verb} {DimensionDisplayName(left)} and {DimensionDisplayName(right)}.");
             }
 
             if (implicitOp) return null;
@@ -1840,9 +1804,7 @@ internal static class ExpressionEvaluator
                     }
 
                     // Prefix currency symbol/code before number: `$50`, `€20`, `¥1000`, `USD 100`
-                    if (!UnitCatalog.TryLookup(name, out _)
-                        && CurrencyCatalog.ByName.TryGetValue(name.ToLowerInvariant(), out var currDef)
-                        && _pos + 1 < tokens.Count && TryGetDecimalToken(tokens[_pos + 1], out var amount))
+                    if (TryReadPrefixCurrency(tokens, _pos, out var currDef, out var amount))
                     {
                         _pos += 2;
                         DimensionCount++;
@@ -1938,16 +1900,12 @@ internal static class ExpressionEvaluator
                 }
             }
 
-            if (_pos < end && tokens[_pos].Kind == CalcTokenKind.Ident)
+            if (_pos < end && tokens[_pos].Kind == CalcTokenKind.Ident
+                && CompoundUnitParser.Parse(tokens, _pos, end) is { } unit)
             {
-                var slice = new List<CalcToken>(end - _pos);
-                for (var i = _pos; i < end; i++) slice.Add(tokens[i]);
-                if (CompoundUnitParser.Parse(slice) is { } unit)
-                {
-                    _pos = end;
-                    DimensionCount++;
-                    return CalcValue.FromUnit(1.0, unit);
-                }
+                _pos = end;
+                DimensionCount++;
+                return CalcValue.FromUnit(1.0, unit);
             }
 
             var val = ParseExpression(0);
@@ -1966,19 +1924,19 @@ internal static class ExpressionEvaluator
                     var to = UnitCatalog.TryLookup(targetName, out var direct) ? direct : ParseCompoundTarget(targetName);
                     if (to is not null)
                     {
-                        if (!from.IsCompatibleWith(to) && UnitCatalog.IsReciprocal(from, to, value.IsFuelRatio))
-                        {
-                            var recip = UnitCatalog.ConvertReciprocal(value.Effective, from, to);
-                            return recip.HasValue ? CalcValue.FromUnit(recip.Value, to) : null;
-                        }
-
-                        if (!from.IsCompatibleWith(to) && UnitCatalog.ConvertArc(value.Effective, from, to) is { } arc)
-                        {
-                            return CalcValue.FromUnit(arc, to);
-                        }
-
                         if (!from.IsCompatibleWith(to))
                         {
+                            if (UnitCatalog.IsReciprocal(from, to, value.IsFuelRatio))
+                            {
+                                var recip = UnitCatalog.ConvertReciprocal(value.Effective, from, to);
+                                return recip.HasValue ? CalcValue.FromUnit(recip.Value, to) : null;
+                            }
+
+                            if (UnitCatalog.ConvertArc(value.Effective, from, to) is { } arc)
+                            {
+                                return CalcValue.FromUnit(arc, to);
+                            }
+
                             return Fail($"Cannot convert {UnitCatalog.GetCategoryDisplayName(from.Category)} to {UnitCatalog.GetCategoryDisplayName(to.Category)}.");
                         }
 
@@ -1988,7 +1946,7 @@ internal static class ExpressionEvaluator
                             : null;
                     }
 
-                    if (CurrencyCatalog.ByName.ContainsKey(targetName.ToLowerInvariant()))
+                    if (CurrencyCatalog.ByName.ContainsKey(targetName))
                     {
                         return Fail($"Cannot convert {UnitCatalog.GetCategoryDisplayName(from.Category)} to {CurrencyCatalog.CategoryName}.");
                     }
@@ -1998,7 +1956,7 @@ internal static class ExpressionEvaluator
                 case CalcValueKind.Currency:
                 {
                     var from = value.Currency!;
-                    if (CurrencyCatalog.ByName.TryGetValue(targetName.ToLowerInvariant(), out var to))
+                    if (CurrencyCatalog.ByName.TryGetValue(targetName, out var to))
                     {
                         var conv = CurrencyRateSnapshot.Convert(rates, value.Amount, from.Code, to.Code);
                         if (conv is null)
@@ -2051,13 +2009,10 @@ internal static class ExpressionEvaluator
 
             if (reference.Kind == CalcValueKind.Unit && value.Kind == CalcValueKind.Unit)
             {
-                if (!reference.Unit!.IsCompatibleWith(value.Unit!))
+                if (reference.Unit!.IsCompatibleWith(value.Unit!))
                 {
-                    Issue = "Cannot compare values with different dimensions.";
-                    return null;
+                    return ConvertMeasurement(value.Effective, value.Unit!, reference.Unit!);
                 }
-
-                return ConvertMeasurement(value.Effective, value.Unit!, reference.Unit!);
             }
 
             if (reference.Kind == CalcValueKind.Currency && value.Kind == CalcValueKind.Currency)
@@ -2069,6 +2024,11 @@ internal static class ExpressionEvaluator
             return null;
         }
 
+        private static string DimensionDisplayName(CalcValue value) =>
+            value.Kind == CalcValueKind.Currency
+                ? CurrencyCatalog.CategoryName
+                : UnitCatalog.GetCategoryDisplayName(value.Unit!.Category);
+
         private static bool TryAttachDimension(string name, ref CalcValue value)
         {
             if (UnitCatalog.TryLookup(name, out var unit))
@@ -2077,7 +2037,7 @@ internal static class ExpressionEvaluator
                 return true;
             }
 
-            if (CurrencyCatalog.ByName.TryGetValue(name.ToLowerInvariant(), out var curr))
+            if (CurrencyCatalog.ByName.TryGetValue(name, out var curr))
             {
                 value = CalcValue.FromCurrency(value.Amount, curr);
                 return true;
@@ -2089,16 +2049,14 @@ internal static class ExpressionEvaluator
         private static UnitDefinition? AsArithmeticUnit(CalcValue value) => value.Kind switch
         {
             CalcValueKind.Unit => value.Unit,
-            CalcValueKind.Currency => CompoundUnitParser.Named(value.Currency!.Code.ToLowerInvariant()),
+            CalcValueKind.Currency => CompoundUnitParser.FromCurrency(value.Currency!),
             _ => null,
         };
 
         private readonly bool StartsQuantity(CalcToken tok) => tok.Kind switch
         {
             CalcTokenKind.Number or CalcTokenKind.CompactNumber or CalcTokenKind.IntLiteral => true,
-            CalcTokenKind.Ident => !UnitCatalog.TryLookup(tok.Text!, out _)
-                && CurrencyCatalog.ByName.ContainsKey(tok.Text!.ToLowerInvariant())
-                && _pos + 1 < tokens.Count && TryGetDecimalToken(tokens[_pos + 1], out _),
+            CalcTokenKind.Ident => TryReadPrefixCurrency(tokens, _pos, out _, out _),
             _ => false,
         };
 

@@ -19,6 +19,12 @@ public sealed class CustomCommandStorageException(string message, Exception? inn
 /// </summary>
 public sealed class CustomCommandStore
 {
+    private static readonly JsonDocumentOptions ParseDocumentOptions = new()
+    {
+        CommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+    };
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -93,7 +99,7 @@ public sealed class CustomCommandStore
                     continue;
                 }
 
-                var normalized = NormalizeEntry(entry, isNew: string.IsNullOrWhiteSpace(entry.Id), clampArguments: true);
+                var normalized = NormalizeEntry(entry, clampArguments: true);
                 if (!seenIds.Add(normalized.Id)) continue;
                 _entries.Add(normalized);
             }
@@ -143,7 +149,7 @@ public sealed class CustomCommandStore
             Id = id,
             CreatedAt = entry.CreatedAt == default ? now : entry.CreatedAt,
             UpdatedAt = now,
-        }, isNew: false, clampArguments: false);
+        }, clampArguments: false);
 
         _entries.Add(created);
         Commit();
@@ -167,7 +173,7 @@ public sealed class CustomCommandStore
             Id = existing.Id,
             CreatedAt = existing.CreatedAt,
             UpdatedAt = _clock(),
-        }, isNew: false, clampArguments: false);
+        }, clampArguments: false);
 
         _entries[index] = updated;
         Commit();
@@ -403,7 +409,7 @@ public sealed class CustomCommandStore
         }
     }
 
-    private CustomCommandEntry NormalizeEntry(CustomCommandEntry entry, bool isNew, bool clampArguments)
+    private CustomCommandEntry NormalizeEntry(CustomCommandEntry entry, bool clampArguments)
     {
         var now = _clock();
         var rawArgs = entry.Arguments ?? [];
@@ -416,33 +422,32 @@ public sealed class CustomCommandStore
 
             normalizedArgs.Add(new CustomCommandArgument(
                 Name: arg.Name.Trim(),
-                Placeholder: string.IsNullOrWhiteSpace(arg.Placeholder) ? null : arg.Placeholder.Trim(),
+                Placeholder: TrimOrNull(arg.Placeholder),
                 DefaultValue: string.IsNullOrWhiteSpace(arg.DefaultValue) ? null : arg.DefaultValue,
                 Optional: arg.Optional));
         }
 
         return entry with
         {
-            Id = isNew || string.IsNullOrWhiteSpace(entry.Id) ? Guid.NewGuid().ToString("N") : entry.Id.Trim(),
+            Id = string.IsNullOrWhiteSpace(entry.Id) ? Guid.NewGuid().ToString("N") : entry.Id.Trim(),
             Name = entry.Name.Trim(),
             Command = entry.Command.Trim(),
-            WorkingDirectory = string.IsNullOrWhiteSpace(entry.WorkingDirectory) ? null : entry.WorkingDirectory.Trim(),
+            WorkingDirectory = TrimOrNull(entry.WorkingDirectory),
             Arguments = normalizedArgs,
-            Alias = string.IsNullOrWhiteSpace(entry.Alias) ? null : entry.Alias.Trim(),
-            IconGlyph = string.IsNullOrWhiteSpace(entry.IconGlyph) ? null : entry.IconGlyph.Trim(),
-            IconTint = string.IsNullOrWhiteSpace(entry.IconTint) ? null : entry.IconTint.Trim(),
+            Alias = TrimOrNull(entry.Alias),
+            IconGlyph = TrimOrNull(entry.IconGlyph),
+            IconTint = TrimOrNull(entry.IconTint),
             CreatedAt = entry.CreatedAt == default ? now : entry.CreatedAt,
             UpdatedAt = entry.UpdatedAt == default ? now : entry.UpdatedAt,
         };
     }
 
+    private static string? TrimOrNull(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
     private static IReadOnlyList<CustomCommandEntry> DecodeEntries(string json)
     {
-        using var doc = JsonDocument.Parse(json, new JsonDocumentOptions
-        {
-            CommentHandling = JsonCommentHandling.Skip,
-            AllowTrailingCommas = true,
-        });
+        using var doc = JsonDocument.Parse(json, ParseDocumentOptions);
 
         if (doc.RootElement.ValueKind == JsonValueKind.Array)
         {
@@ -493,21 +498,10 @@ public sealed class CustomCommandStore
             entry.Shell.ToString(),
         };
 
-        var profile = EntryNaming.Profile(new EntryNaming.Sources(entry.Name)
+        return EntryNaming.Profile(new EntryNaming.Sources(entry.Name)
         {
             AlternateTitles = alternates,
             Keywords = keywords,
-        });
-
-        // Also keep direct (non-transliterated) folded name so direct CJK queries match alongside Pinyin.
-        var directName = new SearchText(entry.Name, transliterated: false);
-        if (!directName.IsEmpty && !directName.Equals(profile.Title))
-        {
-            var expandedAlternates = new List<SearchText>(profile.AlternateTitles.Count + 1) { directName };
-            expandedAlternates.AddRange(profile.AlternateTitles);
-            return profile with { AlternateTitles = expandedAlternates };
-        }
-
-        return profile;
+        }).WithDirectTitle(entry.Name);
     }
 }

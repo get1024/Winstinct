@@ -1,6 +1,4 @@
-using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Winstinct.Core.Launcher;
 
 namespace Winstinct.Core.Widgets;
@@ -234,16 +232,7 @@ public static class WidgetLayoutEngine
             return current.ToArray();
         }
 
-        var index = -1;
-        for (var i = 0; i < current.Count; i++)
-        {
-            if (string.Equals(current[i].Id, slotId, StringComparison.Ordinal))
-            {
-                index = i;
-                break;
-            }
-        }
-
+        var index = FindSlotIndex(current, slotId);
         if (index < 0)
         {
             return current.ToArray();
@@ -254,15 +243,8 @@ public static class WidgetLayoutEngine
             throw new InvalidOperationException("Cannot remove the last remaining widget slot from the row.");
         }
 
-        var remaining = new List<WidgetSlot>(current.Count - 1);
-        for (var i = 0; i < current.Count; i++)
-        {
-            if (i != index)
-            {
-                remaining.Add(current[i]);
-            }
-        }
-
+        var remaining = current.ToList();
+        remaining.RemoveAt(index);
         return Rebalance(remaining);
     }
 
@@ -275,16 +257,7 @@ public static class WidgetLayoutEngine
             return current.ToArray();
         }
 
-        var fromIndex = -1;
-        for (var i = 0; i < current.Count; i++)
-        {
-            if (string.Equals(current[i].Id, slotId, StringComparison.Ordinal))
-            {
-                fromIndex = i;
-                break;
-            }
-        }
-
+        var fromIndex = FindSlotIndex(current, slotId);
         if (fromIndex < 0)
         {
             return current.ToArray();
@@ -331,7 +304,7 @@ public static class WidgetLayoutEngine
         }
 
         var normalized = Validate(current) ? current.ToArray() : Rebalance(current).ToArray();
-        var targetIndex = Array.FindIndex(normalized, s => string.Equals(s.Id, slotId, StringComparison.Ordinal));
+        var targetIndex = FindSlotIndex(normalized, slotId);
         if (targetIndex < 0)
         {
             return normalized;
@@ -389,6 +362,18 @@ public static class WidgetLayoutEngine
 
         return updated;
     }
+
+    private static int FindSlotIndex(IReadOnlyList<WidgetSlot> slots, string slotId)
+    {
+        for (var i = 0; i < slots.Count; i++)
+        {
+            if (string.Equals(slots[i].Id, slotId, StringComparison.Ordinal))
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
 }
 
 /// <summary>
@@ -403,17 +388,6 @@ public sealed class WidgetLayoutStore
         public int Version { get; set; } = 1;
         public List<WidgetSlot> Slots { get; set; } = [];
     }
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-        Converters = { new JsonStringEnumConverter() },
-    };
 
     private readonly string? _filePath;
     private readonly Lock _gate = new();
@@ -444,16 +418,7 @@ public sealed class WidgetLayoutStore
     }
 
     /// <summary>Returns <see langword="true"/> if at least one prior layout snapshot can be restored via <see cref="Undo"/>.</summary>
-    public bool CanUndo
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _undoStack.Count > 0;
-            }
-        }
-    }
+    public bool CanUndo => UndoCount > 0;
 
     /// <summary>Number of snapshots currently available on the undo stack.</summary>
     public int UndoCount
@@ -489,68 +454,32 @@ public sealed class WidgetLayoutStore
     }
 
     /// <summary>Adds a new slot and rebalances the row to 12 tracks, recording an undo snapshot.</summary>
-    public IReadOnlyList<WidgetSlot> AddSlot(WidgetSlot newSlot, int? insertIndex = null)
-    {
-        lock (_gate)
-        {
-            var next = WidgetLayoutEngine.AddSlot(_slots, newSlot, insertIndex);
-            ApplyChangeUnsafe(next);
-            return next.ToArray();
-        }
-    }
+    public IReadOnlyList<WidgetSlot> AddSlot(WidgetSlot newSlot, int? insertIndex = null) =>
+        Mutate(slots => WidgetLayoutEngine.AddSlot(slots, newSlot, insertIndex));
 
     /// <summary>Removes a slot by ID and rebalances remaining slots to 12 tracks, recording an undo snapshot.</summary>
-    public IReadOnlyList<WidgetSlot> RemoveSlot(string slotId)
-    {
-        lock (_gate)
-        {
-            var next = WidgetLayoutEngine.RemoveSlot(_slots, slotId);
-            ApplyChangeUnsafe(next);
-            return next.ToArray();
-        }
-    }
+    public IReadOnlyList<WidgetSlot> RemoveSlot(string slotId) =>
+        Mutate(slots => WidgetLayoutEngine.RemoveSlot(slots, slotId));
 
     /// <summary>Moves a slot by ID to <paramref name="targetIndex"/>, recording an undo snapshot.</summary>
-    public IReadOnlyList<WidgetSlot> MoveSlot(string slotId, int targetIndex)
-    {
-        lock (_gate)
-        {
-            var next = WidgetLayoutEngine.MoveSlot(_slots, slotId, targetIndex);
-            ApplyChangeUnsafe(next);
-            return next.ToArray();
-        }
-    }
-
-    /// <summary>Moves a slot from <paramref name="fromIndex"/> to <paramref name="toIndex"/>, recording an undo snapshot.</summary>
-    public IReadOnlyList<WidgetSlot> MoveSlot(int fromIndex, int toIndex)
-    {
-        lock (_gate)
-        {
-            var next = WidgetLayoutEngine.MoveSlot(_slots, fromIndex, toIndex);
-            ApplyChangeUnsafe(next);
-            return next.ToArray();
-        }
-    }
+    public IReadOnlyList<WidgetSlot> MoveSlot(string slotId, int targetIndex) =>
+        Mutate(slots => WidgetLayoutEngine.MoveSlot(slots, slotId, targetIndex));
 
     /// <summary>Resizes a slot while preserving 12-track row validity, recording an undo snapshot.</summary>
-    public IReadOnlyList<WidgetSlot> ResizeSlot(string slotId, int newSpanColumns)
-    {
-        lock (_gate)
-        {
-            var next = WidgetLayoutEngine.ResizeSlot(_slots, slotId, newSpanColumns);
-            ApplyChangeUnsafe(next);
-            return next.ToArray();
-        }
-    }
+    public IReadOnlyList<WidgetSlot> ResizeSlot(string slotId, int newSpanColumns) =>
+        Mutate(slots => WidgetLayoutEngine.ResizeSlot(slots, slotId, newSpanColumns));
 
     /// <summary>Resets the widget row to <see cref="DefaultSlots"/>, recording an undo snapshot.</summary>
-    public IReadOnlyList<WidgetSlot> ResetToDefaults()
+    public IReadOnlyList<WidgetSlot> ResetToDefaults() =>
+        Mutate(static _ => DefaultSlots());
+
+    private IReadOnlyList<WidgetSlot> Mutate(Func<IReadOnlyList<WidgetSlot>, IReadOnlyList<WidgetSlot>> transform)
     {
         lock (_gate)
         {
-            var next = DefaultSlots();
+            var next = transform(_slots);
             ApplyChangeUnsafe(next);
-            return next.ToArray();
+            return [.. _slots];
         }
     }
 
@@ -650,7 +579,7 @@ public sealed class WidgetLayoutStore
 
         try
         {
-            var doc = JsonSerializer.Deserialize<PersistedLayoutDocument>(File.ReadAllText(_filePath), JsonOptions);
+            var doc = JsonSerializer.Deserialize<PersistedLayoutDocument>(File.ReadAllText(_filePath), CoreJsonOptions.IndentedWithEnums);
             if (doc?.Slots is { Count: > 0 } loaded)
             {
                 if (WidgetLayoutEngine.Validate(loaded))
@@ -692,6 +621,6 @@ public sealed class WidgetLayoutStore
             Slots = [.. _slots],
         };
 
-        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, JsonOptions));
+        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, CoreJsonOptions.IndentedWithEnums));
     }
 }

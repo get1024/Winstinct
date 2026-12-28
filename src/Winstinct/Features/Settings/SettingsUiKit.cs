@@ -4,6 +4,9 @@ using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Styling;
+using Winstinct.Core.Settings;
 using Winstinct.Launcher;
 using Winstinct.UI;
 
@@ -15,74 +18,35 @@ namespace Winstinct.Features.Settings;
 /// </summary>
 internal static class SettingsUiKit
 {
-    public static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
-    public static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas");
+    public static FontFamily GlyphFont => PaletteTheme.GlyphFont;
+    public static FontFamily MonoFont => PaletteTheme.MonoFont;
 
-    public static IBrush WindowCanvas(PaletteTheme theme) => theme.IsDark
-        ? new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-            GradientStops =
-            {
-                new GradientStop(Color.FromArgb(248, 17, 21, 31), 0),
-                new GradientStop(Color.FromArgb(248, 13, 16, 25), 0.55),
-                new GradientStop(Color.FromArgb(248, 16, 20, 32), 1),
-            },
-        }
-        : new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-            GradientStops =
-            {
-                new GradientStop(Color.FromArgb(250, 243, 247, 253), 0),
-                new GradientStop(Color.FromArgb(250, 236, 241, 250), 0.55),
-                new GradientStop(Color.FromArgb(250, 241, 245, 252), 1),
-            },
-        };
+    private static readonly IBrush DarkSidebarBrush = new SolidColorBrush(Color.FromArgb(255, 21, 26, 38));
+    private static readonly IBrush LightSidebarBrush = new SolidColorBrush(Color.FromArgb(255, 233, 239, 248));
 
-    public static IBrush SidebarCanvas(PaletteTheme theme) => theme.IsDark
-        ? new SolidColorBrush(Color.FromArgb(255, 21, 26, 38))
-        : new SolidColorBrush(Color.FromArgb(255, 233, 239, 248));
+    public static Bitmap? AppLogoBitmap => SubWindowChrome.AppLogoBitmap;
 
-    public static IBrush AccentBrush(PaletteTheme theme) => theme.IsDark
-        ? new SolidColorBrush(Color.FromArgb(255, 77, 163, 255))
-        : new SolidColorBrush(Color.FromArgb(255, 26, 111, 235));
+    public static void ApplyWindowIcon(Window window) => SubWindowChrome.ApplyWindowIcon(window);
 
-    public static IBrush SuccessBrush(PaletteTheme theme) => theme.IsDark
-        ? new SolidColorBrush(Color.FromArgb(255, 74, 222, 128))
-        : new SolidColorBrush(Color.FromArgb(255, 22, 163, 74));
+    public static ThemeVariant ToThemeVariant(ThemeMode mode) => SubWindowChrome.ToThemeVariant(mode);
 
-    public static IBrush WarningBrush(PaletteTheme theme) => theme.IsDark
-        ? new SolidColorBrush(Color.FromArgb(255, 251, 191, 36))
-        : new SolidColorBrush(Color.FromArgb(255, 217, 119, 6));
+    public static PaletteTheme ResolveWindowTheme(Window window) => SubWindowChrome.ResolveWindowTheme(window);
 
-    public static Border CreateIconBadge(string glyph, IconTint tint, double size = 24)
-    {
-        var (top, bottom) = PaletteTheme.TileFill(tint);
-        return new Border
-        {
-            Width = size,
-            Height = size,
-            CornerRadius = new CornerRadius(size * 0.27),
-            Background = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-                GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-            },
-            Child = new TextBlock
-            {
-                Text = glyph,
-                FontFamily = GlyphFont,
-                FontSize = size * 0.54,
-                Foreground = Brushes.White,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            },
-        };
-    }
+    public static Task CapturePreviewPngAsync(Window window, Control captureTarget, string path, int settleDelayMs) =>
+        SubWindowChrome.CapturePreviewPngAsync(window, captureTarget, path, settleDelayMs);
+
+    public static IBrush WindowCanvas(PaletteTheme theme) => SubWindowChrome.WindowCanvas(theme);
+
+    public static IBrush SidebarCanvas(PaletteTheme theme) => theme.IsDark ? DarkSidebarBrush : LightSidebarBrush;
+
+    public static IBrush AccentBrush(PaletteTheme theme) => theme.Accent;
+
+    public static IBrush SuccessBrush(PaletteTheme theme) => theme.Success;
+
+    public static IBrush WarningBrush(PaletteTheme theme) => theme.Warning;
+
+    public static Border CreateIconBadge(string glyph, IconTint tint, double size = 24) =>
+        SubWindowChrome.CreateIconBadge(glyph, tint, size);
 
     public static StackPanel Section(string? title, string? description, IReadOnlyList<Control> rows, PaletteTheme theme)
     {
@@ -109,6 +73,8 @@ internal static class SettingsUiKit
             }
             container.Children.Add(head);
         }
+
+        if (rows.Count == 0) return container;
 
         var stack = new StackPanel { Spacing = 0 };
         for (var i = 0; i < rows.Count; i++)
@@ -173,7 +139,7 @@ internal static class SettingsUiKit
         return grid;
     }
 
-    public static Grid ToggleRow(string title, string? subtitle, bool initial, Action<bool> onChange, PaletteTheme theme)
+    public static ToggleSwitch CreateToggleSwitch(bool initial, Action<bool> onChange)
     {
         var toggle = new ToggleSwitch
         {
@@ -182,10 +148,14 @@ internal static class SettingsUiKit
             OffContent = "",
             MinWidth = 0,
             Padding = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
         };
         toggle.IsCheckedChanged += (_, _) => onChange(toggle.IsChecked == true);
-        return Row(title, subtitle, toggle, theme);
+        return toggle;
     }
+
+    public static Grid ToggleRow(string title, string? subtitle, bool initial, Action<bool> onChange, PaletteTheme theme) =>
+        Row(title, subtitle, CreateToggleSwitch(initial, onChange), theme);
 
     public static Grid ComboRow<T>(
         string title,
@@ -222,7 +192,13 @@ internal static class SettingsUiKit
         return Row(title, subtitle, combo, theme);
     }
 
-    public static Button PillButton(string label, Action onClick, PaletteTheme theme, bool accent = false, bool destructive = false)
+    public static Button PillButton(
+        string label,
+        Action onClick,
+        PaletteTheme theme,
+        bool accent = false,
+        bool destructive = false,
+        string? trailingGlyph = null)
     {
         var fg = destructive
             ? theme.Destructive
@@ -240,9 +216,41 @@ internal static class SettingsUiKit
                 ? AccentBrush(theme)
                 : theme.CardStroke;
 
+        object content;
+        if (!string.IsNullOrEmpty(trailingGlyph))
+        {
+            var stack = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            stack.Children.Add(new TextBlock
+            {
+                Text = label,
+                FontSize = 12.5,
+                FontWeight = FontWeight.Medium,
+                Foreground = fg,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            stack.Children.Add(new TextBlock
+            {
+                Text = trailingGlyph,
+                FontFamily = GlyphFont,
+                FontSize = 11,
+                Foreground = fg,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            content = stack;
+        }
+        else
+        {
+            content = label;
+        }
+
         var button = new Button
         {
-            Content = label,
+            Content = content,
             FontSize = 12.5,
             FontWeight = FontWeight.Medium,
             Foreground = fg,
@@ -257,27 +265,8 @@ internal static class SettingsUiKit
         return button;
     }
 
-    public static Border StatusPill(string text, IBrush color, PaletteTheme theme)
-    {
-        var tintColor = color is ISolidColorBrush sb ? sb.Color : Colors.Gray;
-        return new Border
-        {
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(8, 2),
-            Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)42 : (byte)28, tintColor.R, tintColor.G, tintColor.B)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(115, tintColor.R, tintColor.G, tintColor.B)),
-            BorderThickness = new Thickness(1),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock
-            {
-                Text = text,
-                FontSize = 11,
-                FontWeight = FontWeight.SemiBold,
-                Foreground = color,
-                VerticalAlignment = VerticalAlignment.Center,
-            },
-        };
-    }
+    public static Border StatusPill(string text, IBrush color, PaletteTheme theme) =>
+        SubWindowChrome.StatusPill(text, color, theme);
 
     public static Border InlineChip(string text, Action onRemove, PaletteTheme theme)
     {

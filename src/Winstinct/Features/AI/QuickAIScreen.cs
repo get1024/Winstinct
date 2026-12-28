@@ -17,15 +17,13 @@ using PaletteMenuItem = Winstinct.Palette.MenuItem;
 namespace Winstinct.Features.AI;
 
 /// <summary>
-/// In-palette Liquid Glass Quick AI screen (<c>CustomBody</c> with the header <c>SearchBox</c>
+/// In-palette Quick AI screen (<c>CustomBody</c> with the header <c>SearchBox</c>
 /// kept visible so the user types any question and presses Enter). Streams live responses with a
 /// collapsible Thinking section, model pill, token usage readout, Copy Answer button, and
 /// <c>Ctrl+J</c> handoff into the full multi-session <see cref="AIChatWindow"/>.
 /// </summary>
 public sealed class QuickAIScreen : IPaletteScreen
 {
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
-
     private static readonly (string En, string Zh)[] StarterPrompts =
     [
         ("Explain async/await vs threads in 5 bullets", "用 5 个要点对比 async/await 与线程"),
@@ -45,11 +43,8 @@ public sealed class QuickAIScreen : IPaletteScreen
     private readonly TextBlock _statusText;
     private readonly TextBlock _usageText;
     private readonly Button _stopButton;
-    private readonly TextBlock _stopButtonText;
     private readonly Button _copyButton;
-    private readonly TextBlock _copyButtonText;
     private readonly Button _handoffButton;
-    private readonly TextBlock _handoffButtonText;
     private readonly Border _responseCard;
     private readonly ScrollViewer _responseScroller;
     private readonly StackPanel _responseStack;
@@ -75,7 +70,6 @@ public sealed class QuickAIScreen : IPaletteScreen
     private CancellationTokenSource? _streamCts;
 
     public string Placeholder => L.AskAIPlaceholder;
-    public bool IsRoot { get; init; }
     public bool ShowSearchBox => true;
     public bool UsesSplitPane => false;
     public IReadOnlyList<Row> Rows => [];
@@ -203,11 +197,11 @@ public sealed class QuickAIScreen : IPaletteScreen
             VerticalAlignment = VerticalAlignment.Center,
         };
 
-        (_stopButton, _stopButtonText) = CreateActionPill("\uE71A", L.T("Stop", "停止"), CancelStream);
+        _stopButton = CreateActionPill("\uE71A", L.T("Stop", "停止"), CancelStream);
         _stopButton.IsVisible = false;
 
-        (_copyButton, _copyButtonText) = CreateActionPill("\uE8C8", L.T("Copy Answer", "复制回答"), CopyAnswer);
-        (_handoffButton, _handoffButtonText) = CreateActionPill("\uE8BD", L.T("Open in Chat · Ctrl+J", "转至对话窗口 · Ctrl+J"), OpenInChatWindow);
+        _copyButton = CreateActionPill("\uE8C8", L.T("Copy Answer", "复制回答"), CopyAnswer);
+        _handoffButton = CreateActionPill("\uE8BD", L.T("Open in Chat · Ctrl+J", "转至对话窗口 · Ctrl+J"), OpenInChatWindow);
 
         actionsStrip.Children.Add(_stopButton);
         actionsStrip.Children.Add(_copyButton);
@@ -441,17 +435,7 @@ public sealed class QuickAIScreen : IPaletteScreen
             ? "You are Winstinct Quick AI, a crisp, accurate desktop assistant. Give concise, well-structured answers."
             : _core.Settings.AI.SystemPrompt.Trim();
 
-        var userMessage = new AIChatMessage(
-            Id: Guid.NewGuid().ToString("N"),
-            Role: AIRole.User,
-            Content: trimmed,
-            ThinkingContent: null,
-            Citations: [],
-            SuggestedReplies: [],
-            Model: _model,
-            TokensIn: 0,
-            TokensOut: 0,
-            CreatedAtUtc: DateTimeOffset.UtcNow);
+        var userMessage = AIStreamingClient.CreateUserMessage(trimmed, _model);
 
         var request = new AIStreamRequest(
             Provider: _provider,
@@ -494,6 +478,7 @@ public sealed class QuickAIScreen : IPaletteScreen
         }
         finally
         {
+            cts.Dispose();
             Dispatcher.UIThread.Post(() =>
             {
                 if (_deactivated || !ReferenceEquals(_streamCts, cts)) return;
@@ -543,7 +528,6 @@ public sealed class QuickAIScreen : IPaletteScreen
         {
             _streamCts = null;
         }
-        try { cts.Dispose(); } catch { /* ignored */ }
 
         RecordUsageOnce();
         UpdateHeaderMetadata();
@@ -567,8 +551,8 @@ public sealed class QuickAIScreen : IPaletteScreen
         var cts = _streamCts;
         _streamCts = null;
         if (cts is null) return;
+        // Dispose happens in RunStreamAsync's finally once the worker exits.
         try { cts.Cancel(); } catch { /* ignored */ }
-        try { cts.Dispose(); } catch { /* ignored */ }
     }
 
     private void ResetConversation()
@@ -634,17 +618,7 @@ public sealed class QuickAIScreen : IPaletteScreen
 
                 if (prompt.Length > 0)
                 {
-                    _core.AIChats.AppendMessage(session.Id, new AIChatMessage(
-                        Id: Guid.NewGuid().ToString("N"),
-                        Role: AIRole.User,
-                        Content: prompt,
-                        ThinkingContent: null,
-                        Citations: [],
-                        SuggestedReplies: [],
-                        Model: _model,
-                        TokensIn: 0,
-                        TokensOut: 0,
-                        CreatedAtUtc: DateTimeOffset.UtcNow));
+                    _core.AIChats.AppendMessage(session.Id, AIStreamingClient.CreateUserMessage(prompt, _model));
                 }
 
                 if (answer.Length > 0 || thinking.Length > 0)
@@ -685,15 +659,7 @@ public sealed class QuickAIScreen : IPaletteScreen
     {
         if (_usageRecorded || (_tokensIn <= 0 && _tokensOut <= 0)) return;
         _usageRecorded = true;
-        try
-        {
-            var cost = AIStreamingClient.EstimateCostUsd(_provider.Kind, _model, _tokensIn, _tokensOut);
-            _core.AIChats.RecordUsage(_provider.Id, _model, _tokensIn, _tokensOut, cost, sessionId);
-        }
-        catch (Exception ex)
-        {
-            Log.Write($"QuickAI RecordUsage failed: {ex.Message}");
-        }
+        AIStreamingClient.TryRecordUsage(_core, _provider, _model, _tokensIn, _tokensOut, "QuickAI", sessionId);
     }
 
     private void RebuildResponseContent()
@@ -761,7 +727,13 @@ public sealed class QuickAIScreen : IPaletteScreen
 
         if (!string.IsNullOrWhiteSpace(_errorMessage))
         {
-            _responseStack.Children.Add(BuildErrorCard(_errorMessage));
+            _responseStack.Children.Add(AIMarkdownView.BuildErrorBanner(
+                _errorMessage,
+                _theme,
+                () => _host.OpenSettings("ai-mcp"),
+                buttonFocusable: false,
+                verticalPadding: 9,
+                lineHeight: 18));
         }
 
         if (nearBottom && _isStreaming)
@@ -772,23 +744,17 @@ public sealed class QuickAIScreen : IPaletteScreen
 
     private Control BuildStarterState()
     {
-        var (purpleTop, purpleBottom) = PaletteTheme.TileFill(IconTint.Purple);
         var badge = new Border
         {
             Width = 36,
             Height = 36,
             CornerRadius = new CornerRadius(10),
             HorizontalAlignment = HorizontalAlignment.Center,
-            Background = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-                GradientStops = { new GradientStop(purpleTop, 0), new GradientStop(purpleBottom, 1) },
-            },
+            Background = PaletteTheme.TileBrush(IconTint.Purple),
             Child = new TextBlock
             {
                 Text = "\uE99A",
-                FontFamily = GlyphFont,
+                FontFamily = PaletteTheme.GlyphFont,
                 FontSize = 17,
                 Foreground = Brushes.White,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -889,53 +855,6 @@ public sealed class QuickAIScreen : IPaletteScreen
         return stack;
     }
 
-    private Border BuildErrorCard(string message)
-    {
-        var openSettingsBtn = new Button
-        {
-            Content = L.T("Open Settings -> AI & MCP", "打开设置 -> AI 与 MCP"),
-            FontSize = 11.5,
-            FontWeight = FontWeight.SemiBold,
-            Foreground = _theme.TextPrimary,
-            Background = _theme.ControlSurface,
-            BorderBrush = _theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(7),
-            Padding = new Thickness(10, 4),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Focusable = false,
-            Cursor = new Cursor(StandardCursorType.Hand),
-        };
-        openSettingsBtn.Click += (_, _) => _host.OpenSettings("ai-mcp");
-
-        return new Border
-        {
-            CornerRadius = new CornerRadius(10),
-            Background = new SolidColorBrush(_theme.IsDark
-                ? Color.FromArgb(44, 255, 69, 58)
-                : Color.FromArgb(26, 255, 69, 58)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(135, 255, 69, 58)),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 9),
-            Child = new StackPanel
-            {
-                Spacing = 8,
-                Children =
-                {
-                    new SelectableTextBlock
-                    {
-                        Text = message,
-                        FontSize = 12.5,
-                        LineHeight = 18,
-                        Foreground = _theme.Destructive,
-                        TextWrapping = TextWrapping.Wrap,
-                    },
-                    openSettingsBtn,
-                },
-            },
-        };
-    }
-
     private void UpdateHeaderMetadata()
     {
         _modelPillText.Text = $"{_provider.Name} · {_model}";
@@ -946,9 +865,7 @@ public sealed class QuickAIScreen : IPaletteScreen
         if (_isStreaming)
         {
             _statusText.Text = L.T("Streaming…", "生成中…");
-            _statusDot.Fill = new SolidColorBrush(_theme.IsDark
-                ? Color.FromRgb(77, 163, 255)
-                : Color.FromRgb(26, 111, 235));
+            _statusDot.Fill = _theme.Accent;
         }
         else if (!string.IsNullOrWhiteSpace(_errorMessage))
         {
@@ -958,9 +875,7 @@ public sealed class QuickAIScreen : IPaletteScreen
         else if (_answerBuilder.Length > 0)
         {
             _statusText.Text = L.T("Done", "完成");
-            _statusDot.Fill = new SolidColorBrush(_theme.IsDark
-                ? Color.FromRgb(74, 222, 128)
-                : Color.FromRgb(22, 163, 74));
+            _statusDot.Fill = _theme.Success;
         }
         else
         {
@@ -994,21 +909,14 @@ public sealed class QuickAIScreen : IPaletteScreen
         _responseCard.Background = theme.CardFill;
         _responseCard.BorderBrush = theme.CardStroke;
 
-        StylePillButton(_stopButton, _stopButtonText, theme, destructive: true);
-        StylePillButton(_copyButton, _copyButtonText, theme, destructive: false);
-        StylePillButton(_handoffButton, _handoffButtonText, theme, destructive: false, accent: true);
+        StylePillButton(_stopButton, theme, destructive: true);
+        StylePillButton(_copyButton, theme, destructive: false);
+        StylePillButton(_handoffButton, theme, destructive: false, accent: true);
         UpdateHeaderMetadata();
     }
 
-    private static (Button Button, TextBlock Label) CreateActionPill(string glyph, string label, Action onClick)
+    private static Button CreateActionPill(string glyph, string label, Action onClick)
     {
-        var text = new TextBlock
-        {
-            Text = label,
-            FontSize = 11.5,
-            FontWeight = FontWeight.Medium,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
         var row = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -1019,11 +927,17 @@ public sealed class QuickAIScreen : IPaletteScreen
                 new TextBlock
                 {
                     Text = glyph,
-                    FontFamily = GlyphFont,
+                    FontFamily = PaletteTheme.GlyphFont,
                     FontSize = 11,
                     VerticalAlignment = VerticalAlignment.Center,
                 },
-                text,
+                new TextBlock
+                {
+                    Text = label,
+                    FontSize = 11.5,
+                    FontWeight = FontWeight.Medium,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
             },
         };
         var btn = new Button
@@ -1037,10 +951,10 @@ public sealed class QuickAIScreen : IPaletteScreen
             Content = row,
         };
         btn.Click += (_, _) => onClick();
-        return (btn, text);
+        return btn;
     }
 
-    private static void StylePillButton(Button button, TextBlock label, PaletteTheme theme, bool destructive, bool accent = false)
+    private static void StylePillButton(Button button, PaletteTheme theme, bool destructive, bool accent = false)
     {
         IBrush fg;
         if (destructive)
@@ -1063,7 +977,6 @@ public sealed class QuickAIScreen : IPaletteScreen
             fg = theme.TextPrimary;
         }
 
-        label.Foreground = fg;
         if (button.Content is StackPanel sp)
         {
             foreach (var child in sp.Children)

@@ -44,7 +44,7 @@ public static class CalendarFeature
         return new ScheduleScreen(core, host, GetSyncService(core));
     }
 
-    /// <summary>Creates the Liquid Glass in-palette Create Event form screen.</summary>
+    /// <summary>Creates the in-palette Create Event form screen.</summary>
     public static IPaletteScreen CreateEventScreen(AppCore core, IPaletteHost host)
     {
         ArgumentNullException.ThrowIfNull(core);
@@ -63,13 +63,14 @@ public static class CalendarFeature
         ArgumentNullException.ThrowIfNull(host);
 
         var nowUtc = DateTimeOffset.UtcNow;
-        var windowMinutes = Math.Clamp(core.Settings.Calendar.JoinWindowMinutes, 1, 30);
+        var windowMinutes = CalendarSyncService.ResolveJoinWindowMinutes(core);
 
-        var events = GetSyncService(core) is { } sync
-            ? sync.GetCombinedEvents(nowUtc.AddHours(-12), nowUtc.AddHours(24), TimeZoneInfo.Local)
-            : core.Calendar.GetCombinedLocalEvents(nowUtc.AddHours(-12), nowUtc.AddHours(24), TimeZoneInfo.Local);
-
-        var nextMeeting = CalendarScheduleEngine.GetJoinableMeeting(events, nowUtc, windowMinutes);
+        var nextMeeting = GetSyncService(core) is { } sync
+            ? sync.GetJoinableMeeting(nowUtc)
+            : CalendarScheduleEngine.GetJoinableMeeting(
+                core.Calendar.GetCombinedLocalEvents(nowUtc.AddHours(-12), nowUtc.AddHours(24), TimeZoneInfo.Local),
+                nowUtc,
+                windowMinutes);
         if (nextMeeting is null)
         {
             var message = L.T(

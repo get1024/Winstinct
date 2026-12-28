@@ -1,6 +1,6 @@
 using System.Diagnostics;
-using System.Globalization;
 using Microsoft.Win32;
+using Winstinct.Core;
 using Winstinct.Core.Uninstall;
 using Winstinct.Launcher;
 using Winstinct.Services;
@@ -22,9 +22,9 @@ public static class WindowsAppScanner
     {
         var byName = new Dictionary<string, InstalledAppInfo>(StringComparer.OrdinalIgnoreCase);
 
-        ScanHive(RegistryHive.LocalMachine, RegistryView.Registry64, @"HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall", byName);
+        ScanHive(RegistryHive.LocalMachine, RegistryView.Registry64, $@"HKLM\{UninstallSubKeyPath}", byName);
         ScanHive(RegistryHive.LocalMachine, RegistryView.Registry32, @"HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall", byName);
-        ScanHive(RegistryHive.CurrentUser, RegistryView.Default, @"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall", byName);
+        ScanHive(RegistryHive.CurrentUser, RegistryView.Default, $@"HKCU\{UninstallSubKeyPath}", byName);
 
         var list = byName.Values.ToList();
         list.Sort((a, b) => string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase));
@@ -47,6 +47,8 @@ public static class WindowsAppScanner
         var candidates = CollectShallowCandidates(app, env, ct);
         var initialPlan = UninstallPlanner.BuildPlan(app, candidates, env);
 
+        static string NormalizeKey(string path) => UninstallProtection.NormalizePath(path) ?? path;
+
         // If a shared publisher directory was matched and protected due to siblings, also inspect
         // its immediate children so the app's own subfolder inside the publisher directory is found.
         var expanded = new List<CandidatePath>(candidates.Count + 16);
@@ -54,13 +56,13 @@ public static class WindowsAppScanner
 
         foreach (var candidate in candidates)
         {
-            var key = UninstallProtection.NormalizePath(candidate.Path) ?? candidate.Path;
-            if (seenPaths.Add(key))
+            if (seenPaths.Add(NormalizeKey(candidate.Path)))
             {
                 expanded.Add(candidate);
             }
         }
 
+        var addedSubdirs = false;
         foreach (var leftover in initialPlan.Leftovers)
         {
             if (ct.IsCancellationRequested) break;
@@ -69,17 +71,17 @@ public static class WindowsAppScanner
             foreach (var sub in SafeEnumerateDirectories(leftover.Path))
             {
                 if (ct.IsCancellationRequested) break;
-                var norm = UninstallProtection.NormalizePath(sub) ?? sub;
-                if (seenPaths.Add(norm))
+                if (seenPaths.Add(NormalizeKey(sub)))
                 {
                     expanded.Add(new CandidatePath(sub, leftover.Kind, SizeBytes: 0, ChildNames: SafeGetImmediateChildNames(sub)));
+                    addedSubdirs = true;
                 }
             }
         }
 
-        var secondPass = UninstallPlanner.BuildPlan(app, expanded, env);
+        var planForSizing = addedSubdirs ? UninstallPlanner.BuildPlan(app, expanded, env) : initialPlan;
         var matchedKeys = new HashSet<string>(
-            secondPass.Leftovers.Select(l => UninstallProtection.NormalizePath(l.Path) ?? l.Path),
+            planForSizing.Leftovers.Select(l => NormalizeKey(l.Path)),
             StringComparer.OrdinalIgnoreCase);
 
         // Measure disk sizes ONLY for candidates that matched into the uninstall plan.
@@ -87,8 +89,7 @@ public static class WindowsAppScanner
         foreach (var candidate in expanded)
         {
             if (ct.IsCancellationRequested) break;
-            var key = UninstallProtection.NormalizePath(candidate.Path) ?? candidate.Path;
-            if (!matchedKeys.Contains(key)) continue;
+            if (!matchedKeys.Contains(NormalizeKey(candidate.Path))) continue;
 
             var size = ComputePathSizeSafe(candidate.Path, MaxFilesPerCandidate, ct);
             sizedCandidates.Add(candidate with { SizeBytes = size });
@@ -194,7 +195,7 @@ public static class WindowsAppScanner
                 Arguments = arguments,
                 UseShellExecute = true,
             };
-            Process.Start(psi);
+            using var _ = Process.Start(psi);
             return true;
         }
         catch (Exception ex)
@@ -205,21 +206,7 @@ public static class WindowsAppScanner
     }
 
     /// <summary>Formats a byte count into a concise human-readable size string (e.g. <c>142.6 MB</c>).</summary>
-    public static string FormatBytes(long bytes)
-    {
-        if (bytes <= 0) return "0 B";
-        string[] units = ["B", "KB", "MB", "GB", "TB"];
-        double value = bytes;
-        var unit = 0;
-        while (value >= 1024.0 && unit < units.Length - 1)
-        {
-            value /= 1024.0;
-            unit++;
-        }
-        return unit == 0
-            ? string.Create(CultureInfo.InvariantCulture, $"{bytes} B")
-            : string.Create(CultureInfo.InvariantCulture, $"{value:0.#} {units[unit]}");
-    }
+    public static string FormatBytes(long bytes) => CoreFormatting.FormatBytes(bytes);
 
     private static void ScanHive(
         RegistryHive hive,
@@ -343,11 +330,7 @@ public static class WindowsAppScanner
     private static void AddTopLevelEntries(string root, LeftoverKind kind, List<CandidatePath> target, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return;
-        foreach (var dir in SafeEnumerateDirectories(root))
-        {
-            if (ct.IsCancellationRequested) break;
-            target.Add(new CandidatePath(dir, kind, SizeBytes: 0, ChildNames: SafeGetImmediateChildNames(dir)));
-        }
+        AddTopLevelDirectories(root, kind, target, ct);
         foreach (var file in SafeEnumerateFiles(root))
         {
             if (ct.IsCancellationRequested) break;
@@ -391,7 +374,7 @@ public static class WindowsAppScanner
             while (stack.Count > 0 && filesSeen < maxFiles && !ct.IsCancellationRequested)
             {
                 var current = stack.Pop();
-                if (IsReparsePoint(current)) continue;
+                if (FileSystemSafety.IsReparsePoint(current)) continue;
 
                 try
                 {
@@ -412,7 +395,7 @@ public static class WindowsAppScanner
                     foreach (var sub in Directory.EnumerateDirectories(current, "*", SearchOption.TopDirectoryOnly))
                     {
                         if (ct.IsCancellationRequested) break;
-                        if (!IsReparsePoint(sub)) stack.Push(sub);
+                        if (!FileSystemSafety.IsReparsePoint(sub)) stack.Push(sub);
                     }
                 }
                 catch
@@ -433,7 +416,7 @@ public static class WindowsAppScanner
     {
         try
         {
-            if (!Directory.Exists(directory) || IsReparsePoint(directory)) return null;
+            if (!Directory.Exists(directory) || FileSystemSafety.IsReparsePoint(directory)) return null;
             var names = new List<string>();
             foreach (var entry in Directory.EnumerateFileSystemEntries(directory, "*", SearchOption.TopDirectoryOnly))
             {
@@ -473,18 +456,6 @@ public static class WindowsAppScanner
         catch
         {
             return [];
-        }
-    }
-
-    private static bool IsReparsePoint(string path)
-    {
-        try
-        {
-            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
-        }
-        catch
-        {
-            return true;
         }
     }
 

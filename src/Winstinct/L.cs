@@ -5,18 +5,18 @@ namespace Winstinct;
 /// <summary>User-facing strings in English and Simplified Chinese, following the configured or OS display language.</summary>
 public static class L
 {
-    private static bool _chinese = CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+    private static bool _chinese = IsSystemChinese();
 
     public static bool IsChinese => _chinese;
 
+    private static bool IsSystemChinese() =>
+        CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+
     public static void SetLanguage(string? language)
     {
-        if (string.IsNullOrWhiteSpace(language) || language.Equals("system", StringComparison.OrdinalIgnoreCase))
-        {
-            _chinese = CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
-            return;
-        }
-        _chinese = language.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        _chinese = string.IsNullOrWhiteSpace(language) || language.Equals("system", StringComparison.OrdinalIgnoreCase)
+            ? IsSystemChinese()
+            : language.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
     }
 
     public static string T(string en, string zh) => _chinese ? zh : en;
@@ -46,7 +46,6 @@ public static class L
     public static string Results => T("Results", "结果");
     public static string Applications => T("Applications", "应用");
     public static string Commands => T("Commands", "命令");
-    public static string WindowsSettings => T("Windows Settings", "Windows 设置");
     public static string Files => T("Files", "文件");
     public static string Recent => T("Recent", "最近");
     public static string Pinned => T("Pinned", "已固定");

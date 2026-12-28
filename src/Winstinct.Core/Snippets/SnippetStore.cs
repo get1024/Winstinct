@@ -1,4 +1,3 @@
-using System.Text;
 using Winstinct.Core.Launcher;
 using Winstinct.Core.Search;
 
@@ -7,8 +6,6 @@ namespace Winstinct.Core.Snippets;
 /// <summary>File-backed snippet store persisting Markdown files with YAML frontmatter in a user-inspectable folder.</summary>
 public sealed class SnippetStore
 {
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-
     private readonly Func<DateTimeOffset> _clock;
     private readonly Lock _gate = new();
 
@@ -48,7 +45,7 @@ public sealed class SnippetStore
             {
                 try
                 {
-                    var text = File.ReadAllText(file, Encoding.UTF8);
+                    var text = File.ReadAllText(file);
                     var fallbackTime = new DateTimeOffset(File.GetLastWriteTimeUtc(file), TimeSpan.Zero);
                     snippets.Add(SnippetMarkdownCodec.Parse(text, file, fallbackTime));
                 }
@@ -90,7 +87,7 @@ public sealed class SnippetStore
             };
 
             var serialized = SnippetMarkdownCodec.Serialize(saved);
-            WriteAtomically(targetPath, serialized);
+            FileSystemSafety.WriteTextAtomically(targetPath, serialized);
             return saved;
         }
     }
@@ -215,7 +212,7 @@ public sealed class SnippetStore
         {
             try
             {
-                var content = File.ReadAllText(file, Encoding.UTF8);
+                var content = File.ReadAllText(file);
                 var parsed = SnippetMarkdownCodec.Parse(content, file);
                 if (string.Equals(parsed.Id, id, StringComparison.Ordinal))
                 {
@@ -263,29 +260,6 @@ public sealed class SnippetStore
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
             return false;
-        }
-    }
-
-    private static void WriteAtomically(string targetPath, string content)
-    {
-        var directory = Path.GetDirectoryName(targetPath)!;
-        var tempPath = Path.Combine(directory, $".{Path.GetFileName(targetPath)}.{Guid.NewGuid():N}.tmp");
-        try
-        {
-            File.WriteAllText(tempPath, content, Utf8NoBom);
-            File.Move(tempPath, targetPath, overwrite: true);
-        }
-        catch
-        {
-            try
-            {
-                if (File.Exists(tempPath)) File.Delete(tempPath);
-            }
-            catch
-            {
-                // Best-effort cleanup of temp file.
-            }
-            throw;
         }
     }
 

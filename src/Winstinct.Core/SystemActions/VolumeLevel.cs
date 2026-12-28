@@ -36,9 +36,8 @@ public static class VolumeLevel
     /// <summary>Snaps a normalized scalar level to the nearest 5% grid point.</summary>
     public static double Snap(double value)
     {
-        var clamped = Clamp(value);
-        var stepIndex = (int)Math.Round(clamped * StepsPerFullScale, MidpointRounding.AwayFromZero);
-        return Math.Round(Math.Clamp(stepIndex, 0, StepsPerFullScale) / (double)StepsPerFullScale, 2, MidpointRounding.AwayFromZero);
+        var stepIndex = (int)Math.Round(Clamp(value) * StepsPerFullScale, MidpointRounding.AwayFromZero);
+        return StepToLevel(Math.Clamp(stepIndex, 0, StepsPerFullScale));
     }
 
     /// <summary>
@@ -47,10 +46,8 @@ public static class VolumeLevel
     /// </summary>
     public static double StepUp(double current)
     {
-        var clamped = Clamp(current);
-        var scaled = clamped * StepsPerFullScale;
-        var nextIndex = Math.Min(StepsPerFullScale, (int)Math.Floor(scaled + GridEpsilon) + 1);
-        return Math.Round(nextIndex / (double)StepsPerFullScale, 2, MidpointRounding.AwayFromZero);
+        var scaled = Clamp(current) * StepsPerFullScale;
+        return StepToLevel(Math.Min(StepsPerFullScale, (int)Math.Floor(scaled + GridEpsilon) + 1));
     }
 
     /// <summary>
@@ -59,9 +56,10 @@ public static class VolumeLevel
     /// </summary>
     public static double StepDown(double current)
     {
-        var clamped = Clamp(current);
-        var scaled = clamped * StepsPerFullScale;
-        var prevIndex = Math.Max(0, (int)Math.Ceiling(scaled - GridEpsilon) - 1);
-        return Math.Round(prevIndex / (double)StepsPerFullScale, 2, MidpointRounding.AwayFromZero);
+        var scaled = Clamp(current) * StepsPerFullScale;
+        return StepToLevel(Math.Max(0, (int)Math.Ceiling(scaled - GridEpsilon) - 1));
     }
+
+    private static double StepToLevel(int stepIndex) =>
+        Math.Round(stepIndex / (double)StepsPerFullScale, 2, MidpointRounding.AwayFromZero);
 }

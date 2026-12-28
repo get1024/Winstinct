@@ -6,16 +6,8 @@ namespace Winstinct.Core.Calculator;
 /// <summary>Parses and converts CSS color literals (HEX, RGB/RGBA, HSL/HSLA).</summary>
 internal static partial class ColorParser
 {
-    private enum ColorSourceKind
+    private enum ColorFormat
     {
-        Hex,
-        Rgb,
-        Hsl,
-    }
-
-    private enum ColorTargetKind
-    {
-        All,
         Hex,
         Rgb,
         Hsl,
@@ -39,7 +31,7 @@ internal static partial class ColorParser
         if (first is not ('#' or 'r' or 'R' or 'h' or 'H')) return null;
 
         var sourceText = trimmed;
-        var target = ColorTargetKind.All;
+        ColorFormat? target = null;
 
         var convMatch = ConversionRegex().Match(trimmed);
         if (convMatch.Success)
@@ -47,83 +39,79 @@ internal static partial class ColorParser
             sourceText = convMatch.Groups["src"].Value.Trim();
             target = convMatch.Groups["dst"].Value.ToLowerInvariant() switch
             {
-                "hex" => ColorTargetKind.Hex,
-                "rgb" or "rgba" => ColorTargetKind.Rgb,
-                "hsl" or "hsla" => ColorTargetKind.Hsl,
-                _ => ColorTargetKind.All,
+                "hex" => ColorFormat.Hex,
+                "rgb" or "rgba" => ColorFormat.Rgb,
+                "hsl" or "hsla" => ColorFormat.Hsl,
+                _ => null,
             };
         }
 
-        if (!TryParseColor(sourceText, out var color, out var sourceKind))
+        if (!TryParseColor(sourceText, out var color, out var sourceFormat))
         {
             return null;
         }
 
-        var sourceBadge = sourceKind switch
+        string formatted;
+        string copy;
+        string targetBadge;
+        if (target is { } dst)
         {
-            ColorSourceKind.Hex => "HEX",
-            ColorSourceKind.Rgb => color.A == 255 ? "RGB" : "RGBA",
-            ColorSourceKind.Hsl => color.A == 255 ? "HSL" : "HSLA",
-            _ => "Color",
-        };
-
-        var hex = color.Hex;
-        var rgb = color.Rgb;
-        var hsl = color.Hsl;
-
-        if (target != ColorTargetKind.All)
-        {
-            var (formatted, targetBadge) = target switch
+            formatted = dst switch
             {
-                ColorTargetKind.Hex => (hex, "HEX"),
-                ColorTargetKind.Rgb => (rgb, color.A == 255 ? "RGB" : "RGBA"),
-                ColorTargetKind.Hsl => (hsl, color.A == 255 ? "HSL" : "HSLA"),
-                _ => (hex, "Color"),
+                ColorFormat.Hex => color.Hex,
+                ColorFormat.Rgb => color.Rgb,
+                ColorFormat.Hsl => color.Hsl,
+                _ => color.Hex,
             };
-
-            return new CalculatorResult(
-                Expression: sourceText,
-                FormattedAnswer: formatted,
-                CopyText: formatted,
-                Kind: CalculatorResultKind.Color,
-                SourceBadge: sourceBadge,
-                TargetBadge: targetBadge,
-                Color: color,
-                CanChain: false,
-                UsesCalendar: false);
+            copy = formatted;
+            targetBadge = FormatBadge(dst, color.A);
+        }
+        else
+        {
+            var hex = color.Hex;
+            var rgb = color.Rgb;
+            formatted = $"{hex} · {rgb} · {color.Hsl}";
+            copy = sourceFormat == ColorFormat.Hex ? rgb : hex;
+            targetBadge = "Color";
         }
 
-        var display = $"{hex} · {rgb} · {hsl}";
-        var copy = sourceKind == ColorSourceKind.Hex ? rgb : hex;
         return new CalculatorResult(
             Expression: sourceText,
-            FormattedAnswer: display,
+            FormattedAnswer: formatted,
             CopyText: copy,
             Kind: CalculatorResultKind.Color,
-            SourceBadge: sourceBadge,
-            TargetBadge: "Color",
+            SourceBadge: FormatBadge(sourceFormat, color.A),
+            TargetBadge: targetBadge,
             Color: color,
             CanChain: false,
             UsesCalendar: false);
     }
 
-    private static bool TryParseColor(string text, out RgbaColor color, out ColorSourceKind kind)
+    private static string FormatBadge(ColorFormat format, byte alpha) => format switch
+    {
+        ColorFormat.Hex => "HEX",
+        ColorFormat.Rgb => alpha == 255 ? "RGB" : "RGBA",
+        ColorFormat.Hsl => alpha == 255 ? "HSL" : "HSLA",
+        _ => "Color",
+    };
+
+    private static bool TryParseColor(string text, out RgbaColor color, out ColorFormat kind)
     {
         if (text.StartsWith('#'))
         {
-            kind = ColorSourceKind.Hex;
+            kind = ColorFormat.Hex;
             return TryParseHex(text, out color);
         }
 
         if (text.StartsWith("rgb", StringComparison.OrdinalIgnoreCase))
         {
-            kind = ColorSourceKind.Rgb;
+            kind = ColorFormat.Rgb;
             return TryParseRgb(text, out color);
         }
 
         if (text.StartsWith("hsl", StringComparison.OrdinalIgnoreCase))
         {
-            kind = ColorSourceKind.Hsl;
+            kind = ColorFormat.Hsl;
             return TryParseHsl(text, out color);
         }
 
@@ -132,7 +120,7 @@ internal static partial class ColorParser
         return false;
     }
 
-    public static bool TryParseHex(string text, out RgbaColor color)
+    private static bool TryParseHex(string text, out RgbaColor color)
     {
         color = default;
         if (!text.StartsWith('#')) return false;
@@ -141,16 +129,16 @@ internal static partial class ColorParser
 
         foreach (var ch in hex)
         {
-            if (!Uri.IsHexDigit(ch)) return false;
+            if (!char.IsAsciiHexDigit(ch)) return false;
         }
 
         if (hex.Length is 3 or 4)
         {
-            var r = ParseHexNibble(hex[0]);
-            var g = ParseHexNibble(hex[1]);
-            var b = ParseHexNibble(hex[2]);
-            var a = hex.Length == 4 ? ParseHexNibble(hex[3]) : (byte)255;
-            color = new RgbaColor((byte)(r * 17), (byte)(g * 17), (byte)(b * 17), (byte)(hex.Length == 4 ? a * 17 : 255));
+            var r = (byte)(ParseHexNibble(hex[0]) * 17);
+            var g = (byte)(ParseHexNibble(hex[1]) * 17);
+            var b = (byte)(ParseHexNibble(hex[2]) * 17);
+            var a = hex.Length == 4 ? (byte)(ParseHexNibble(hex[3]) * 17) : (byte)255;
+            color = new RgbaColor(r, g, b, a);
             return true;
         }
 
@@ -263,7 +251,13 @@ internal static partial class ColorParser
         return rawArgs.Split(' ', StringSplitOptions.RemoveEmptyEntries);
     }
 
-    private static bool TryParseRgbChannel(string part, out byte value)
+    private static bool TryParseRgbChannel(string part, out byte value) =>
+        TryParseScaledByte(part, max: 255.0, scale: 1.0, out value);
+
+    private static bool TryParseAlpha(string part, out byte alpha) =>
+        TryParseScaledByte(part, max: 1.0, scale: 255.0, out alpha);
+
+    private static bool TryParseScaledByte(string part, double max, double scale, out byte value)
     {
         value = 0;
         if (part.EndsWith('%'))
@@ -274,12 +268,12 @@ internal static partial class ColorParser
         }
 
         if (!double.TryParse(part, NumberStyles.Float, CultureInfo.InvariantCulture, out var num)
-            || !double.IsFinite(num) || num < 0 || num > 255)
+            || !double.IsFinite(num) || num < 0 || num > max)
         {
             return false;
         }
 
-        value = ToByte(num);
+        value = ToByte(num * scale);
         return true;
     }
 
@@ -294,26 +288,6 @@ internal static partial class ColorParser
         }
 
         percent = val;
-        return true;
-    }
-
-    private static bool TryParseAlpha(string part, out byte alpha)
-    {
-        alpha = 255;
-        if (part.EndsWith('%'))
-        {
-            if (!TryParsePercentage(part, out var pct)) return false;
-            alpha = ToByte(pct / 100.0 * 255.0);
-            return true;
-        }
-
-        if (!double.TryParse(part, NumberStyles.Float, CultureInfo.InvariantCulture, out var val)
-            || !double.IsFinite(val) || val < 0 || val > 1)
-        {
-            return false;
-        }
-
-        alpha = ToByte(val * 255.0);
         return true;
     }
 

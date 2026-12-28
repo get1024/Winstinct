@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
-using Winstinct.Core.Launcher;
+using Winstinct.Core;
 
 namespace Winstinct.Services;
 
@@ -40,14 +40,6 @@ public static class SecretVault
     }
 
     public static void Remove(string key) => Set(key, null);
-
-    public static IReadOnlyCollection<string> ListKeys()
-    {
-        lock (Gate)
-        {
-            return LoadLocked().Keys.ToArray();
-        }
-    }
 
     /// <summary>
     /// Merges DPAPI-encrypted secrets from a legacy Spotright <c>secrets.dpapi</c> file into the
@@ -107,16 +99,12 @@ public static class SecretVault
 
     private static void SaveToPathLocked(string path, Dictionary<string, string> map)
     {
-        var dir = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
         var plain = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(map));
         try
         {
             var encrypted = Protect(plain);
             if (encrypted is null) return;
-            var tmp = path + ".tmp";
-            File.WriteAllBytes(tmp, encrypted);
-            File.Move(tmp, path, overwrite: true);
+            FileSystemSafety.WriteBytesAtomically(path, encrypted);
         }
         finally
         {
@@ -158,39 +146,20 @@ public static class SecretVault
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr LocalFree(IntPtr hMem);
 
-    private static byte[]? Protect(byte[] plain)
-    {
-        var handle = GCHandle.Alloc(plain, GCHandleType.Pinned);
-        try
-        {
-            var input = new DATA_BLOB { cbData = plain.Length, pbData = handle.AddrOfPinnedObject() };
-            if (!CryptProtectData(ref input, "WinstinctVault", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out var output))
-                return null;
-            try
-            {
-                var result = new byte[output.cbData];
-                Marshal.Copy(output.pbData, result, 0, output.cbData);
-                return result;
-            }
-            finally
-            {
-                if (output.pbData != IntPtr.Zero) LocalFree(output.pbData);
-            }
-        }
-        finally
-        {
-            handle.Free();
-        }
-    }
+    private static byte[]? Protect(byte[] plain) => Transform(plain, protect: true);
 
-    private static byte[]? Unprotect(byte[] encrypted)
+    private static byte[]? Unprotect(byte[] encrypted) => Transform(encrypted, protect: false);
+
+    private static byte[]? Transform(byte[] data, bool protect)
     {
-        var handle = GCHandle.Alloc(encrypted, GCHandleType.Pinned);
+        var handle = GCHandle.Alloc(data, GCHandleType.Pinned);
         try
         {
-            var input = new DATA_BLOB { cbData = encrypted.Length, pbData = handle.AddrOfPinnedObject() };
-            if (!CryptUnprotectData(ref input, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out var output))
-                return null;
+            var input = new DATA_BLOB { cbData = data.Length, pbData = handle.AddrOfPinnedObject() };
+            var ok = protect
+                ? CryptProtectData(ref input, "WinstinctVault", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out var output)
+                : CryptUnprotectData(ref input, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out output);
+            if (!ok) return null;
             try
             {
                 var result = new byte[output.cbData];

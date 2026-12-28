@@ -129,12 +129,7 @@ public static class CurrencyRateService
             return live;
         }
 
-        var merged = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (code, rate) in CurrencyRateSnapshot.Fallback.Rates)
-        {
-            merged[code] = rate;
-        }
-
+        var merged = new Dictionary<string, double>(CurrencyRateSnapshot.Fallback.Rates, StringComparer.OrdinalIgnoreCase);
         foreach (var (code, rate) in live.Rates)
         {
             merged[code] = rate;

@@ -15,15 +15,11 @@ public sealed class BackdropSnapshot
 
     public SKImage Blurred { get; }
     public SKImage RimSharp { get; }
-    public int PixelWidth { get; }
-    public int PixelHeight { get; }
 
-    public BackdropSnapshot(SKImage blurred, SKImage rimSharp, int pixelWidth, int pixelHeight)
+    public BackdropSnapshot(SKImage blurred, SKImage rimSharp)
     {
         Blurred = blurred;
         RimSharp = rimSharp;
-        PixelWidth = pixelWidth;
-        PixelHeight = pixelHeight;
     }
 
     public bool TryAddRef()
@@ -95,32 +91,32 @@ public sealed class BehindWindowCapture : IDisposable
         // Deep studio base + luminous diagonal light waves so glass refraction & dispersion read unmistakably.
         canvas.Clear(isDark ? new SKColor(10, 13, 21) : new SKColor(214, 226, 244));
 
-        using var bgPaint = new SKPaint
-        {
-            Shader = SKShader.CreateLinearGradient(
-                new SKPoint(0, 0),
-                new SKPoint(width, height),
-                isDark
-                    ? [new SKColor(18, 26, 46), new SKColor(12, 16, 28), new SKColor(8, 12, 22)]
-                    : [new SKColor(224, 236, 252), new SKColor(206, 222, 246), new SKColor(232, 238, 250)],
-                [0f, 0.55f, 1f],
-                SKShaderTileMode.Clamp),
-        };
+        using var bgShader = SKShader.CreateLinearGradient(
+            new SKPoint(0, 0),
+            new SKPoint(width, height),
+            isDark
+                ? [new SKColor(18, 26, 46), new SKColor(12, 16, 28), new SKColor(8, 12, 22)]
+                : [new SKColor(224, 236, 252), new SKColor(206, 222, 246), new SKColor(232, 238, 250)],
+            [0f, 0.55f, 1f],
+            SKShaderTileMode.Clamp);
+        using var bgPaint = new SKPaint { Shader = bgShader };
         canvas.DrawRect(0, 0, width, height, bgPaint);
 
+        using var waveBlur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, (float)(42 * scale));
+        using var waveShader = SKShader.CreateLinearGradient(
+            new SKPoint(0, height * 0.1f),
+            new SKPoint(width, height * 0.85f),
+            isDark
+                ? [new SKColor(112, 178, 255, 195), new SKColor(72, 134, 255, 165), new SKColor(156, 120, 255, 130)]
+                : [new SKColor(124, 178, 255, 110), new SKColor(175, 152, 255, 95), new SKColor(120, 204, 248, 100)],
+            [0f, 0.55f, 1f],
+            SKShaderTileMode.Clamp);
         using var wavePaint = new SKPaint
         {
             IsAntialias = true,
             BlendMode = isDark ? SKBlendMode.Screen : SKBlendMode.SrcOver,
-            MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, (float)(42 * scale)),
-            Shader = SKShader.CreateLinearGradient(
-                new SKPoint(0, height * 0.1f),
-                new SKPoint(width, height * 0.85f),
-                isDark
-                    ? [new SKColor(112, 178, 255, 195), new SKColor(72, 134, 255, 165), new SKColor(156, 120, 255, 130)]
-                    : [new SKColor(124, 178, 255, 110), new SKColor(175, 152, 255, 95), new SKColor(120, 204, 248, 100)],
-                [0f, 0.55f, 1f],
-                SKShaderTileMode.Clamp),
+            MaskFilter = waveBlur,
+            Shader = waveShader,
             Style = SKPaintStyle.Stroke,
             StrokeWidth = (float)(64 * scale),
             StrokeCap = SKStrokeCap.Round,
@@ -130,11 +126,12 @@ public sealed class BehindWindowCapture : IDisposable
         path.CubicTo(width * 0.30f, height * 0.44f, width * 0.58f, height * 0.78f, width * 1.08f, height * 0.54f);
         canvas.DrawPath(path, wavePaint);
 
+        using var wave2Blur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, (float)(32 * scale));
         using var wave2 = new SKPaint
         {
             IsAntialias = true,
             BlendMode = isDark ? SKBlendMode.Screen : SKBlendMode.SrcOver,
-            MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, (float)(32 * scale)),
+            MaskFilter = wave2Blur,
             Color = isDark ? new SKColor(82, 156, 255, 140) : new SKColor(100, 166, 255, 85),
             Style = SKPaintStyle.Stroke,
             StrokeWidth = (float)(40 * scale),
@@ -148,7 +145,7 @@ public sealed class BehindWindowCapture : IDisposable
         SetFromSourceImage(snapshot, scale);
     }
 
-    public void SetFromSourceImage(SKImage source, double scale)
+    private void SetFromSourceImage(SKImage source, double scale)
     {
         var w = source.Width;
         var h = source.Height;
@@ -162,7 +159,7 @@ public sealed class BehindWindowCapture : IDisposable
 
         var nextBlur = RenderFiltered(source, halfW, halfH, blurSigma);
         var nextRim = RenderFiltered(source, w, h, rimSigma);
-        SwapSnapshot(new BackdropSnapshot(nextBlur, nextRim, w, h));
+        SwapSnapshot(new BackdropSnapshot(nextBlur, nextRim));
     }
 
     public void Clear() => SwapSnapshot(null);
@@ -200,11 +197,11 @@ public sealed class BehindWindowCapture : IDisposable
         var screenDc = Win32.GetDC(IntPtr.Zero);
         if (screenDc == IntPtr.Zero) return null;
         var memDc = Win32.CreateCompatibleDC(screenDc);
-        var bmp = Win32.CreateCompatibleBitmap(screenDc, width, height);
-        var old = Win32.SelectObject(memDc, bmp);
+        var bmp = memDc != IntPtr.Zero ? Win32.CreateCompatibleBitmap(screenDc, width, height) : IntPtr.Zero;
+        var old = bmp != IntPtr.Zero ? Win32.SelectObject(memDc, bmp) : IntPtr.Zero;
         try
         {
-            if (!Win32.BitBlt(memDc, 0, 0, width, height, screenDc, x, y, Win32.SRCCOPY)) return null;
+            if (bmp == IntPtr.Zero || !Win32.BitBlt(memDc, 0, 0, width, height, screenDc, x, y, Win32.SRCCOPY)) return null;
 
             var header = new Win32.BITMAPINFOHEADER
             {
@@ -233,9 +230,9 @@ public sealed class BehindWindowCapture : IDisposable
         }
         finally
         {
-            Win32.SelectObject(memDc, old);
-            Win32.DeleteObject(bmp);
-            Win32.DeleteDC(memDc);
+            if (old != IntPtr.Zero) Win32.SelectObject(memDc, old);
+            if (bmp != IntPtr.Zero) Win32.DeleteObject(bmp);
+            if (memDc != IntPtr.Zero) Win32.DeleteDC(memDc);
             Win32.ReleaseDC(IntPtr.Zero, screenDc);
         }
     }

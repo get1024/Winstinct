@@ -24,9 +24,7 @@ namespace Winstinct.Features.Extensions;
 /// </summary>
 public sealed class ExtensionViewScreen : IPaletteScreen
 {
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
     private static readonly FontFamily EmojiFont = new("Segoe UI Emoji, Segoe UI Symbol, Segoe UI");
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
 
     private static readonly IconTint[] ItemTints =
     [
@@ -76,12 +74,9 @@ public sealed class ExtensionViewScreen : IPaletteScreen
                 ? L.T($"Filter {_tree!.Title}…", $"筛选 {_tree!.Title}…")
                 : L.T($"Search {_command.Title}…", $"搜索 {_command.Title}…");
 
-    public bool IsRoot => false;
 
     public bool UsesSplitPane =>
         _tree is { Kind: ExtViewKind.List } && HasDetailMarkdown(_tree) && _error is null;
-
-    public bool ClickSelects => UsesSplitPane;
 
     public bool ShowSearchBox =>
         _tree is null or { Kind: ExtViewKind.List or ExtViewKind.Grid };
@@ -166,16 +161,7 @@ public sealed class ExtensionViewScreen : IPaletteScreen
 
         if (row is CustomRow { Tag: ExtListItem item })
         {
-            var primary = ResolvePrimaryAction(item);
-            if (primary is not null)
-            {
-                InvokeExtensionAction(primary, item.Id, formValues: null);
-            }
-            else
-            {
-                FileEffects.CopyText(item.Title);
-                _host.ShowNotice(L.Copied);
-            }
+            ActivateListItem(item);
         }
     }
 
@@ -186,22 +172,8 @@ public sealed class ExtensionViewScreen : IPaletteScreen
         if (row is CustomRow { Tag: ExtListItem item })
         {
             var allActions = CombineActions(item.Actions, _tree?.Actions);
-            for (var i = 0; i < allActions.Count; i++)
-            {
-                var action = allActions[i];
-                var captured = action;
-                menu.Add(new MenuItem(
-                    captured.Title,
-                    NormalizeMenuGlyph(captured.Glyph),
-                    () => InvokeExtensionAction(captured, item.Id, formValues: null))
-                {
-                    Shortcut = i == 0
-                        ? new Chord(VirtualKey.Enter)
-                        : ParseShortcut(captured.Shortcut),
-                    IsDestructive = captured.IsDestructive,
-                    StartsSection = i > 0 && captured.IsDestructive,
-                });
-            }
+            AppendExtensionActions(menu, allActions, new Chord(VirtualKey.Enter),
+                action => InvokeExtensionAction(action, item.Id, formValues: null));
 
             var detailMd = item.DetailMarkdown ?? _tree?.DetailMarkdown;
             if (!string.IsNullOrWhiteSpace(detailMd))
@@ -239,13 +211,8 @@ public sealed class ExtensionViewScreen : IPaletteScreen
         {
             case ExtViewKind.Form:
             {
-                var action = _tree.Actions.FirstOrDefault();
-                var actionId = action?.Id ?? "submit";
-                var values = CollectFormValues();
-                InvokeExtensionAction(
-                    action ?? new ExtAction(actionId, L.T("Submit", "提交"), "\uE73E", null),
-                    itemId: null,
-                    formValues: values);
+                var action = GetFormActions(_tree)[0];
+                InvokeExtensionAction(action, itemId: null, formValues: CollectFormValues());
                 break;
             }
 
@@ -266,18 +233,7 @@ public sealed class ExtensionViewScreen : IPaletteScreen
 
             case ExtViewKind.Grid:
             {
-                var item = SelectedGridItem;
-                if (item is null) return;
-                var action = ResolvePrimaryAction(item);
-                if (action is not null)
-                {
-                    InvokeExtensionAction(action, item.Id, formValues: null);
-                }
-                else
-                {
-                    FileEffects.CopyText(item.Title);
-                    _host.ShowNotice(L.Copied);
-                }
+                if (SelectedGridItem is { } item) ActivateListItem(item);
                 break;
             }
         }
@@ -291,55 +247,18 @@ public sealed class ExtensionViewScreen : IPaletteScreen
         if (_tree.Kind == ExtViewKind.Grid && SelectedGridItem is { } gridItem)
         {
             var combined = CombineActions(gridItem.Actions, _tree.Actions);
-            for (var i = 0; i < combined.Count; i++)
-            {
-                var captured = combined[i];
-                menu.Add(new MenuItem(
-                    captured.Title,
-                    NormalizeMenuGlyph(captured.Glyph),
-                    () => InvokeExtensionAction(captured, gridItem.Id, formValues: null))
-                {
-                    Shortcut = i == 0 ? new Chord(VirtualKey.Enter) : ParseShortcut(captured.Shortcut),
-                    IsDestructive = captured.IsDestructive,
-                    StartsSection = i > 0 && captured.IsDestructive,
-                });
-            }
+            AppendExtensionActions(menu, combined, new Chord(VirtualKey.Enter),
+                action => InvokeExtensionAction(action, gridItem.Id, formValues: null));
         }
         else if (_tree.Kind == ExtViewKind.Form)
         {
-            var actions = _tree.Actions.Count > 0
-                ? _tree.Actions
-                : [new ExtAction("submit", L.T("Submit", "提交"), "\uE73E", null)];
-
-            for (var i = 0; i < actions.Count; i++)
-            {
-                var captured = actions[i];
-                menu.Add(new MenuItem(
-                    captured.Title,
-                    NormalizeMenuGlyph(captured.Glyph),
-                    () => InvokeExtensionAction(captured, itemId: null, formValues: CollectFormValues()))
-                {
-                    Shortcut = i == 0 ? new Chord(VirtualKey.Enter, Control: true) : ParseShortcut(captured.Shortcut),
-                    IsDestructive = captured.IsDestructive,
-                    StartsSection = i > 0 && captured.IsDestructive,
-                });
-            }
+            AppendExtensionActions(menu, GetFormActions(_tree), new Chord(VirtualKey.Enter, Control: true),
+                action => InvokeExtensionAction(action, itemId: null, formValues: CollectFormValues()));
         }
         else if (_tree.Kind == ExtViewKind.Detail)
         {
-            for (var i = 0; i < _tree.Actions.Count; i++)
-            {
-                var captured = _tree.Actions[i];
-                menu.Add(new MenuItem(
-                    captured.Title,
-                    NormalizeMenuGlyph(captured.Glyph),
-                    () => InvokeExtensionAction(captured, itemId: null, formValues: null))
-                {
-                    Shortcut = i == 0 ? new Chord(VirtualKey.Enter) : ParseShortcut(captured.Shortcut),
-                    IsDestructive = captured.IsDestructive,
-                    StartsSection = i > 0 && captured.IsDestructive,
-                });
-            }
+            AppendExtensionActions(menu, _tree.Actions, new Chord(VirtualKey.Enter),
+                action => InvokeExtensionAction(action, itemId: null, formValues: null));
 
             if (!string.IsNullOrWhiteSpace(_tree.DetailMarkdown))
             {
@@ -372,7 +291,7 @@ public sealed class ExtensionViewScreen : IPaletteScreen
         var markdown = item?.DetailMarkdown ?? _tree.DetailMarkdown;
         if (string.IsNullOrWhiteSpace(markdown) && item is null)
         {
-            return null;
+            return PreviewUi.BuildEmptyPreview(L.T("Select an item to preview details", "选择列表项以预览详情"), theme);
         }
 
         var stack = new StackPanel { Spacing = 12 };
@@ -405,7 +324,12 @@ public sealed class ExtensionViewScreen : IPaletteScreen
                 }
                 if (!string.IsNullOrWhiteSpace(item.Accessory))
                 {
-                    metaRow.Children.Add(MakePill(item.Accessory, theme));
+                    metaRow.Children.Add(PreviewUi.MakePill(
+                        item.Accessory,
+                        theme,
+                        cornerRadius: 7,
+                        background: theme.ControlSurface,
+                        borderBrush: theme.CardStroke));
                 }
                 header.Children.Add(metaRow);
             }
@@ -426,14 +350,7 @@ public sealed class ExtensionViewScreen : IPaletteScreen
             });
         }
 
-        return new ScrollViewer
-        {
-            Focusable = false,
-            Padding = new Thickness(16, 10, 16, 14),
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            Content = stack,
-        };
+        return MakeScrollViewer(stack, new Thickness(16, 10, 16, 14));
     }
 
     public bool HandleKeyDown(KeyEventArgs e)
@@ -491,6 +408,7 @@ public sealed class ExtensionViewScreen : IPaletteScreen
     public void Deactivate()
     {
         _initialized = false;
+        _actionBusy = false;
         CancelPendingWork();
         DisposeProcessHost();
     }
@@ -508,16 +426,8 @@ public sealed class ExtensionViewScreen : IPaletteScreen
         _processHost = host;
     }
 
-    private void OnPermissionDenied(string method, ExtensionPermission required)
-    {
-        Dispatcher.UIThread.Post(() =>
-        {
-            _host.ShowNotice(
-                L.T($"Blocked {method}: grant '{required}' permission in Extensions",
-                    $"已拦截 {method}：请在插件管理中授予“{required}”权限"),
-                isError: true);
-        });
-    }
+    private void OnPermissionDenied(string method, ExtensionPermission required) =>
+        ExtensionsFeature.NotifyPermissionDenied(_host, method, required);
 
     private void RefreshView()
     {
@@ -528,8 +438,7 @@ public sealed class ExtensionViewScreen : IPaletteScreen
 
     private void ScheduleDebouncedRender(string query)
     {
-        try { _queryDebounceCts?.Cancel(); } catch { }
-        try { _queryDebounceCts?.Dispose(); } catch { }
+        CancelAndDispose(ref _queryDebounceCts);
 
         var debounceCts = new CancellationTokenSource();
         _queryDebounceCts = debounceCts;
@@ -603,6 +512,7 @@ public sealed class ExtensionViewScreen : IPaletteScreen
         EnsureProcessHost();
         var processHost = _processHost!;
         var token = _screenCts!.Token;
+        var currentQuery = _query;
         _actionBusy = true;
 
         _ = Task.Run(async () =>
@@ -614,7 +524,7 @@ public sealed class ExtensionViewScreen : IPaletteScreen
                     action.Id,
                     itemId: itemId,
                     formValues: formValues,
-                    query: _query,
+                    query: currentQuery,
                     ct: token).ConfigureAwait(false);
 
                 if (token.IsCancellationRequested) return;
@@ -748,7 +658,7 @@ public sealed class ExtensionViewScreen : IPaletteScreen
                 Subtitle: item.Subtitle,
                 Trailing: item.Accessory,
                 Glyph: ResolveRowGlyph(item.Glyph),
-                Tint: ItemTints[Math.Abs(StringComparer.Ordinal.GetHashCode(item.Id)) % ItemTints.Length],
+                Tint: ItemTints[(int)((uint)StringComparer.Ordinal.GetHashCode(item.Id) % (uint)ItemTints.Length)],
                 Tag: item));
         }
 
@@ -835,14 +745,7 @@ public sealed class ExtensionViewScreen : IPaletteScreen
             Child = NoteMarkdownRenderer.Build(md, theme, compact: false),
         });
 
-        return new ScrollViewer
-        {
-            Focusable = false,
-            Padding = new Thickness(20, 8, 20, 14),
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            Content = stack,
-        };
+        return MakeScrollViewer(stack, new Thickness(20, 8, 20, 14));
     }
 
     private Control BuildFormBody(ExtViewTree tree, PaletteTheme theme)
@@ -1010,9 +913,7 @@ public sealed class ExtensionViewScreen : IPaletteScreen
             Margin = new Thickness(0, 4, 0, 0),
         };
 
-        var actions = tree.Actions.Count > 0
-            ? tree.Actions
-            : [new ExtAction("submit", L.T("Submit", "提交"), "\uE73E", null)];
+        var actions = GetFormActions(tree);
 
         for (var i = actions.Count - 1; i >= 0; i--)
         {
@@ -1025,14 +926,7 @@ public sealed class ExtensionViewScreen : IPaletteScreen
         }
         form.Children.Add(footer);
 
-        return new ScrollViewer
-        {
-            Focusable = false,
-            Padding = new Thickness(22, 8, 22, 16),
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            Content = form,
-        };
+        return MakeScrollViewer(form, new Thickness(22, 8, 22, 16));
     }
 
     private Control BuildGridBody(ExtViewTree tree, PaletteTheme theme, bool preserveSelection)
@@ -1179,14 +1073,7 @@ public sealed class ExtensionViewScreen : IPaletteScreen
                 _gridTileBorders.Add(card);
             }
 
-            root.Children.Add(new ScrollViewer
-            {
-                Focusable = false,
-                Padding = new Thickness(16, 6, 16, 10),
-                HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-                VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-                Content = grid,
-            });
+            root.Children.Add(MakeScrollViewer(grid, new Thickness(16, 6, 16, 10)));
         }
 
         // Bottom detail strip
@@ -1370,20 +1257,53 @@ public sealed class ExtensionViewScreen : IPaletteScreen
         return key is { } vk ? new Chord(vk, Control: ctrl, Shift: shift, Alt: alt) : null;
     }
 
-    private static Border MakePill(string text, PaletteTheme theme) => new()
+    private void ActivateListItem(ExtListItem item)
     {
-        Background = theme.ControlSurface,
-        BorderBrush = theme.CardStroke,
-        BorderThickness = new Thickness(1),
-        CornerRadius = new CornerRadius(7),
-        Padding = new Thickness(7, 2),
-        Child = new TextBlock
+        var primary = ResolvePrimaryAction(item);
+        if (primary is not null)
         {
-            Text = text,
-            FontSize = 11,
-            FontWeight = FontWeight.Medium,
-            Foreground = theme.TextSecondary,
-        },
+            InvokeExtensionAction(primary, item.Id, formValues: null);
+        }
+        else
+        {
+            FileEffects.CopyText(item.Title);
+            _host.ShowNotice(L.Copied);
+        }
+    }
+
+    private static void AppendExtensionActions(
+        List<MenuItem> menu,
+        IReadOnlyList<ExtAction> actions,
+        Chord primaryShortcut,
+        Action<ExtAction> onInvoke)
+    {
+        for (var i = 0; i < actions.Count; i++)
+        {
+            var captured = actions[i];
+            menu.Add(new MenuItem(
+                captured.Title,
+                NormalizeMenuGlyph(captured.Glyph),
+                () => onInvoke(captured))
+            {
+                Shortcut = i == 0 ? primaryShortcut : ParseShortcut(captured.Shortcut),
+                IsDestructive = captured.IsDestructive,
+                StartsSection = i > 0 && captured.IsDestructive,
+            });
+        }
+    }
+
+    private static IReadOnlyList<ExtAction> GetFormActions(ExtViewTree tree) =>
+        tree.Actions.Count > 0
+            ? tree.Actions
+            : [new ExtAction("submit", L.T("Submit", "提交"), "\uE73E", null)];
+
+    private static ScrollViewer MakeScrollViewer(Control content, Thickness padding) => new()
+    {
+        Focusable = false,
+        Padding = padding,
+        HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+        VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+        Content = content,
     };
 
     private static Button MakeActionButton(string label, bool isPrimary, PaletteTheme theme, Action onClick)
@@ -1397,32 +1317,13 @@ public sealed class ExtensionViewScreen : IPaletteScreen
             VerticalAlignment = VerticalAlignment.Center,
         };
 
-        IBrush bg;
-        IBrush border;
-        if (isPrimary)
-        {
-            var (top, bottom) = PaletteTheme.TileFill(IconTint.Blue);
-            bg = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-                GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-            };
-            border = theme.SelectionStroke;
-        }
-        else
-        {
-            bg = theme.ControlSurface;
-            border = theme.CardStroke;
-        }
-
         var btn = new Button
         {
             Height = 30,
             Padding = new Thickness(13, 0),
             CornerRadius = new CornerRadius(9),
-            Background = bg,
-            BorderBrush = border,
+            Background = isPrimary ? PaletteTheme.TileBrush(IconTint.Blue) : theme.ControlSurface,
+            BorderBrush = isPrimary ? theme.SelectionStroke : theme.CardStroke,
             BorderThickness = new Thickness(1),
             Cursor = new Cursor(StandardCursorType.Hand),
             Content = text,
@@ -1433,13 +1334,17 @@ public sealed class ExtensionViewScreen : IPaletteScreen
 
     private void CancelPendingWork()
     {
-        try { _queryDebounceCts?.Cancel(); } catch { }
-        try { _queryDebounceCts?.Dispose(); } catch { }
-        _queryDebounceCts = null;
+        CancelAndDispose(ref _queryDebounceCts);
+        CancelAndDispose(ref _screenCts);
+    }
 
-        try { _screenCts?.Cancel(); } catch { }
-        try { _screenCts?.Dispose(); } catch { }
-        _screenCts = null;
+    private static void CancelAndDispose(ref CancellationTokenSource? cts)
+    {
+        var current = cts;
+        cts = null;
+        if (current is null) return;
+        try { current.Cancel(); } catch { }
+        try { current.Dispose(); } catch { }
     }
 
     private void DisposeProcessHost()

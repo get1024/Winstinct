@@ -1,7 +1,7 @@
-using System.Text.Encodings.Web;
 using System.Text.Json;
 using Avalonia.Controls;
 using Avalonia.Threading;
+using Winstinct.Core;
 using Winstinct.Core.Launcher;
 using Winstinct.Core.Support;
 using Winstinct.Services;
@@ -15,13 +15,6 @@ namespace Winstinct.Features.Support;
 public static class SupportFeature
 {
     private static readonly Lock StateGate = new();
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-    };
 
     private static SupportWindow? _window;
 
@@ -33,7 +26,14 @@ public static class SupportFeature
 
         RecordLaunchSafe();
         core.OpenSupportWindow = () => Dispatcher.UIThread.Post(() => ShowOrFocus(core));
-        core.RegisterDisposable(new SupportWindowCleanup());
+        core.RegisterDisposable(() =>
+        {
+            if (_window is { IsOpen: true } win)
+            {
+                Dispatcher.UIThread.Post(() => win.Close());
+            }
+            _window = null;
+        });
     }
 
     public static SupportWindow ShowOrFocus(AppCore core)
@@ -44,15 +44,12 @@ public static class SupportFeature
         {
             _window = new SupportWindow(core);
             _window.Closed += (_, _) => _window = null;
-            _window.Show();
-            _window.Activate();
-            return _window;
         }
-
-        if (_window.WindowState == WindowState.Minimized)
+        else if (_window.WindowState == WindowState.Minimized)
         {
             _window.WindowState = WindowState.Normal;
         }
+
         _window.Show();
         _window.Activate();
         return _window;
@@ -74,15 +71,6 @@ public static class SupportFeature
         lock (StateGate)
         {
             var next = SupportReminderSchedule.MarkSupported(LoadStateLocked());
-            SaveStateLocked(next);
-        }
-    }
-
-    internal static void MarkDismissed()
-    {
-        lock (StateGate)
-        {
-            var next = SupportReminderSchedule.MarkDismissed(LoadStateLocked());
             SaveStateLocked(next);
         }
     }
@@ -111,7 +99,7 @@ public static class SupportFeature
         {
             if (File.Exists(StatePath))
             {
-                var parsed = JsonSerializer.Deserialize<SupportReminderState>(File.ReadAllText(StatePath), JsonOptions);
+                var parsed = JsonSerializer.Deserialize<SupportReminderState>(File.ReadAllText(StatePath), CoreJsonOptions.Indented);
                 if (parsed is not null) return parsed;
             }
         }
@@ -127,23 +115,11 @@ public static class SupportFeature
     {
         try
         {
-            AtomicFile.WriteAllText(StatePath, JsonSerializer.Serialize(state, JsonOptions));
+            AtomicFile.WriteAllText(StatePath, JsonSerializer.Serialize(state, CoreJsonOptions.Indented));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Log.Write($"support state save failed: {ex.Message}");
-        }
-    }
-
-    private sealed class SupportWindowCleanup : IDisposable
-    {
-        public void Dispose()
-        {
-            if (_window is { IsOpen: true } win)
-            {
-                Dispatcher.UIThread.Post(() => win.Close());
-            }
-            _window = null;
         }
     }
 }

@@ -23,24 +23,14 @@ namespace Winstinct.Features.Emoji;
 /// </summary>
 public sealed class EmojiScreen : IPaletteScreen
 {
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
     private static readonly FontFamily EmojiFont = new("Segoe UI Emoji, Segoe UI Symbol, Segoe UI");
     private static readonly FontFamily SymbolFont = new("Segoe UI Symbol, Segoe UI, Segoe UI Emoji");
 
     private static readonly EmojiCategory[] AllCategories = Enum.GetValues<EmojiCategory>();
 
-    private static readonly EmojiCategory[] BrowsableCategories =
-    [
-        EmojiCategory.Smileys,
-        EmojiCategory.People,
-        EmojiCategory.AnimalsNature,
-        EmojiCategory.FoodDrink,
-        EmojiCategory.TravelPlaces,
-        EmojiCategory.Activities,
-        EmojiCategory.Objects,
-        EmojiCategory.Symbols,
-        EmojiCategory.Flags,
-    ];
+    private static readonly EmojiCategory[] BrowsableCategories = AllCategories
+        .Where(c => c is not (EmojiCategory.All or EmojiCategory.FrequentlyUsed))
+        .ToArray();
 
     private static readonly (EmojiSkinTone Tone, string PreviewGlyph)[] SkinToneOptions =
     [
@@ -98,8 +88,6 @@ public sealed class EmojiScreen : IPaletteScreen
     private int _desiredCol;
 
     public string Placeholder => L.SearchEmojiPlaceholder;
-    public bool IsRoot { get; init; }
-    public bool ShowSearchBox => true;
     public IReadOnlyList<Row> Rows => [];
     public Control CustomBody => _root;
     public string? FilterButtonTitle => CategoryTitle(_category);
@@ -224,7 +212,7 @@ public sealed class EmojiScreen : IPaletteScreen
         _emptyGlyph = new TextBlock
         {
             Text = "\uE76E",
-            FontFamily = GlyphFont,
+            FontFamily = PaletteTheme.GlyphFont,
             FontSize = 28,
             HorizontalAlignment = HorizontalAlignment.Center,
         };
@@ -272,20 +260,26 @@ public sealed class EmojiScreen : IPaletteScreen
         };
         detailGrid.Children.Add(_detailGlyphCard);
 
-        var nameLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        var nameLine = new Grid { ColumnSpacing = 7 };
+        nameLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        nameLine.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _detailPrimaryName = new TextBlock
         {
             FontSize = 13,
             FontWeight = FontWeight.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1,
         };
         _detailSecondaryName = new TextBlock
         {
             FontSize = 12.5,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1,
         };
+        Grid.SetColumn(_detailPrimaryName, 0);
+        Grid.SetColumn(_detailSecondaryName, 1);
         nameLine.Children.Add(_detailPrimaryName);
         nameLine.Children.Add(_detailSecondaryName);
 
@@ -320,7 +314,7 @@ public sealed class EmojiScreen : IPaletteScreen
         _detailPinGlyph = new TextBlock
         {
             Text = "\uE718",
-            FontFamily = GlyphFont,
+            FontFamily = PaletteTheme.GlyphFont,
             FontSize = 11.5,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -338,6 +332,8 @@ public sealed class EmojiScreen : IPaletteScreen
             BorderThickness = new Thickness(1),
             Focusable = false,
             Cursor = new Cursor(StandardCursorType.Hand),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
             Content = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -387,7 +383,7 @@ public sealed class EmojiScreen : IPaletteScreen
         _columns = nextColumns;
         _skinTone = nextSkinTone;
 
-        if (queryChanged || columnsChanged || usageChanged || !_hasBuiltOnce)
+        if (queryChanged || columnsChanged || usageChanged)
         {
             _hasBuiltOnce = true;
             RebuildGrid(preserveSelection: !queryChanged, resetScroll: queryChanged);
@@ -499,7 +495,6 @@ public sealed class EmojiScreen : IPaletteScreen
         _theme = theme;
         ApplyTheme(theme);
         RebindVisibleRows();
-        UpdateDetailStrip();
     }
 
     public void Deactivate() { }
@@ -902,9 +897,10 @@ public sealed class EmojiScreen : IPaletteScreen
         if (SelectedEntry is not { } entry) return;
         var isNowPinned = _core.EmojiUsage.TogglePin(entry.Glyph);
         RebuildGrid(preserveSelection: true, resetScroll: false);
+        var rendered = entry.WithSkinTone(_skinTone);
         _host.ShowNotice(isNowPinned
-            ? L.T($"Pinned {entry.WithSkinTone(_skinTone)}", $"已固定 {entry.WithSkinTone(_skinTone)}")
-            : L.T($"Unpinned {entry.WithSkinTone(_skinTone)}", $"已取消固定 {entry.WithSkinTone(_skinTone)}"));
+            ? L.T($"Pinned {rendered}", $"已固定 {rendered}")
+            : L.T($"Unpinned {rendered}", $"已取消固定 {rendered}"));
     }
 
     private void SetSkinTone(EmojiSkinTone tone)
@@ -1030,17 +1026,10 @@ public sealed class EmojiScreen : IPaletteScreen
         sb.Append(':');
 
         var added = 0;
-        foreach (var kw in entry.Keywords.Take(4))
+        foreach (var kw in entry.Keywords.Take(4).Concat(entry.ChineseKeywords.Take(3)))
         {
             sb.Append(added == 0 ? "  ·  " : ", ");
             sb.Append(kw);
-            added++;
-        }
-
-        foreach (var zhKw in entry.ChineseKeywords.Take(3))
-        {
-            sb.Append(added == 0 ? "  ·  " : ", ");
-            sb.Append(zhKw);
             added++;
         }
 

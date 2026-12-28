@@ -163,15 +163,11 @@ public static class WindowCommandCatalog
         var keywords = enKw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var zhKeywords = zhKw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-        var allKeywords = new List<string>(keywords.Length + zhKeywords.Length + 2) { zhName, slug };
-        allKeywords.AddRange(keywords);
-        allKeywords.AddRange(zhKeywords);
-
         var profile = EntryNaming.Profile(new EntryNaming.Sources(name)
         {
             AlternateTitles = [zhName],
             Subtitle = zhName,
-            Keywords = allKeywords,
+            Keywords = [slug, .. keywords, .. zhKeywords],
         });
 
         return new WindowCommandInfo(id, slug, name, zhName, category, glyph, keywords, zhKeywords, profile);
@@ -395,14 +391,9 @@ public static class WindowShortcutPresets
         };
 
     public static IReadOnlyDictionary<WindowCommandId, string> GetPreset(WindowShortcutPreset preset) =>
-        preset switch
-        {
-            WindowShortcutPreset.FancyZones => FancyZones,
-            WindowShortcutPreset.Rectangle => Rectangle,
-            WindowShortcutPreset.Magnet => Magnet,
-            WindowShortcutPreset.Spectacle => Spectacle,
-            _ => throw new ArgumentOutOfRangeException(nameof(preset), preset, null),
-        };
+        All.TryGetValue(preset, out var map)
+            ? map
+            : throw new ArgumentOutOfRangeException(nameof(preset), preset, null);
 
     /// <summary>Returns a preset keyed by canonical command entry ID (<c>window:&lt;slug&gt;</c>).</summary>
     public static IReadOnlyDictionary<string, string> GetPresetByEntryId(WindowShortcutPreset preset) =>

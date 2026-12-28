@@ -21,7 +21,8 @@ namespace Winstinct.Features.SystemActions;
 /// </summary>
 public sealed class SystemActionConfirmScreen : IPaletteScreen
 {
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+    private static readonly IBrush ConfirmCapFill = new SolidColorBrush(Color.FromArgb(52, 255, 255, 255));
+    private static readonly IBrush ConfirmCapBorder = new SolidColorBrush(Color.FromArgb(185, 255, 255, 255));
 
     private readonly IPaletteHost _host;
     private readonly SystemActionInfo _action;
@@ -39,14 +40,12 @@ public sealed class SystemActionConfirmScreen : IPaletteScreen
     private readonly TextBlock _cancelLabel;
     private readonly KeyCaps _cancelCaps;
     private readonly Button _confirmButton;
-    private readonly TextBlock _confirmLabel;
     private readonly KeyCaps _confirmCaps;
 
     private bool _initialized;
     private bool _completed;
 
     public string Placeholder => "";
-    public bool IsRoot => false;
     public bool ShowSearchBox => false;
     public IReadOnlyList<Row> Rows => [];
     public Control CustomBody => _root;
@@ -76,25 +75,15 @@ public sealed class SystemActionConfirmScreen : IPaletteScreen
             Width = 50,
             Height = 50,
             CornerRadius = new CornerRadius(14),
+            Background = PaletteTheme.TileBrush(IconTint.Red),
             Child = new TextBlock
             {
                 Text = action.Glyph,
-                FontFamily = GlyphFont,
+                FontFamily = PaletteTheme.GlyphFont,
                 FontSize = 23,
                 Foreground = Brushes.White,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
-            },
-        };
-        var (redTop, redBottom) = PaletteTheme.TileFill(IconTint.Red);
-        iconTile.Background = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-            GradientStops =
-            {
-                new GradientStop { Color = redTop, Offset = 0 },
-                new GradientStop { Color = redBottom, Offset = 1 },
             },
         };
 
@@ -144,68 +133,24 @@ public sealed class SystemActionConfirmScreen : IPaletteScreen
             Child = _hintText,
         };
 
-        _cancelLabel = new TextBlock
-        {
-            Text = L.Cancel,
-            FontSize = 13,
-            FontWeight = FontWeight.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        _cancelCaps = new KeyCaps { Filled = false };
-        var cancelRow = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 7,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        cancelRow.Children.Add(_cancelLabel);
-        cancelRow.Children.Add(_cancelCaps);
+        _cancelButton = CreateActionButton(
+            L.Cancel,
+            minWidth: 112,
+            leftPadding: 14,
+            labelForeground: null,
+            Cancel,
+            out _cancelLabel,
+            out _cancelCaps);
 
-        _cancelButton = new Button
-        {
-            Height = 36,
-            MinWidth = 112,
-            Padding = new Thickness(14, 0, 10, 0),
-            CornerRadius = new CornerRadius(10),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Content = cancelRow,
-        };
-        _cancelButton.Click += (_, _) => Cancel();
-
-        _confirmLabel = new TextBlock
-        {
-            Text = displayName,
-            FontSize = 13,
-            FontWeight = FontWeight.SemiBold,
-            Foreground = Brushes.White,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        _confirmCaps = new KeyCaps { Filled = false };
-        var confirmRow = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 7,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        confirmRow.Children.Add(_confirmLabel);
-        confirmRow.Children.Add(_confirmCaps);
-
-        _confirmButton = new Button
-        {
-            Height = 36,
-            MinWidth = 138,
-            Padding = new Thickness(16, 0, 10, 0),
-            CornerRadius = new CornerRadius(10),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Content = confirmRow,
-        };
-        _confirmButton.Click += (_, _) => Confirm();
+        _confirmButton = CreateActionButton(
+            displayName,
+            minWidth: 138,
+            leftPadding: 16,
+            labelForeground: Brushes.White,
+            Confirm,
+            out _,
+            out _confirmCaps);
+        _confirmButton.Background = PaletteTheme.TileBrush(IconTint.Red);
 
         var actionsRow = new StackPanel
         {
@@ -358,19 +303,63 @@ public sealed class SystemActionConfirmScreen : IPaletteScreen
         _cancelButton.BorderBrush = theme.CardStroke;
         _cancelCaps.Bind(["Esc"], theme);
 
-        var (redTop, redBottom) = PaletteTheme.TileFill(IconTint.Red);
-        _confirmButton.Background = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-            GradientStops =
-            {
-                new GradientStop { Color = redTop, Offset = 0 },
-                new GradientStop { Color = redBottom, Offset = 1 },
-            },
-        };
         _confirmButton.BorderBrush = theme.SelectionStroke;
         _confirmCaps.Bind(["↵"], PaletteTheme.Dark);
+        foreach (var child in _confirmCaps.Children)
+        {
+            if (child is Border capBorder)
+            {
+                capBorder.Background = ConfirmCapFill;
+                capBorder.BorderBrush = ConfirmCapBorder;
+                if (capBorder.Child is TextBlock capText)
+                {
+                    capText.Foreground = Brushes.White;
+                }
+            }
+        }
+    }
+
+    private static Button CreateActionButton(
+        string text,
+        double minWidth,
+        double leftPadding,
+        IBrush? labelForeground,
+        Action onClick,
+        out TextBlock label,
+        out KeyCaps caps)
+    {
+        label = new TextBlock
+        {
+            Text = text,
+            FontSize = 13,
+            FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        if (labelForeground is not null) label.Foreground = labelForeground;
+
+        caps = new KeyCaps { Filled = false };
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 7,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { label, caps },
+        };
+
+        var button = new Button
+        {
+            Height = 36,
+            MinWidth = minWidth,
+            Padding = new Thickness(leftPadding, 0, 10, 0),
+            CornerRadius = new CornerRadius(10),
+            BorderThickness = new Thickness(1),
+            Cursor = new Cursor(StandardCursorType.Hand),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Content = row,
+        };
+        button.Click += (_, _) => onClick();
+        return button;
     }
 
     private static string DescribeImpact(SystemActionId id) => id switch

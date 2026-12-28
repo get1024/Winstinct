@@ -14,6 +14,12 @@ namespace Winstinct.Features.Settings;
 /// </summary>
 public sealed class ShortcutRecorder : Border
 {
+    private static readonly IBrush AccentBgDark = new SolidColorBrush(Color.FromArgb(46, 77, 163, 255));
+    private static readonly IBrush AccentBgLight = new SolidColorBrush(Color.FromArgb(34, 26, 111, 235));
+    private static readonly IBrush WarnBorderBrush = new SolidColorBrush(Color.FromArgb(255, 255, 92, 82));
+    private static readonly IBrush WarnBgDark = new SolidColorBrush(Color.FromArgb(44, 255, 69, 58));
+    private static readonly IBrush WarnBgLight = new SolidColorBrush(Color.FromArgb(28, 255, 69, 58));
+
     private readonly StackPanel _content = new()
     {
         Orientation = Orientation.Horizontal,
@@ -26,6 +32,7 @@ public sealed class ShortcutRecorder : Border
     {
         FontSize = 12,
         VerticalAlignment = VerticalAlignment.Center,
+        TextTrimming = TextTrimming.CharacterEllipsis,
     };
 
     private readonly Button _clearButton = new()
@@ -43,7 +50,7 @@ public sealed class ShortcutRecorder : Border
         Cursor = new Cursor(StandardCursorType.Hand),
     };
 
-    private PaletteTheme _theme;
+    private readonly PaletteTheme _theme;
     private string? _shortcut;
     private bool _recording;
     private string? _conflictMessage;
@@ -51,17 +58,6 @@ public sealed class ShortcutRecorder : Border
     public bool AllowClear { get; set; } = true;
     public Func<string, string?>? ConflictChecker { get; set; }
     public event Action<string?>? ShortcutChanged;
-
-    public string? Shortcut
-    {
-        get => _shortcut;
-        set
-        {
-            _shortcut = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-            _conflictMessage = null;
-            RefreshVisual();
-        }
-    }
 
     public ShortcutRecorder(PaletteTheme theme, string? initialShortcut = null, bool allowClear = true)
     {
@@ -117,12 +113,6 @@ public sealed class ShortcutRecorder : Border
         RefreshVisual();
     }
 
-    public void ApplyTheme(PaletteTheme theme)
-    {
-        _theme = theme;
-        RefreshVisual();
-    }
-
     private void BeginRecording()
     {
         _recording = true;
@@ -147,7 +137,7 @@ public sealed class ShortcutRecorder : Border
             return;
         }
 
-        if ((key == Key.Back || key == Key.Delete) && mods == KeyModifiers.None)
+        if (key is Key.Back or Key.Delete && mods == KeyModifiers.None)
         {
             if (AllowClear)
             {
@@ -163,11 +153,8 @@ public sealed class ShortcutRecorder : Border
         var keyToken = FormatKeyToken(key);
         if (keyToken is null) return;
 
-        var isFunctionKey = key >= Key.F1 && key <= Key.F24;
-        var hasModifier = mods.HasFlag(KeyModifiers.Control)
-            || mods.HasFlag(KeyModifiers.Alt)
-            || mods.HasFlag(KeyModifiers.Shift)
-            || mods.HasFlag(KeyModifiers.Meta);
+        var isFunctionKey = key is >= Key.F1 and <= Key.F24;
+        var hasModifier = (mods & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Shift | KeyModifiers.Meta)) != 0;
 
         if (!hasModifier && !isFunctionKey)
         {
@@ -210,25 +197,16 @@ public sealed class ShortcutRecorder : Border
 
     private void RefreshVisual()
     {
-        var accent = new SolidColorBrush(Color.FromArgb(255, 77, 163, 255));
-        var accentBg = new SolidColorBrush(_theme.IsDark
-            ? Color.FromArgb(46, 77, 163, 255)
-            : Color.FromArgb(34, 26, 111, 235));
-        var warnBorder = new SolidColorBrush(Color.FromArgb(255, 255, 92, 82));
-        var warnBg = new SolidColorBrush(_theme.IsDark
-            ? Color.FromArgb(44, 255, 69, 58)
-            : Color.FromArgb(28, 255, 69, 58));
-
         if (_conflictMessage is not null)
         {
-            Background = warnBg;
-            BorderBrush = warnBorder;
+            Background = _theme.IsDark ? WarnBgDark : WarnBgLight;
+            BorderBrush = WarnBorderBrush;
             ToolTip.SetTip(this, _conflictMessage);
         }
         else if (_recording)
         {
-            Background = accentBg;
-            BorderBrush = accent;
+            Background = _theme.IsDark ? AccentBgDark : AccentBgLight;
+            BorderBrush = _theme.Accent;
             ToolTip.SetTip(this, L.T("Press a shortcut (Esc to cancel)", "请按下快捷键（Esc 取消）"));
         }
         else
@@ -247,28 +225,19 @@ public sealed class ShortcutRecorder : Border
         _content.Children.Clear();
         if (_conflictMessage is not null)
         {
-            _content.IsVisible = false;
-            _placeholder.IsVisible = true;
-            _placeholder.Text = _conflictMessage;
-            _placeholder.Foreground = _theme.Destructive;
+            ShowPlaceholder(_conflictMessage, _theme.Destructive);
             return;
         }
 
         if (_recording)
         {
-            _content.IsVisible = false;
-            _placeholder.IsVisible = true;
-            _placeholder.Text = L.T("Press shortcut…", "请按下快捷键…");
-            _placeholder.Foreground = accent;
+            ShowPlaceholder(L.T("Press shortcut…", "请按下快捷键…"), _theme.Accent);
             return;
         }
 
         if (string.IsNullOrWhiteSpace(_shortcut))
         {
-            _content.IsVisible = false;
-            _placeholder.IsVisible = true;
-            _placeholder.Text = L.T("Record Shortcut", "录制快捷键");
-            _placeholder.Foreground = _theme.TextTertiary;
+            ShowPlaceholder(L.T("Record Shortcut", "录制快捷键"), _theme.TextTertiary);
             return;
         }
 
@@ -296,6 +265,14 @@ public sealed class ShortcutRecorder : Border
                 },
             });
         }
+    }
+
+    private void ShowPlaceholder(string text, IBrush foreground)
+    {
+        _content.IsVisible = false;
+        _placeholder.IsVisible = true;
+        _placeholder.Text = text;
+        _placeholder.Foreground = foreground;
     }
 
     private static bool IsModifierOnly(Key key) => key is

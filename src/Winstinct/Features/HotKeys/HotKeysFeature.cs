@@ -6,8 +6,6 @@ namespace Winstinct.Features.HotKeys;
 /// </summary>
 public static class HotKeysFeature
 {
-    public static MultiHotKeyService? ActiveMulti { get; private set; }
-
     public static (MultiHotKeyService Multi, HyperKeyService Hyper) Attach(AppCore core)
     {
         ArgumentNullException.ThrowIfNull(core);
@@ -15,7 +13,6 @@ public static class HotKeysFeature
         var multi = new MultiHotKeyService(core);
         var hyper = new HyperKeyService(core);
 
-        ActiveMulti = multi;
         core.RegisterDisposable(multi);
         core.RegisterDisposable(hyper);
 

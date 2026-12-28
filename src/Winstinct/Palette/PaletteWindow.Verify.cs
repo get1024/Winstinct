@@ -243,17 +243,43 @@ public sealed partial class PaletteWindow
         await OnboardingFeature.RenderPreviewPngAsync(_core, Path.Combine(outputDir, "19-welcome-wizard.png"), isDark: true);
         report.AppendLine("wave2_previews=ok");
 
-        // Wave 3 visual verification captures (20–26)
-        Show();
-        PopToRoot();
-        _forceExpanded = true;
-        Refresh(keepSelection: false);
-        await Task.Delay(450);
-        _dissolve.Refresh();
-        InvalidateGlassOverlays();
-        await Task.Delay(120);
-        report.AppendLine($"root_widget_banner={TopBannerHost.IsVisible}");
-        await SaveWindowPngAsync(Path.Combine(outputDir, "20-home-with-widgets.png"), isDark: true);
+        // Wave 3 visual verification captures (20–31)
+        // Exercise hidden-window PopToRoot -> Present container recycling with Widgets enabled (no manual _dissolve.Refresh).
+        var originalWidgetsEnabled = _core.Settings.Widgets.Enabled;
+        var originalWidgetsShowInRoot = _core.Settings.Widgets.ShowInRoot;
+        _core.Settings.WindowMode = Core.Settings.WindowMode.Expanded;
+        _core.Settings.Widgets.Enabled = true;
+        _core.Settings.Widgets.ShowInRoot = true;
+        try
+        {
+            Show();
+            PopToRoot();
+            ApplyFrame();
+            await Task.Delay(250);
+            Dismiss();
+            await Task.Delay(100);
+            PopToRoot();
+            await Task.Delay(120);
+            Present();
+            await Task.Delay(350);
+            var topRowMinOpacity = 1.0;
+            for (var i = 0; i < Math.Min(7, _rows.Count); i++)
+            {
+                if (List.ContainerFromIndex(i) is { } c)
+                {
+                    topRowMinOpacity = Math.Min(topRowMinOpacity, c.Opacity);
+                }
+            }
+            report.AppendLine($"root_widget_banner={TopBannerHost.IsVisible}");
+            report.AppendLine($"root_widget_top_rows_min_opacity={topRowMinOpacity:0.##}");
+            await SaveWindowPngAsync(Path.Combine(outputDir, "20-home-with-widgets.png"), isDark: true);
+        }
+        finally
+        {
+            _core.Settings.WindowMode = Core.Settings.WindowMode.Compact;
+            _core.Settings.Widgets.Enabled = originalWidgetsEnabled;
+            _core.Settings.Widgets.ShowInRoot = originalWidgetsShowInRoot;
+        }
 
         Push(WidgetsFeature.CreateManageScreen(_core, this), "");
         await Task.Delay(320);
@@ -270,6 +296,7 @@ public sealed partial class PaletteWindow
         await Features.Updates.UpdateWindow.RenderPreviewPngAsync(_core, Path.Combine(outputDir, "27-update-window.png"), isDark: true);
         await SettingsFeature.RenderPreviewPngAsync(_core, Path.Combine(outputDir, "28-settings-clipboard.png"), isDark: true, tabId: "clipboard");
         await SettingsFeature.RenderPreviewPngAsync(_core, Path.Combine(outputDir, "29-settings-emoji.png"), isDark: true, tabId: "emoji");
+        await SettingsFeature.RenderPreviewPngAsync(_core, Path.Combine(outputDir, "31-settings-about.png"), isDark: true, tabId: "about");
         await CaptureLiveLightDesktopCheckAsync(Path.Combine(outputDir, "30-live-no-shadow.png"));
         report.AppendLine("wave3_previews=ok");
 

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Winstinct.Core.Calculator;
@@ -10,14 +11,54 @@ internal static partial class DateTimeEvaluator
 
     private enum DurKind { SubDay, Day, Week }
 
+    private enum DateFactKind { Week, DayOfYear, Weekday, Age }
+
+    private enum DurationTermKind { Second, Day, BusinessDay, Month, Year }
+
     private readonly record struct DurUnit(double Seconds, string Singular, string Plural, DurKind Kind)
     {
         public bool SubDay => Kind == DurKind.SubDay;
     }
 
-    private readonly record struct DurationTerm(int Count, string UnitKind, bool SubDay, bool BusinessDays);
+    private readonly record struct DurationTerm(int Count, DurationTermKind Kind)
+    {
+        public bool SubDay => Kind == DurationTermKind.Second;
+    }
 
     private readonly record struct Moment(DateTimeOffset LocalDateTime, bool HasTime);
+
+    private static readonly (string Phrase, DateFactKind Kind)[] FactPhrases =
+    [
+        ("what day of the year is it", DateFactKind.DayOfYear),
+        ("what day of year is it", DateFactKind.DayOfYear),
+        ("what week number is it", DateFactKind.Week),
+        ("what week of the year is it", DateFactKind.Week),
+        ("what week is it", DateFactKind.Week),
+        ("current week number", DateFactKind.Week),
+        ("week of the year", DateFactKind.Week),
+        ("week of year", DateFactKind.Week),
+        ("day of the year", DateFactKind.DayOfYear),
+        ("day of year", DateFactKind.DayOfYear),
+        ("day number", DateFactKind.DayOfYear),
+        ("day of the week", DateFactKind.Weekday),
+        ("week number", DateFactKind.Week),
+        ("weekday", DateFactKind.Weekday),
+        ("born on", DateFactKind.Age),
+        ("born", DateFactKind.Age),
+        ("age of", DateFactKind.Age),
+        ("age", DateFactKind.Age),
+    ];
+
+    private static readonly string[] FactLeadWords = ["of ", "for ", "on "];
+    private static readonly string[] SinceConnectors = [" since "];
+    private static readonly string[] UntilConnectors = [" until ", " till ", " til "];
+    private static readonly string[] ArithmeticTimeConnectors = [" to ", " in "];
+    private static readonly (string Separator, char Op)[] OffsetConnectors =
+    [
+        (" from ", '+'),
+        (" after ", '+'),
+        (" before ", '-'),
+    ];
 
     [GeneratedRegex(@"^(\d{4})-(\d{2})-(\d{2})[tT](\d{2}):(\d{2}):(\d{2})(\.\d{1,9})?([zZ]|[+-]\d{2}:\d{2})$")]
     private static partial Regex IsoTimestampRegex();
@@ -85,7 +126,7 @@ internal static partial class DateTimeEvaluator
         if (query[0] == '0') return null;
         foreach (var ch in query)
         {
-            if (ch is < '0' or > '9') return null;
+            if (!char.IsAsciiDigit(ch)) return null;
         }
 
         if (!long.TryParse(query, NumberStyles.None, CultureInfo.InvariantCulture, out var raw)) return null;
@@ -94,19 +135,14 @@ internal static partial class DateTimeEvaluator
             ? DateTimeOffset.FromUnixTimeMilliseconds(raw)
             : DateTimeOffset.FromUnixTimeSeconds(raw);
 
-        var local = TimeZoneInfo.ConvertTime(utcInstant, context.TimeZone);
         var localNow = TimeZoneInfo.ConvertTime(context.Now, context.TimeZone);
-        var text = FormatAnswer(local, hasTime: true, localNow, context.Use24HourClock, forceYear: true);
-        return new CalculatorResult(
-            Expression: query,
-            FormattedAnswer: text,
-            CopyText: text,
-            Kind: CalculatorResultKind.DateTime,
-            SourceBadge: isMs ? "Unix Milliseconds" : "Unix Seconds",
-            TargetBadge: local.ToString("dddd", CultureInfo.InvariantCulture),
-            NumericValue: raw,
-            CanChain: false,
-            UsesCalendar: true);
+        return BuildLocalDateTimeResult(
+            query,
+            utcInstant,
+            localNow,
+            context,
+            isMs ? "Unix Milliseconds" : "Unix Seconds",
+            numericValue: raw);
     }
 
     /// <summary>Evaluates date-fact queries: week number, day of year, age, days left in year/month, days in month.</summary>
@@ -116,40 +152,18 @@ internal static partial class DateTimeEvaluator
         var first = char.ToLowerInvariant(raw[0]);
         if ("wdabchms".IndexOf(first) < 0) return null;
 
-        var query = string.Join(' ', raw.ToLowerInvariant().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var query = CalculatorFormatter.CollapseSpaces(raw.ToLowerInvariant());
         var localNow = TimeZoneInfo.ConvertTime(context.Now, context.TimeZone);
 
         if (EvaluatePeriodCount(query, localNow) is { } periodRes) return periodRes;
 
-        (string Phrase, string Kind)[] phrases =
-        [
-            ("what day of the year is it", "dayOfYear"),
-            ("what day of year is it", "dayOfYear"),
-            ("what week number is it", "week"),
-            ("what week of the year is it", "week"),
-            ("what week is it", "week"),
-            ("current week number", "week"),
-            ("week of the year", "week"),
-            ("week of year", "week"),
-            ("day of the year", "dayOfYear"),
-            ("day of year", "dayOfYear"),
-            ("day number", "dayOfYear"),
-            ("day of the week", "weekday"),
-            ("week number", "week"),
-            ("weekday", "weekday"),
-            ("born on", "age"),
-            ("born", "age"),
-            ("age of", "age"),
-            ("age", "age"),
-        ];
-
-        foreach (var (phrase, factKind) in phrases)
+        foreach (var (phrase, factKind) in FactPhrases)
         {
             if (query != phrase && !query.StartsWith(phrase + " ", StringComparison.Ordinal)) continue;
             var rest = query[phrase.Length..].Trim();
-            if (factKind != "age")
+            if (factKind != DateFactKind.Age)
             {
-                foreach (var lead in new[] { "of ", "for ", "on " })
+                foreach (var lead in FactLeadWords)
                 {
                     if (rest.StartsWith(lead, StringComparison.Ordinal))
                     {
@@ -162,7 +176,7 @@ internal static partial class DateTimeEvaluator
             DateTimeOffset targetDate;
             if (rest.Length == 0)
             {
-                if (factKind == "age") return null;
+                if (factKind == DateFactKind.Age) return null;
                 targetDate = StartOfDay(localNow, context.TimeZone);
             }
             else if (TryParseMoment(rest, localNow, context.TimeZone, MomentBias.Nearest, out var parsed))
@@ -177,24 +191,24 @@ internal static partial class DateTimeEvaluator
             var dayBadge = targetDate.ToString("dddd, d MMMM, yyyy", CultureInfo.InvariantCulture);
             switch (factKind)
             {
-                case "week":
+                case DateFactKind.Week:
                 {
                     var week = ISOWeek.GetWeekOfYear(targetDate.Date);
                     var text = week.ToString(CultureInfo.InvariantCulture);
                     return new CalculatorResult(query, text, text, CalculatorResultKind.DateTime, dayBadge, "Week of the Year", week, CanChain: false, UsesCalendar: true);
                 }
-                case "dayOfYear":
+                case DateFactKind.DayOfYear:
                 {
                     var doy = targetDate.DayOfYear;
                     var text = doy.ToString(CultureInfo.InvariantCulture);
                     return new CalculatorResult(query, text, text, CalculatorResultKind.DateTime, dayBadge, "Day of the Year", doy, CanChain: false, UsesCalendar: true);
                 }
-                case "weekday":
+                case DateFactKind.Weekday:
                 {
                     var name = targetDate.ToString("dddd", CultureInfo.InvariantCulture);
                     return new CalculatorResult(query, name, name, CalculatorResultKind.DateTime, targetDate.ToString("d MMMM, yyyy", CultureInfo.InvariantCulture), "Day of the Week", CanChain: false, UsesCalendar: true);
                 }
-                case "age":
+                case DateFactKind.Age:
                 {
                     if (!ContainsFourDigitYear(rest) || targetDate.Date > localNow.Date) return null;
                     var years = localNow.Year - targetDate.Year;
@@ -221,7 +235,7 @@ internal static partial class DateTimeEvaluator
         var lowered = StripApostrophes(echo.ToLowerInvariant());
         lowered = RewriteInDuration(lowered);
         lowered = CanonicalizeSynonyms(lowered);
-        var query = string.Join(' ', lowered.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var query = CalculatorFormatter.CollapseSpaces(lowered);
         var localNow = TimeZoneInfo.ConvertTime(context.Now, context.TimeZone);
 
         // Timestamps & ISO conversions
@@ -327,23 +341,42 @@ internal static partial class DateTimeEvaluator
 
         if (TryParseIsoTimestamp(source, out var isoInstant))
         {
-            var local = TimeZoneInfo.ConvertTime(isoInstant, context.TimeZone);
-            var text = FormatAnswer(local, hasTime: true, localNow, context.Use24HourClock, forceYear: true);
-            return new CalculatorResult(echo, text, text, CalculatorResultKind.DateTime, "ISO 8601", local.ToString("dddd", CultureInfo.InvariantCulture), CanChain: false, UsesCalendar: true);
+            return BuildLocalDateTimeResult(echo, isoInstant, localNow, context, "ISO 8601");
         }
 
         if (TryParseEpochPhrase(source, out var epochInstant, out var isMs))
         {
-            var local = TimeZoneInfo.ConvertTime(epochInstant, context.TimeZone);
-            var text = FormatAnswer(local, hasTime: true, localNow, context.Use24HourClock, forceYear: true);
-            return new CalculatorResult(
-                echo, text, text, CalculatorResultKind.DateTime,
-                isMs ? "Unix Milliseconds" : "Unix Seconds",
-                local.ToString("dddd", CultureInfo.InvariantCulture),
-                CanChain: false, UsesCalendar: true);
+            return BuildLocalDateTimeResult(
+                echo,
+                epochInstant,
+                localNow,
+                context,
+                isMs ? "Unix Milliseconds" : "Unix Seconds");
         }
 
         return null;
+    }
+
+    private static CalculatorResult BuildLocalDateTimeResult(
+        string expression,
+        DateTimeOffset instant,
+        DateTimeOffset localNow,
+        CalculatorContext context,
+        string sourceBadge,
+        double? numericValue = null)
+    {
+        var local = TimeZoneInfo.ConvertTime(instant, context.TimeZone);
+        var text = FormatAnswer(local, hasTime: true, localNow, context.Use24HourClock, forceYear: true);
+        return new CalculatorResult(
+            Expression: expression,
+            FormattedAnswer: text,
+            CopyText: text,
+            Kind: CalculatorResultKind.DateTime,
+            SourceBadge: sourceBadge,
+            TargetBadge: local.ToString("dddd", CultureInfo.InvariantCulture),
+            NumericValue: numericValue,
+            CanChain: false,
+            UsesCalendar: true);
     }
 
     private static bool TryGetUnixTargetScale(string target, out int scale)
@@ -398,16 +431,23 @@ internal static partial class DateTimeEvaluator
         {
             var oh = int.Parse(suffix.AsSpan(1, 2), CultureInfo.InvariantCulture);
             var om = int.Parse(suffix.AsSpan(4, 2), CultureInfo.InvariantCulture);
-            if (oh > 23 || om > 59) return false;
+            if (oh > 14 || om > 59 || (oh == 14 && om > 0)) return false;
             offset = new TimeSpan(oh, om, 0);
             if (suffix[0] == '-') offset = -offset;
         }
 
         var dt = new DateTime(year, month, day, hour, minute, second, DateTimeKind.Unspecified);
-        instant = new DateTimeOffset(dt, offset);
-        if (match.Groups[7].Success && double.TryParse("0" + match.Groups[7].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var frac))
+        try
         {
-            instant = instant.AddSeconds(frac);
+            instant = new DateTimeOffset(dt, offset);
+            if (match.Groups[7].Success && double.TryParse("0" + match.Groups[7].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var frac))
+            {
+                instant = instant.AddSeconds(frac);
+            }
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return false;
         }
 
         return true;
@@ -442,7 +482,7 @@ internal static partial class DateTimeEvaluator
     private static CalculatorResult? EvaluateUntilOrSince(
         string query, string echo, bool past, DateTimeOffset localNow, CalculatorContext context)
     {
-        string[] connectors = past ? [" since "] : [" until ", " till ", " til "];
+        var connectors = past ? SinceConnectors : UntilConnectors;
         string? matchedConn = connectors.FirstOrDefault(c => query.Contains(c, StringComparison.Ordinal));
         if (matchedConn is null) return null;
 
@@ -460,10 +500,7 @@ internal static partial class DateTimeEvaluator
         var start = past ? moment.LocalDateTime : localNow;
         var end = past ? localNow : moment.LocalDateTime;
         var value = MeasureInterval(start, end, unit);
-        var label = Math.Abs(value) == 1 ? unit.Singular : unit.Plural;
-        var rawNum = CalculatorFormatter.FormatNumber(value);
-        var display = $"{CalculatorFormatter.GroupDigits(rawNum)} {label}";
-        var copy = $"{rawNum} {label}";
+        var (display, copy) = FormatUnitCount(value, unit.Singular, unit.Plural);
 
         return new CalculatorResult(
             Expression: echo,
@@ -482,7 +519,7 @@ internal static partial class DateTimeEvaluator
     {
         var expr = query;
         UnitDefinition? targetTimeUnit = null;
-        foreach (var conn in new[] { " to ", " in " })
+        foreach (var conn in ArithmeticTimeConnectors)
         {
             var idx = expr.LastIndexOf(conn, StringComparison.Ordinal);
             if (idx > 0 && UnitCatalog.TryLookup(expr[(idx + conn.Length)..], out var unit) && unit.Category == UnitCategory.Time)
@@ -655,19 +692,13 @@ internal static partial class DateTimeEvaluator
             var count = CountBusinessDays(start.LocalDateTime.Date, end.LocalDateTime.Date);
             if (count is null) return null;
             numeric = count.Value;
-            var word = Math.Abs(count.Value) == 1 ? "workday" : "workdays";
-            var rawNum = CalculatorFormatter.FormatNumber(numeric);
-            display = $"{CalculatorFormatter.GroupDigits(rawNum)} {word}";
-            copy = $"{rawNum} {word}";
+            (display, copy) = FormatUnitCount(numeric, "workday", "workdays");
         }
         else if (durUnit is { } u)
         {
             var measured = MeasureInterval(start.LocalDateTime, end.LocalDateTime, u);
             numeric = whole ? Math.Truncate(measured) : measured;
-            var word = Math.Abs(numeric) == 1 ? u.Singular : u.Plural;
-            var rawNum = CalculatorFormatter.FormatNumber(numeric);
-            display = $"{CalculatorFormatter.GroupDigits(rawNum)} {word}";
-            copy = $"{rawNum} {word}";
+            (display, copy) = FormatUnitCount(numeric, u.Singular, u.Plural);
         }
         else
         {
@@ -680,40 +711,27 @@ internal static partial class DateTimeEvaluator
     private static CalculatorResult? EvaluateOffset(
         string query, string echo, DateTimeOffset localNow, CalculatorContext context)
     {
-        string durationText;
-        string anchorText;
-        char op;
+        string? durationText = null;
+        var anchorText = string.Empty;
+        var op = '+';
 
-        if (query.Contains(" from ", StringComparison.Ordinal))
+        foreach (var (sep, connectorOp) in OffsetConnectors)
         {
-            var idx = query.IndexOf(" from ", StringComparison.Ordinal);
-            durationText = query[..idx];
-            anchorText = query[(idx + 6)..];
-            op = '+';
+            var idx = query.IndexOf(sep, StringComparison.Ordinal);
+            if (idx >= 0)
+            {
+                durationText = query[..idx];
+                anchorText = query[(idx + sep.Length)..];
+                op = connectorOp;
+                break;
+            }
         }
-        else if (query.Contains(" after ", StringComparison.Ordinal))
+
+        if (durationText is null)
         {
-            var idx = query.IndexOf(" after ", StringComparison.Ordinal);
-            durationText = query[..idx];
-            anchorText = query[(idx + 7)..];
-            op = '+';
-        }
-        else if (query.Contains(" before ", StringComparison.Ordinal))
-        {
-            var idx = query.IndexOf(" before ", StringComparison.Ordinal);
-            durationText = query[..idx];
-            anchorText = query[(idx + 8)..];
-            op = '-';
-        }
-        else if (query.EndsWith(" ago", StringComparison.Ordinal))
-        {
+            if (!query.EndsWith(" ago", StringComparison.Ordinal)) return null;
             durationText = query[..^4];
-            anchorText = string.Empty;
             op = '-';
-        }
-        else
-        {
-            return null;
         }
 
         if (!TryParseDurations(durationText, out var durations)) return null;
@@ -724,7 +742,7 @@ internal static partial class DateTimeEvaluator
             return null;
         }
 
-        if (!TryShiftMoment(anchor, durationText, op, context.TimeZone, out var shifted)) return null;
+        if (!TryApplyDurations(anchor, durations, op, context.TimeZone, out var shifted)) return null;
         var hasTime = shifted.HasTime && (hasSubDay || anchorPhrase != "now");
         var answer = FormatAnswer(shifted.LocalDateTime, hasTime, localNow, context.Use24HourClock);
 
@@ -748,7 +766,7 @@ internal static partial class DateTimeEvaluator
         if (!WeekdayByName.TryGetValue(head, out var targetWeekday)) return null;
         if (!TryParseDurations(query[(idx + 4)..], out var durations) || durations.Count != 1) return null;
         var dur = durations[0];
-        if (dur.SubDay || dur.BusinessDays) return null;
+        if (dur.Kind is DurationTermKind.Second or DurationTermKind.BusinessDay) return null;
 
         var startToday = StartOfDay(localNow, context.TimeZone);
         if (!TryApplySingleDuration(startToday, dur, '+', context.TimeZone, out var landing)) return null;
@@ -757,14 +775,13 @@ internal static partial class DateTimeEvaluator
         var landingOffsetFromMon = ((int)landing.DayOfWeek + 6) % 7;
         var weekStart = landing.Date.AddDays(-landingOffsetFromMon);
         var targetOffsetFromMon = ((int)targetWeekday + 6) % 7;
-        var resultDate = MakeLocalDate(weekStart.AddDays(targetOffsetFromMon), context.TimeZone);
-        if (resultDate is null) return null;
+        var resultDate = ResolveWallClock(weekStart.AddDays(targetOffsetFromMon), TimeSpan.Zero, context.TimeZone);
 
-        var answer = FormatAnswer(resultDate.Value, hasTime: false, localNow, context.Use24HourClock);
+        var answer = FormatAnswer(resultDate, hasTime: false, localNow, context.Use24HourClock);
         return new CalculatorResult(
             echo, answer, answer, CalculatorResultKind.DateTime,
             FormatFullDate(localNow, localNow),
-            resultDate.Value.ToString("dddd", CultureInfo.InvariantCulture),
+            resultDate.ToString("dddd", CultureInfo.InvariantCulture),
             CanChain: false, UsesCalendar: true);
     }
 
@@ -880,12 +897,11 @@ internal static partial class DateTimeEvaluator
             };
         }
 
-        var rawNum = CalculatorFormatter.FormatNumber(value);
-        var label = value == 1 ? singular : plural;
+        var (display, copy) = FormatUnitCount(value, singular, plural);
         return new CalculatorResult(
             Expression: query,
-            FormattedAnswer: $"{CalculatorFormatter.GroupDigits(rawNum)} {label}",
-            CopyText: $"{rawNum} {label}",
+            FormattedAnswer: display,
+            CopyText: copy,
             Kind: CalculatorResultKind.DateTime,
             SourceBadge: periodLabel,
             TargetBadge: remaining ? "Remaining" : "Total",
@@ -1114,17 +1130,13 @@ internal static partial class DateTimeEvaluator
 
             if (b == "month")
             {
-                var target = MakeLocalDate(sod.Date.AddMonths(sign), zone);
-                if (target is null) return false;
-                moment = new Moment(target.Value, HasTime: false);
+                moment = new Moment(ResolveWallClock(sod.Date.AddMonths(sign), TimeSpan.Zero, zone), HasTime: false);
                 return true;
             }
 
             if (b == "year")
             {
-                var target = MakeLocalDate(sod.Date.AddYears(sign), zone);
-                if (target is null) return false;
-                moment = new Moment(target.Value, HasTime: false);
+                moment = new Moment(ResolveWallClock(sod.Date.AddYears(sign), TimeSpan.Zero, zone), HasTime: false);
                 return true;
             }
 
@@ -1231,9 +1243,7 @@ internal static partial class DateTimeEvaluator
             return false;
         }
 
-        var local = MakeLocalDate(target, zone);
-        if (local is null) return false;
-        result = local.Value;
+        result = ResolveWallClock(target, TimeSpan.Zero, zone);
         return true;
     }
 
@@ -1255,9 +1265,7 @@ internal static partial class DateTimeEvaluator
         {
             var dt = ResolveHolidayInYear(name, explicitYear.Value);
             if (dt is null) return false;
-            var local = MakeLocalDate(dt.Value, zone);
-            if (local is null) return false;
-            result = local.Value;
+            result = ResolveWallClock(dt.Value, TimeSpan.Zero, zone);
             return true;
         }
 
@@ -1269,9 +1277,7 @@ internal static partial class DateTimeEvaluator
             MomentBias.Past => thisYear.Value <= localNow.Date ? thisYear.Value : ResolveHolidayInYear(name, localNow.Year - 1) ?? thisYear.Value,
             _ => thisYear.Value,
         };
-        var resolved = MakeLocalDate(chosen, zone);
-        if (resolved is null) return false;
-        result = resolved.Value;
+        result = ResolveWallClock(chosen, TimeSpan.Zero, zone);
         return true;
     }
 
@@ -1334,8 +1340,14 @@ internal static partial class DateTimeEvaluator
         var phrase = double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out _)
             ? $"{trimmed} {(moment.HasTime ? "hours" : "days")}"
             : trimmed;
-        if (!TryParseDurations(phrase, out var durations)) return false;
+        return TryParseDurations(phrase, out var durations)
+            && TryApplyDurations(moment, durations, op, zone, out result);
+    }
 
+    private static bool TryApplyDurations(
+        Moment moment, List<DurationTerm> durations, char op, TimeZoneInfo zone, out Moment result)
+    {
+        result = moment;
         foreach (var dur in durations)
         {
             if (!TryApplySingleDuration(result.LocalDateTime, dur, op, zone, out var shifted)) return false;
@@ -1350,46 +1362,35 @@ internal static partial class DateTimeEvaluator
     {
         shifted = default;
         var signed = op == '-' ? -dur.Count : dur.Count;
-        if (dur.SubDay)
-        {
-            var next = current.AddSeconds(signed);
-            shifted = TimeZoneInfo.ConvertTime(next, zone);
-            return shifted.Year is >= 1 and <= 9999;
-        }
-
-        if (dur.BusinessDays)
-        {
-            var nextDate = AddBusinessDays(current.Date, signed);
-            if (nextDate is null) return false;
-            return TryPreserveWallClock(nextDate.Value, current.TimeOfDay, zone, out shifted);
-        }
-
-        DateTime targetDate;
         try
         {
-            targetDate = dur.UnitKind switch
+            if (dur.Kind == DurationTermKind.Second)
             {
-                "month" => current.Date.AddMonths(signed),
-                "year" => current.Date.AddYears(signed),
+                shifted = TimeZoneInfo.ConvertTime(current.AddSeconds(signed), zone);
+                return true;
+            }
+
+            if (dur.Kind == DurationTermKind.BusinessDay)
+            {
+                var nextDate = AddBusinessDays(current.Date, signed);
+                if (nextDate is null) return false;
+                shifted = ResolveWallClock(nextDate.Value, current.TimeOfDay, zone);
+                return true;
+            }
+
+            var targetDate = dur.Kind switch
+            {
+                DurationTermKind.Month => current.Date.AddMonths(signed),
+                DurationTermKind.Year => current.Date.AddYears(signed),
                 _ => current.Date.AddDays(signed),
             };
+            shifted = ResolveWallClock(targetDate, current.TimeOfDay, zone);
+            return true;
         }
         catch (ArgumentOutOfRangeException)
         {
             return false;
         }
-
-        return TryPreserveWallClock(targetDate, current.TimeOfDay, zone, out shifted);
-    }
-
-    private static bool TryPreserveWallClock(DateTime date, TimeSpan timeOfDay, TimeZoneInfo zone, out DateTimeOffset result)
-    {
-        result = default;
-        if (date.Year is < 1 or > 9999) return false;
-        var wall = DateTime.SpecifyKind(date.Date + timeOfDay, DateTimeKind.Unspecified);
-        if (zone.IsInvalidTime(wall)) wall = wall.AddHours(1);
-        result = new DateTimeOffset(wall, zone.GetUtcOffset(wall));
-        return true;
     }
 
     private static bool TryParseDurations(string phrase, out List<DurationTerm> durations)
@@ -1413,35 +1414,28 @@ internal static partial class DateTimeEvaluator
                 i++;
             }
 
-            string unitKind;
+            DurationTermKind kind;
             double count;
-            bool subDay;
-            var isBusiness = BusinessDayPhrases.Contains(name);
-
-            if (isBusiness)
+            if (BusinessDayPhrases.Contains(name))
             {
-                unitKind = "day";
+                kind = DurationTermKind.BusinessDay;
                 count = amount;
-                subDay = false;
             }
             else if (name is "mo" or "mos" or "month" or "months")
             {
-                unitKind = "month";
+                kind = DurationTermKind.Month;
                 count = amount;
-                subDay = false;
             }
             else if (name is "yr" or "yrs" or "year" or "years")
             {
-                unitKind = "year";
+                kind = DurationTermKind.Year;
                 count = amount;
-                subDay = false;
             }
             else if (TryParseDurationUnit(name, out var du))
             {
-                unitKind = du.SubDay ? "second" : "day";
+                kind = du.SubDay ? DurationTermKind.Second : DurationTermKind.Day;
                 count = du.SubDay ? amount * du.Seconds : amount * (du.Seconds / 86400.0);
-                subDay = du.SubDay;
-                if (!subDay && Math.Truncate(amount) != amount) return false;
+                if (!du.SubDay && Math.Truncate(amount) != amount) return false;
             }
             else
             {
@@ -1449,7 +1443,7 @@ internal static partial class DateTimeEvaluator
             }
 
             if (Math.Truncate(count) != count || count is < -10_000_000 or > 10_000_000) return false;
-            durations.Add(new DurationTerm((int)count, unitKind, subDay, isBusiness));
+            durations.Add(new DurationTerm((int)count, kind));
         }
 
         return i == atoms.Count && durations.Count > 0;
@@ -1520,62 +1514,58 @@ internal static partial class DateTimeEvaluator
         return (text, text, days);
     }
 
+    private static (string Display, string Copy) FormatUnitCount(double value, string singular, string plural)
+    {
+        var label = Math.Abs(value) == 1 ? singular : plural;
+        var rawNum = CalculatorFormatter.FormatNumber(value);
+        return ($"{CalculatorFormatter.GroupDigits(rawNum)} {label}", $"{rawNum} {label}");
+    }
+
     private static bool TryExtractSpanEnds(string phrase, bool led, out string start, out string end, out bool inclusive)
     {
         start = string.Empty;
         end = string.Empty;
         inclusive = false;
 
-        if (phrase.StartsWith("between ", StringComparison.Ordinal))
+        if (phrase.StartsWith("between ", StringComparison.Ordinal)
+            && TrySplitPair(phrase[8..], " and ", out start, out end))
         {
-            var parts = phrase[8..].Split(" and ");
-            if (parts.Length == 2)
-            {
-                start = parts[0];
-                end = parts[1];
-                return true;
-            }
+            return true;
         }
 
         if (phrase.StartsWith("from ", StringComparison.Ordinal))
         {
             var body = phrase[5..];
-            var toParts = body.Split(" to ");
-            if (toParts.Length == 2)
+            if (TrySplitPair(body, " to ", out start, out end)) return true;
+            if (TrySplitPair(body, " through ", out start, out end))
             {
-                start = toParts[0];
-                end = toParts[1];
-                return true;
-            }
-
-            var throughParts = body.Split(" through ");
-            if (throughParts.Length == 2)
-            {
-                start = throughParts[0];
-                end = throughParts[1];
                 inclusive = true;
                 return true;
             }
         }
 
         if (led) return false;
-        var incParts = phrase.Split(" through ");
-        if (incParts.Length == 2)
+        if (TrySplitPair(phrase, " through ", out start, out end))
         {
-            start = incParts[0];
-            end = incParts[1];
             inclusive = true;
             return true;
         }
 
-        var directParts = phrase.Split(" to ");
-        if (directParts.Length == 2)
+        return TrySplitPair(phrase, " to ", out start, out end);
+    }
+
+    private static bool TrySplitPair(string text, string separator, out string first, out string second)
+    {
+        var parts = text.Split(separator);
+        if (parts.Length == 2)
         {
-            start = directParts[0];
-            end = directParts[1];
+            first = parts[0];
+            second = parts[1];
             return true;
         }
 
+        first = string.Empty;
+        second = string.Empty;
         return false;
     }
 
@@ -1796,7 +1786,7 @@ internal static partial class DateTimeEvaluator
     private static List<string> Atomize(string text)
     {
         var raw = new List<string>();
-        var current = new System.Text.StringBuilder();
+        var current = new StringBuilder();
         var currentIsNum = false;
 
         void Flush()
@@ -1877,7 +1867,7 @@ internal static partial class DateTimeEvaluator
         var run = 0;
         foreach (var ch in text)
         {
-            run = ch is >= '0' and <= '9' ? run + 1 : 0;
+            run = char.IsAsciiDigit(ch) ? run + 1 : 0;
             if (run == 4) return true;
         }
 
@@ -1886,12 +1876,15 @@ internal static partial class DateTimeEvaluator
 
     private static int ExpandYear(int year) => year >= 100 ? year : (year <= 68 ? 2000 + year : 1900 + year);
 
-    private static DateTimeOffset StartOfDay(DateTimeOffset local, TimeZoneInfo zone)
+    private static DateTimeOffset ResolveWallClock(DateTime date, TimeSpan timeOfDay, TimeZoneInfo zone)
     {
-        var d = local.Date;
-        var wall = new DateTime(d.Year, d.Month, d.Day, 0, 0, 0, DateTimeKind.Unspecified);
+        var wall = DateTime.SpecifyKind(date.Date + timeOfDay, DateTimeKind.Unspecified);
+        if (zone.IsInvalidTime(wall)) wall = wall.AddHours(1);
         return new DateTimeOffset(wall, zone.GetUtcOffset(wall));
     }
+
+    private static DateTimeOffset StartOfDay(DateTimeOffset local, TimeZoneInfo zone) =>
+        ResolveWallClock(local.Date, TimeSpan.Zero, zone);
 
     private static DateTimeOffset? MakeLocalDate(int year, int month, int day, TimeZoneInfo zone)
     {
@@ -1900,24 +1893,11 @@ internal static partial class DateTimeEvaluator
             return null;
         }
 
-        return MakeLocalDate(new DateTime(year, month, day), zone);
+        return ResolveWallClock(new DateTime(year, month, day), TimeSpan.Zero, zone);
     }
 
-    private static DateTimeOffset? MakeLocalDate(DateTime date, TimeZoneInfo zone)
-    {
-        if (date.Year is < 1 or > 9999) return null;
-        var wall = new DateTime(date.Year, date.Month, date.Day, 0, 0, 0, DateTimeKind.Unspecified);
-        if (zone.IsInvalidTime(wall)) wall = wall.AddHours(1);
-        return new DateTimeOffset(wall, zone.GetUtcOffset(wall));
-    }
-
-    private static DateTimeOffset AddLocalDays(DateTimeOffset local, int days, TimeZoneInfo zone)
-    {
-        var target = local.Date.AddDays(days);
-        var wall = DateTime.SpecifyKind(target + local.TimeOfDay, DateTimeKind.Unspecified);
-        if (zone.IsInvalidTime(wall)) wall = wall.AddHours(1);
-        return new DateTimeOffset(wall, zone.GetUtcOffset(wall));
-    }
+    private static DateTimeOffset AddLocalDays(DateTimeOffset local, int days, TimeZoneInfo zone) =>
+        ResolveWallClock(local.Date.AddDays(days), local.TimeOfDay, zone);
 
     private static string FormatAnswer(DateTimeOffset date, bool hasTime, DateTimeOffset localNow, bool use24Hour, bool forceYear = false)
     {

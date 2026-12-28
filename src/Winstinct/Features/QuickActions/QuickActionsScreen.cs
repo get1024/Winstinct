@@ -15,15 +15,12 @@ using PaletteMenuItem = Winstinct.Palette.MenuItem;
 namespace Winstinct.Features.QuickActions;
 
 /// <summary>
-/// Split-pane Liquid Glass palette screen listing all Winstinct AI Quick Actions (built-in
+/// Split-pane palette screen listing all Winstinct AI Quick Actions (built-in
 /// Fix Grammar, Rewrite, Translate, Summarize + user-authored custom actions) alongside a live
 /// prompt &amp; clipboard preview and an in-palette Custom Action creator/editor.
 /// </summary>
 public sealed class QuickActionsScreen : IPaletteScreen
 {
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
-
     private sealed record ActionRowTag(QuickActionEntry Entry);
     private sealed record CreateRowTag;
 
@@ -32,9 +29,7 @@ public sealed class QuickActionsScreen : IPaletteScreen
     private string _query = string.Empty;
 
     public string Placeholder => L.SearchQuickActionsPlaceholder;
-    public bool IsRoot { get; init; }
     public bool UsesSplitPane => true;
-    public bool ClickSelects => true;
     public string? EmptyMessage => L.T("No matching Quick Actions", "未找到匹配的 AI 快捷操作");
     public IReadOnlyList<Row> Rows { get; private set; } = [];
 
@@ -144,7 +139,7 @@ public sealed class QuickActionsScreen : IPaletteScreen
         }
 
         var entry = tag.Entry;
-        var displayName = L.IsChinese && !string.IsNullOrWhiteSpace(entry.ChineseName) ? entry.ChineseName : entry.Name;
+        var displayName = QuickActionsFeature.DisplayName(entry);
         var tint = QuickActionsFeature.ResolveTint(entry);
 
         var stack = new StackPanel { Spacing = 11 };
@@ -253,7 +248,7 @@ public sealed class QuickActionsScreen : IPaletteScreen
             Child = new TextBlock
             {
                 Text = clipDisplay,
-                FontFamily = string.IsNullOrWhiteSpace(clip) ? FontFamily.Default : MonoFont,
+                FontFamily = string.IsNullOrWhiteSpace(clip) ? FontFamily.Default : PaletteTheme.MonoFont,
                 FontSize = 11.5,
                 LineHeight = 17.5,
                 Foreground = string.IsNullOrWhiteSpace(clip) ? theme.TextTertiary : theme.TextSecondary,
@@ -328,7 +323,7 @@ public sealed class QuickActionsScreen : IPaletteScreen
 
     private static CustomRow CreateEntryRow(QuickActionEntry entry)
     {
-        var title = L.IsChinese && !string.IsNullOrWhiteSpace(entry.ChineseName) ? entry.ChineseName : entry.Name;
+        var title = QuickActionsFeature.DisplayName(entry);
         var subtitle = !string.IsNullOrWhiteSpace(entry.Alias)
             ? entry.Alias
             : entry.Mode == QuickActionMode.PreviewDiff ? L.T("Diff Preview", "对比预览") : L.T("Replace", "直接替换");
@@ -412,7 +407,7 @@ public sealed class QuickActionsScreen : IPaletteScreen
             new TextBlock
             {
                 Text = "\uE945",
-                FontFamily = GlyphFont,
+                FontFamily = PaletteTheme.GlyphFont,
                 FontSize = 30,
                 Foreground = theme.TextTertiary,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -467,7 +462,6 @@ public sealed class QuickActionsScreen : IPaletteScreen
         bool accent,
         Action onClick)
     {
-        var (top, bottom) = PaletteTheme.TileFill(tint);
         var fg = accent ? Brushes.White : theme.TextPrimary;
         var btn = new Button
         {
@@ -475,16 +469,9 @@ public sealed class QuickActionsScreen : IPaletteScreen
             Padding = new Thickness(10, 0),
             Margin = new Thickness(0, 0, 6, 4),
             CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(accent ? 0 : 1),
-            Background = accent
-                ? new LinearGradientBrush
-                {
-                    StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-                    EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-                    GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-                }
-                : theme.ControlSurface,
-            BorderBrush = accent ? Brushes.Transparent : theme.CardStroke,
+            BorderThickness = new Thickness(1),
+            Background = accent ? PaletteTheme.TileBrush(tint) : theme.ControlSurface,
+            BorderBrush = accent ? PaletteTheme.Transparent : theme.CardStroke,
             Focusable = false,
             Cursor = new Cursor(StandardCursorType.Hand),
             Content = new StackPanel
@@ -494,7 +481,7 @@ public sealed class QuickActionsScreen : IPaletteScreen
                 VerticalAlignment = VerticalAlignment.Center,
                 Children =
                 {
-                    new TextBlock { Text = glyph, FontFamily = GlyphFont, FontSize = 11, Foreground = fg, VerticalAlignment = VerticalAlignment.Center },
+                    new TextBlock { Text = glyph, FontFamily = PaletteTheme.GlyphFont, FontSize = 11, Foreground = fg, VerticalAlignment = VerticalAlignment.Center },
                     new TextBlock { Text = label, FontSize = 11.5, FontWeight = FontWeight.Medium, Foreground = fg, VerticalAlignment = VerticalAlignment.Center },
                 },
             },
@@ -505,12 +492,10 @@ public sealed class QuickActionsScreen : IPaletteScreen
 }
 
 /// <summary>
-/// Clean Liquid Glass in-palette creator &amp; editor for custom and built-in <see cref="QuickActionEntry"/> definitions.
+/// In-palette creator &amp; editor for custom and built-in <see cref="QuickActionEntry"/> definitions.
 /// </summary>
 public sealed class QuickActionEditorScreen : IPaletteScreen
 {
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
-
     private readonly AppCore _core;
     private readonly IPaletteHost _host;
     private readonly QuickActionEntry? _existing;
@@ -535,7 +520,6 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
     private readonly Button _saveButton;
 
     public string Placeholder => string.Empty;
-    public bool IsRoot { get; init; }
     public bool ShowSearchBox => false;
     public bool UsesSplitPane => false;
     public IReadOnlyList<Row> Rows => [];
@@ -639,7 +623,7 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
         _promptLabel = MakeLabel(L.T("Prompt Template", "提示词模板"));
         _langChip = new Button
         {
-            Content = new TextBlock { Text = "+ {language}", FontFamily = MonoFont, FontSize = 11 },
+            Content = new TextBlock { Text = "+ {language}", FontFamily = PaletteTheme.MonoFont, FontSize = 11 },
             Padding = new Thickness(7, 2),
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
@@ -704,7 +688,8 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
             FontWeight = FontWeight.SemiBold,
             Foreground = Brushes.White,
             CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(0),
+            BorderThickness = new Thickness(1),
+            BorderBrush = PaletteTheme.Transparent,
             Cursor = new Cursor(StandardCursorType.Hand),
         };
         _saveButton.Click += (_, _) => Save();
@@ -874,13 +859,7 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
         _cancelButton.BorderBrush = theme.CardStroke;
         _cancelButton.Foreground = theme.TextPrimary;
 
-        var (top, bottom) = PaletteTheme.TileFill(IconTint.Pink);
-        _saveButton.Background = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-            GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-        };
+        _saveButton.Background = PaletteTheme.TileBrush(IconTint.Pink);
     }
 
     private static TextBlock MakeLabel(string text) => new()
@@ -894,7 +873,7 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
     {
         Text = initial,
         PlaceholderText = placeholder,
-        FontFamily = monospace ? MonoFont : FontFamily.Default,
+        FontFamily = monospace ? PaletteTheme.MonoFont : FontFamily.Default,
         FontSize = monospace ? 12.5 : 13.5,
         Padding = new Thickness(10, 6),
         CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),

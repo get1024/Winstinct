@@ -36,6 +36,8 @@ public static class WindowPlacementEngine
     private const int MinResizableHeight = 150;
     private const double ResizeStepFraction = 0.10;
     private const int MinResizeStepPx = 20;
+    private const double ReasonableWidthFraction = 0.70;
+    private const double ReasonableHeightFraction = 0.75;
 
     private static readonly WindowPlacementOptions DefaultOptions = new();
 
@@ -74,11 +76,8 @@ public static class WindowPlacementEngine
         }
 
         var cycleStep = 0;
-        if (opts.Cycling == WindowCyclingMode.Sizes && SupportsSizeCycling(command))
-        {
-            cycleStep = memory.AdvanceCycle(windowHandle, command);
-        }
-        else if (opts.Cycling == WindowCyclingMode.Displays && SupportsDisplayCycling(command))
+        if ((opts.Cycling == WindowCyclingMode.Sizes && SupportsSizeCycling(command))
+            || (opts.Cycling == WindowCyclingMode.Displays && SupportsDisplayCycling(command)))
         {
             cycleStep = memory.AdvanceCycle(windowHandle, command);
         }
@@ -89,15 +88,6 @@ public static class WindowPlacementEngine
 
         return Compute(command, currentVisible, monitors, opts, cycleStep, restorePoint: null);
     }
-
-    public static WindowPlacementResult Apply(
-        nint windowHandle,
-        WindowCommandId command,
-        WindowRect currentVisible,
-        IReadOnlyList<MonitorWorkArea> monitors,
-        WindowActionMemory memory,
-        WindowPlacementOptions? options = null) =>
-        Apply((long)windowHandle, command, currentVisible, monitors, memory, options);
 
     /// <summary>
     /// Pure stateless computation for any of the 39 Window Management commands.
@@ -188,10 +178,10 @@ public static class WindowPlacementEngine
         var targetRect = command switch
         {
             // Halves (4)
-            WindowCommandId.LeftHalf => ComputeLeftHalf(inner, gap, sizeStep),
-            WindowCommandId.RightHalf => ComputeRightHalf(inner, gap, sizeStep),
-            WindowCommandId.TopHalf => ComputeTopHalf(inner, gap, sizeStep),
-            WindowCommandId.BottomHalf => ComputeBottomHalf(inner, gap, sizeStep),
+            WindowCommandId.LeftHalf => ComputeHalf(inner, gap, firstSide: true, vertical: false, sizeStep),
+            WindowCommandId.RightHalf => ComputeHalf(inner, gap, firstSide: false, vertical: false, sizeStep),
+            WindowCommandId.TopHalf => ComputeHalf(inner, gap, firstSide: true, vertical: true, sizeStep),
+            WindowCommandId.BottomHalf => ComputeHalf(inner, gap, firstSide: false, vertical: true, sizeStep),
 
             // Quarters (4)
             WindowCommandId.TopLeftQuarter => ComputeQuarter(inner, gap, leftSide: true, topSide: true, portrait, sizeStep),
@@ -213,7 +203,7 @@ public static class WindowPlacementEngine
             // Sizing (10 remaining; Restore handled above)
             WindowCommandId.Maximize => inner,
             WindowCommandId.AlmostMaximize => CenteredBox(inner, 0.90, 0.90),
-            WindowCommandId.ReasonableSize => CenteredBox(inner, 0.70, 0.75),
+            WindowCommandId.ReasonableSize => CenteredBox(inner, ReasonableWidthFraction, ReasonableHeightFraction),
             WindowCommandId.MaximizeHeight => MaximizeHeight(currentVisible, inner),
             WindowCommandId.MaximizeWidth => MaximizeWidth(currentVisible, inner),
             WindowCommandId.Center => CenterWindow(currentVisible, inner),
@@ -314,63 +304,34 @@ public static class WindowPlacementEngine
 
     // ==================== Command Calculators ====================
 
-    private static WindowRect ComputeLeftHalf(WindowRect inner, int gap, int step) =>
+    private static (int Start, int End) HalfCycleAxis(int origin, int length, bool firstSide, int gap, int step) =>
         (step % 3) switch
         {
-            0 => ColumnSpan(inner, 2, 0, 0, gap),
-            1 => ColumnSpan(inner, 3, 0, 1, gap),
-            _ => ColumnSpan(inner, 3, 0, 0, gap),
+            0 => GridSpan(origin, length, 2, firstSide ? 0 : 1, firstSide ? 0 : 1, gap),
+            1 => GridSpan(origin, length, 3, firstSide ? 0 : 1, firstSide ? 1 : 2, gap),
+            _ => GridSpan(origin, length, 3, firstSide ? 0 : 2, firstSide ? 0 : 2, gap),
         };
 
-    private static WindowRect ComputeRightHalf(WindowRect inner, int gap, int step) =>
-        (step % 3) switch
+    private static WindowRect ComputeHalf(WindowRect inner, int gap, bool firstSide, bool vertical, int step)
+    {
+        if (!vertical)
         {
-            0 => ColumnSpan(inner, 2, 1, 1, gap),
-            1 => ColumnSpan(inner, 3, 1, 2, gap),
-            _ => ColumnSpan(inner, 3, 2, 2, gap),
-        };
+            var (left, right) = HalfCycleAxis(inner.Left, inner.Width, firstSide, gap, step);
+            return new WindowRect(left, inner.Top, right, inner.Bottom);
+        }
 
-    private static WindowRect ComputeTopHalf(WindowRect inner, int gap, int step) =>
-        (step % 3) switch
-        {
-            0 => RowSpan(inner, 2, 0, 0, gap),
-            1 => RowSpan(inner, 3, 0, 1, gap),
-            _ => RowSpan(inner, 3, 0, 0, gap),
-        };
-
-    private static WindowRect ComputeBottomHalf(WindowRect inner, int gap, int step) =>
-        (step % 3) switch
-        {
-            0 => RowSpan(inner, 2, 1, 1, gap),
-            1 => RowSpan(inner, 3, 1, 2, gap),
-            _ => RowSpan(inner, 3, 2, 2, gap),
-        };
+        var (top, bottom) = HalfCycleAxis(inner.Top, inner.Height, firstSide, gap, step);
+        return new WindowRect(inner.Left, top, inner.Right, bottom);
+    }
 
     private static WindowRect ComputeQuarter(WindowRect inner, int gap, bool leftSide, bool topSide, bool portrait, int step)
     {
-        var phase = step % 3;
-        int left, right, top, bottom;
-
-        if (!portrait)
-        {
-            (left, right) = phase switch
-            {
-                0 => GridSpan(inner.Left, inner.Width, 2, leftSide ? 0 : 1, leftSide ? 0 : 1, gap),
-                1 => GridSpan(inner.Left, inner.Width, 3, leftSide ? 0 : 1, leftSide ? 1 : 2, gap),
-                _ => GridSpan(inner.Left, inner.Width, 3, leftSide ? 0 : 2, leftSide ? 0 : 2, gap),
-            };
-            (top, bottom) = GridSpan(inner.Top, inner.Height, 2, topSide ? 0 : 1, topSide ? 0 : 1, gap);
-        }
-        else
-        {
-            (left, right) = GridSpan(inner.Left, inner.Width, 2, leftSide ? 0 : 1, leftSide ? 0 : 1, gap);
-            (top, bottom) = phase switch
-            {
-                0 => GridSpan(inner.Top, inner.Height, 2, topSide ? 0 : 1, topSide ? 0 : 1, gap),
-                1 => GridSpan(inner.Top, inner.Height, 3, topSide ? 0 : 1, topSide ? 1 : 2, gap),
-                _ => GridSpan(inner.Top, inner.Height, 3, topSide ? 0 : 2, topSide ? 0 : 2, gap),
-            };
-        }
+        var (left, right) = !portrait
+            ? HalfCycleAxis(inner.Left, inner.Width, leftSide, gap, step)
+            : GridSpan(inner.Left, inner.Width, 2, leftSide ? 0 : 1, leftSide ? 0 : 1, gap);
+        var (top, bottom) = portrait
+            ? HalfCycleAxis(inner.Top, inner.Height, topSide, gap, step)
+            : GridSpan(inner.Top, inner.Height, 2, topSide ? 0 : 1, topSide ? 0 : 1, gap);
 
         return new WindowRect(left, top, right, bottom);
     }
@@ -477,7 +438,7 @@ public static class WindowPlacementEngine
 
     private static WindowRect CenterWindow(WindowRect current, WindowRect inner)
     {
-        if (current.IsEmpty) return CenteredBox(inner, 0.70, 0.75);
+        if (current.IsEmpty) return CenteredBox(inner, ReasonableWidthFraction, ReasonableHeightFraction);
         var width = Math.Min(current.Width, inner.Width);
         var height = Math.Min(current.Height, inner.Height);
         var left = inner.Left + (inner.Width - width) / 2;
@@ -499,20 +460,19 @@ public static class WindowPlacementEngine
 
         if (keepAspectRatio && curW > 0 && curH > 0)
         {
+            double scale;
             if (grow)
             {
                 var maxScale = Math.Min((double)inner.Width / curW, (double)inner.Height / curH);
-                var scale = Math.Min(1.0 + ResizeStepFraction, maxScale);
-                newW = Math.Max(1, (int)Math.Round(curW * scale));
-                newH = Math.Max(1, (int)Math.Round(curH * scale));
+                scale = Math.Min(1.0 + ResizeStepFraction, maxScale);
             }
             else
             {
                 var minScale = Math.Max((double)minW / curW, (double)minH / curH);
-                var scale = minScale >= 1.0 ? 1.0 : Math.Max(1.0 - ResizeStepFraction, minScale);
-                newW = Math.Max(1, (int)Math.Round(curW * scale));
-                newH = Math.Max(1, (int)Math.Round(curH * scale));
+                scale = minScale >= 1.0 ? 1.0 : Math.Max(1.0 - ResizeStepFraction, minScale);
             }
+            newW = Math.Max(1, (int)Math.Round(curW * scale));
+            newH = Math.Max(1, (int)Math.Round(curH * scale));
         }
         else
         {
@@ -572,8 +532,8 @@ public static class WindowPlacementEngine
         var srcInner = currentMonitor.WorkArea.Inset(gap);
         var dstInner = targetMonitor.WorkArea.Inset(gap);
 
-        var relW = srcInner.Width > 0 ? Math.Clamp((double)currentVisible.Width / srcInner.Width, 0.05, 1.0) : 0.70;
-        var relH = srcInner.Height > 0 ? Math.Clamp((double)currentVisible.Height / srcInner.Height, 0.05, 1.0) : 0.75;
+        var relW = srcInner.Width > 0 ? Math.Clamp((double)currentVisible.Width / srcInner.Width, 0.05, 1.0) : ReasonableWidthFraction;
+        var relH = srcInner.Height > 0 ? Math.Clamp((double)currentVisible.Height / srcInner.Height, 0.05, 1.0) : ReasonableHeightFraction;
         var relX = srcInner.Width > 0 ? Math.Clamp((double)(currentVisible.Left - srcInner.Left) / srcInner.Width, 0.0, Math.Max(0.0, 1.0 - relW)) : 0.15;
         var relY = srcInner.Height > 0 ? Math.Clamp((double)(currentVisible.Top - srcInner.Top) / srcInner.Height, 0.0, Math.Max(0.0, 1.0 - relH)) : 0.125;
 

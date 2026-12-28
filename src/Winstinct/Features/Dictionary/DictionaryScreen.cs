@@ -22,8 +22,6 @@ namespace Winstinct.Features.Dictionary;
 /// </summary>
 public sealed class DictionaryScreen : IPaletteScreen
 {
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
-
     private static readonly string[] StarterWords =
     [
         "aesthetic",
@@ -58,9 +56,7 @@ public sealed class DictionaryScreen : IPaletteScreen
     private string? _pendingInitialQuery;
 
     public string Placeholder => L.DefineWordPlaceholder;
-    public bool IsRoot { get; init; }
     public bool UsesSplitPane => true;
-    public bool ClickSelects => true;
     public string? EmptyMessage => L.T("No matching words found", "未找到匹配的词条");
     public string? FilterButtonTitle => ScopeTitle(_scope);
     public int ActiveFilterIndex => (int)_scope;
@@ -120,26 +116,19 @@ public sealed class DictionaryScreen : IPaletteScreen
         _ => string.Empty,
     };
 
-    public void Activate(Row row)
+    public void Activate(Row row) => _host.Guard(() =>
     {
-        try
+        switch (row)
         {
-            switch (row)
-            {
-                case CustomRow { Tag: DictionaryRowData data }:
-                    RecordRecent(data.Entry.Word);
-                    CopyDefinition(data.Entry);
-                    break;
-                case MessageRow { Perform: { } perform }:
-                    perform();
-                    break;
-            }
+            case CustomRow { Tag: DictionaryRowData data }:
+                RecordRecent(data.Entry.Word);
+                CopyDefinition(data.Entry);
+                break;
+            case MessageRow { Perform: { } perform }:
+                perform();
+                break;
         }
-        catch (Exception ex)
-        {
-            _host.ShowNotice(ex.Message, isError: true);
-        }
-    }
+    });
 
     public IReadOnlyList<PaletteMenuItem> Actions(Row row)
     {
@@ -147,14 +136,14 @@ public sealed class DictionaryScreen : IPaletteScreen
         {
             return
             [
-                new PaletteMenuItem(L.T("Open Dictionary Folder", "打开词典包文件夹"), "\uED43", () => Guard(OpenDictionaryFolder)),
+                new PaletteMenuItem(L.T("Open Dictionary Folder", "打开词典包文件夹"), "\uED43", () => _host.Guard(OpenDictionaryFolder)),
             ];
         }
 
         var entry = data.Entry;
         return
         [
-            new PaletteMenuItem(L.T("Copy Definition", "复制释义"), "\uE8C8", () => Guard(() =>
+            new PaletteMenuItem(L.T("Copy Definition", "复制释义"), "\uE8C8", () => _host.Guard(() =>
             {
                 RecordRecent(entry.Word);
                 CopyDefinition(entry);
@@ -162,7 +151,7 @@ public sealed class DictionaryScreen : IPaletteScreen
             {
                 Shortcut = new Chord(VirtualKey.Enter),
             },
-            new PaletteMenuItem(L.T("Copy Word", "复制单词"), "\uE8AC", () => Guard(() =>
+            new PaletteMenuItem(L.T("Copy Word", "复制单词"), "\uE8AC", () => _host.Guard(() =>
             {
                 RecordRecent(entry.Word);
                 FileEffects.CopyText(entry.Word);
@@ -171,11 +160,11 @@ public sealed class DictionaryScreen : IPaletteScreen
             {
                 Shortcut = new Chord(VirtualKey.C, Control: true),
             },
-            new PaletteMenuItem(L.T("Copy Synonyms", "复制同义词"), "\uE8B8", () => Guard(() => CopySynonyms(entry)))
+            new PaletteMenuItem(L.T("Copy Synonyms", "复制同义词"), "\uE8B8", () => _host.Guard(() => CopySynonyms(entry)))
             {
                 Shortcut = new Chord(VirtualKey.C, Control: true, Shift: true),
             },
-            new PaletteMenuItem(L.T("Open Dictionary Folder", "打开词典包文件夹"), "\uED43", () => Guard(OpenDictionaryFolder))
+            new PaletteMenuItem(L.T("Open Dictionary Folder", "打开词典包文件夹"), "\uED43", () => _host.Guard(OpenDictionaryFolder))
             {
                 StartsSection = true,
             },
@@ -267,7 +256,7 @@ public sealed class DictionaryScreen : IPaletteScreen
             stemContent.Children.Add(new TextBlock
             {
                 Text = "\uE8AB",
-                FontFamily = GlyphFont,
+                FontFamily = PaletteTheme.GlyphFont,
                 FontSize = 11,
                 Foreground = new SolidColorBrush(theme.IsDark ? indigoTop : indigoBottom),
                 VerticalAlignment = VerticalAlignment.Center,
@@ -313,10 +302,7 @@ public sealed class DictionaryScreen : IPaletteScreen
         };
     }
 
-    public void Deactivate()
-    {
-        // Stateless per-session; no subscriptions to detach.
-    }
+    public void Deactivate() { }
 
     private Border BuildSenseCard(int index, DictionarySense sense, PaletteTheme theme)
     {
@@ -551,9 +537,12 @@ public sealed class DictionaryScreen : IPaletteScreen
                 rows.Count == 0 ? L.Results : L.Suggestions,
                 IsFirst: rows.Count == 0));
 
+            var hasExternalPacks = _core.Dictionary.LoadedPackCount > 0;
             foreach (var entry in otherSuggestions)
             {
-                var source = _core.Dictionary.Lookup(entry.Word, _scope)?.Source ?? "built-in";
+                var source = hasExternalPacks
+                    ? _core.Dictionary.Lookup(entry.Word, _scope)?.Source ?? "built-in"
+                    : "built-in";
                 rows.Add(CreateEntryRow(entry, stemmedFrom: null, source, idPrefix: "dict-sug:"));
             }
         }
@@ -566,17 +555,21 @@ public sealed class DictionaryScreen : IPaletteScreen
         var rows = new List<Row>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        // Recent lookups section
-        var recentHits = new List<DictionaryLookupResult>();
-        foreach (var word in RecentWords)
+        List<DictionaryLookupResult> CollectLookups(IEnumerable<string> words)
         {
-            var hit = _core.Dictionary.Lookup(word, _scope);
-            if (hit is not null && seen.Add(hit.Entry.Word))
+            var hits = new List<DictionaryLookupResult>();
+            foreach (var word in words)
             {
-                recentHits.Add(hit);
+                var hit = _core.Dictionary.Lookup(word, _scope);
+                if (hit is not null && seen.Add(hit.Entry.Word))
+                {
+                    hits.Add(hit);
+                }
             }
+            return hits;
         }
 
+        var recentHits = CollectLookups(RecentWords);
         if (recentHits.Count > 0)
         {
             rows.Add(new HeaderRow(L.Recent, IsFirst: true));
@@ -586,16 +579,7 @@ public sealed class DictionaryScreen : IPaletteScreen
             }
         }
 
-        // Curated starter words section
-        var starters = new List<DictionaryLookupResult>();
-        foreach (var word in StarterWords)
-        {
-            var hit = _core.Dictionary.Lookup(word, _scope);
-            if (hit is not null && seen.Add(hit.Entry.Word))
-            {
-                starters.Add(hit);
-            }
-        }
+        var starters = CollectLookups(StarterWords);
 
         if (starters.Count == 0)
         {
@@ -684,12 +668,6 @@ public sealed class DictionaryScreen : IPaletteScreen
         _host.Dismiss();
     }
 
-    private void Guard(Action action)
-    {
-        try { action(); }
-        catch (Exception ex) { _host.ShowNotice(ex.Message, isError: true); }
-    }
-
     private Control BuildEmptyPreview(PaletteTheme theme)
     {
         var wordCount = DictionaryEngine.BuiltInEntries.Count;
@@ -709,7 +687,7 @@ public sealed class DictionaryScreen : IPaletteScreen
                 new TextBlock
                 {
                     Text = "\uE82D",
-                    FontFamily = GlyphFont,
+                    FontFamily = PaletteTheme.GlyphFont,
                     FontSize = 28,
                     Foreground = theme.TextTertiary,
                     HorizontalAlignment = HorizontalAlignment.Center,

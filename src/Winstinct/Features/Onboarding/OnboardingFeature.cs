@@ -15,7 +15,14 @@ public static class OnboardingFeature
     {
         ArgumentNullException.ThrowIfNull(core);
         core.OpenWelcomeWizard = () => Dispatcher.UIThread.Post(() => ShowOrFocus(core));
-        core.RegisterDisposable(new WizardCleanup());
+        core.RegisterDisposable(() =>
+        {
+            if (_window is { IsOpen: true } win)
+            {
+                Dispatcher.UIThread.Post(() => win.Close());
+            }
+            _window = null;
+        });
     }
 
     public static WelcomeWizardWindow ShowOrFocus(AppCore core)
@@ -25,12 +32,12 @@ public static class OnboardingFeature
         {
             _window = new WelcomeWizardWindow(core);
             _window.Closed += (_, _) => _window = null;
-            _window.Show();
-            _window.Activate();
-            return _window;
+        }
+        else if (_window.WindowState == WindowState.Minimized)
+        {
+            _window.WindowState = WindowState.Normal;
         }
 
-        if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
         _window.Show();
         _window.Activate();
         return _window;
@@ -38,16 +45,4 @@ public static class OnboardingFeature
 
     public static Task RenderPreviewPngAsync(AppCore core, string path, bool isDark) =>
         WelcomeWizardWindow.RenderPreviewPngAsync(core, path, isDark);
-
-    private sealed class WizardCleanup : IDisposable
-    {
-        public void Dispose()
-        {
-            if (_window is { IsOpen: true } win)
-            {
-                Dispatcher.UIThread.Post(() => win.Close());
-            }
-            _window = null;
-        }
-    }
 }

@@ -17,6 +17,9 @@ public static class DeepLinkParser
     public const int MaxContextBytes = 65_536;
     public const int MaxArgumentCount = 32;
 
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private static readonly JsonDocumentOptions ContextJsonOptions = new() { MaxDepth = 32 };
+
     /// <summary>Returns the canonical URI path slug for <paramref name="kind"/>.</summary>
     public static string ToSlug(DeepLinkTargetKind kind) => kind switch
     {
@@ -41,55 +44,22 @@ public static class DeepLinkParser
             return false;
         }
 
-        switch (slug.Trim().ToLowerInvariant())
+        DeepLinkTargetKind? parsed = slug.Trim().ToLowerInvariant() switch
         {
-            case "command":
-            case "commands":
-            case "cmd":
-                kind = DeepLinkTargetKind.Command;
-                return true;
-            case "settings":
-            case "setting":
-            case "preferences":
-                kind = DeepLinkTargetKind.Settings;
-                return true;
-            case "quicklink":
-            case "quicklinks":
-                kind = DeepLinkTargetKind.Quicklink;
-                return true;
-            case "snippet":
-            case "snippets":
-                kind = DeepLinkTargetKind.Snippet;
-                return true;
-            case "note":
-            case "notes":
-                kind = DeepLinkTargetKind.Note;
-                return true;
-            case "window-command":
-            case "windowcommand":
-            case "window":
-            case "wm":
-                kind = DeepLinkTargetKind.WindowCommand;
-                return true;
-            case "system-action":
-            case "systemaction":
-            case "system":
-                kind = DeepLinkTargetKind.SystemAction;
-                return true;
-            case "custom-command":
-            case "customcommand":
-            case "script":
-                kind = DeepLinkTargetKind.CustomCommand;
-                return true;
-            case "file-search":
-            case "filesearch":
-            case "files":
-                kind = DeepLinkTargetKind.FileSearch;
-                return true;
-            default:
-                kind = default;
-                return false;
-        }
+            "command" or "commands" or "cmd" => DeepLinkTargetKind.Command,
+            "settings" or "setting" or "preferences" => DeepLinkTargetKind.Settings,
+            "quicklink" or "quicklinks" => DeepLinkTargetKind.Quicklink,
+            "snippet" or "snippets" => DeepLinkTargetKind.Snippet,
+            "note" or "notes" => DeepLinkTargetKind.Note,
+            "window-command" or "windowcommand" or "window" or "wm" => DeepLinkTargetKind.WindowCommand,
+            "system-action" or "systemaction" or "system" => DeepLinkTargetKind.SystemAction,
+            "custom-command" or "customcommand" or "script" => DeepLinkTargetKind.CustomCommand,
+            "file-search" or "filesearch" or "files" => DeepLinkTargetKind.FileSearch,
+            _ => null,
+        };
+
+        kind = parsed.GetValueOrDefault();
+        return parsed.HasValue;
     }
 
     /// <summary>Parses a <c>winstinct://</c> URI or throws <see cref="FormatException"/> with a descriptive error.</summary>
@@ -101,10 +71,6 @@ public static class DeepLinkParser
         }
         return request;
     }
-
-    /// <summary>Attempts to parse and validate a <c>winstinct://</c> URI.</summary>
-    public static bool TryParse(string? uri, out DeepLinkRequest? request) =>
-        TryParse(uri, out request, out _);
 
     /// <summary>Attempts to parse and validate a <c>winstinct://</c> URI, returning a diagnostic message on failure.</summary>
     public static bool TryParse(string? uri, out DeepLinkRequest? request, out string? error)
@@ -195,7 +161,7 @@ public static class DeepLinkParser
         }
 
         targetId = targetId.Trim();
-        if (ContainsControlChars(targetId) || targetId.Contains("..", StringComparison.Ordinal) || targetId.Contains('\\'))
+        if (HasUnsafeTargetChars(targetId))
         {
             error = "Deep-link target identifier contains disallowed characters or path traversal.";
             return false;
@@ -313,7 +279,7 @@ public static class DeepLinkParser
         {
             throw new ArgumentException($"Target kind '{ToSlug(kind)}' requires a non-empty targetId.", nameof(targetId));
         }
-        if (ContainsControlChars(cleanTarget) || cleanTarget.Contains("..", StringComparison.Ordinal) || cleanTarget.Contains('\\'))
+        if (HasUnsafeTargetChars(cleanTarget))
         {
             throw new ArgumentException("Target identifier contains disallowed characters or path traversal.", nameof(targetId));
         }
@@ -395,8 +361,9 @@ public static class DeepLinkParser
     private static bool AllowsEmptyTargetId(DeepLinkTargetKind kind) =>
         kind is DeepLinkTargetKind.Settings or DeepLinkTargetKind.FileSearch;
 
-    private static bool ContainsControlChars(string value)
+    private static bool HasUnsafeTargetChars(string value)
     {
+        if (value.Contains("..", StringComparison.Ordinal) || value.Contains('\\')) return true;
         for (var i = 0; i < value.Length; i++)
         {
             if (value[i] < 0x20 || value[i] == 0x7F) return true;
@@ -408,7 +375,7 @@ public static class DeepLinkParser
     {
         try
         {
-            using var _ = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 32 });
+            using var _ = JsonDocument.Parse(text, ContextJsonOptions);
             error = null;
             return true;
         }
@@ -472,8 +439,7 @@ public static class DeepLinkParser
 
         try
         {
-            var strictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-            decoded = strictUtf8.GetString(buffer, 0, writePos);
+            decoded = StrictUtf8.GetString(buffer, 0, writePos);
             return true;
         }
         catch (DecoderFallbackException)

@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -14,13 +15,11 @@ using PaletteMenuItem = Winstinct.Palette.MenuItem;
 namespace Winstinct.Features.Snippets;
 
 /// <summary>
-/// Clean Liquid Glass in-palette editor for creating or modifying Winstinct text snippets,
-/// with clickable dynamic placeholder insertion chips and instant auto-expander reload.
+/// In-palette editor for creating or modifying Winstinct text snippets,
+/// with placeholder insertion chips and instant auto-expander reload.
 /// </summary>
 public sealed class SnippetEditorScreen : IPaletteScreen
 {
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
-
     private static readonly (string Token, string TipEn, string TipZh)[] PlaceholderChips =
     [
         ("{clipboard}", "Current clipboard text", "当前剪贴板文本"),
@@ -55,9 +54,7 @@ public sealed class SnippetEditorScreen : IPaletteScreen
     private readonly Button _saveButton;
 
     public string Placeholder => string.Empty;
-    public bool IsRoot { get; init; }
     public bool ShowSearchBox => false;
-    public bool UsesSplitPane => false;
     public IReadOnlyList<Row> Rows => [];
     public Control? CustomBody => _body;
     public string? CustomPrimaryTitle => L.Save;
@@ -146,7 +143,7 @@ public sealed class SnippetEditorScreen : IPaletteScreen
         {
             Text = existing?.Keyword ?? string.Empty,
             PlaceholderText = L.T("e.g. !sig", "例如：!sig"),
-            FontFamily = MonoFont,
+            FontFamily = PaletteTheme.MonoFont,
             FontSize = 13,
             Padding = new Thickness(10, 6),
             CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
@@ -220,7 +217,7 @@ public sealed class SnippetEditorScreen : IPaletteScreen
                 "输入片段模板内容… 支持 {clipboard}、{date}、{time}、{uuid}、{cursor}、{argument}"),
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
-            FontFamily = MonoFont,
+            FontFamily = PaletteTheme.MonoFont,
             FontSize = 12.5,
             MinHeight = 108,
             MaxHeight = 126,
@@ -254,17 +251,16 @@ public sealed class SnippetEditorScreen : IPaletteScreen
         root.Children.Add(contentSection);
 
         // Clickable placeholder insertion chips
-        var chipsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var chipWrap = new WrapPanel { Orientation = Orientation.Horizontal };
         _chipsLabel = new TextBlock
         {
             Text = L.T("Insert:", "插入："),
             FontSize = 11.5,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 2, 0),
+            Margin = new Thickness(0, 0, 6, 4),
         };
-        chipsRow.Children.Add(_chipsLabel);
+        chipWrap.Children.Add(_chipsLabel);
 
-        var chipWrap = new WrapPanel { Orientation = Orientation.Horizontal };
         foreach (var (token, tipEn, tipZh) in PlaceholderChips)
         {
             var captured = token;
@@ -273,7 +269,7 @@ public sealed class SnippetEditorScreen : IPaletteScreen
                 Content = new TextBlock
                 {
                     Text = captured,
-                    FontFamily = MonoFont,
+                    FontFamily = PaletteTheme.MonoFont,
                     FontSize = 11.5,
                 },
                 Focusable = false,
@@ -288,8 +284,7 @@ public sealed class SnippetEditorScreen : IPaletteScreen
             _chipButtons.Add(chip);
             chipWrap.Children.Add(chip);
         }
-        chipsRow.Children.Add(chipWrap);
-        root.Children.Add(chipsRow);
+        root.Children.Add(chipWrap);
 
         // Footer: Validation message + Cancel / Save buttons
         var footer = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 2, 0, 0) };
@@ -325,7 +320,8 @@ public sealed class SnippetEditorScreen : IPaletteScreen
             FontWeight = FontWeight.SemiBold,
             Foreground = Brushes.White,
             CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(0),
+            BorderThickness = new Thickness(1),
+            BorderBrush = PaletteTheme.Transparent,
             Cursor = new Cursor(StandardCursorType.Hand),
         };
         _saveButton.Click += (_, _) => Save();
@@ -336,8 +332,8 @@ public sealed class SnippetEditorScreen : IPaletteScreen
 
         _body = new ScrollViewer
         {
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Content = root,
         };
 
@@ -463,10 +459,7 @@ public sealed class SnippetEditorScreen : IPaletteScreen
             SnippetsFeature.NotifySnippetsChanged(_core);
             _onSaved?.Invoke(saved);
             _host.ShowNotice(L.T("Snippet saved", "文本片段已保存"));
-            if (!_host.PopScreen())
-            {
-                _host.Dismiss();
-            }
+            CloseScreen();
         }
         catch (Exception ex)
         {
@@ -484,10 +477,7 @@ public sealed class SnippetEditorScreen : IPaletteScreen
             {
                 SnippetsFeature.NotifySnippetsChanged(_core);
                 _host.ShowNotice(L.T("Snippet deleted", "文本片段已删除"));
-                if (!_host.PopScreen())
-                {
-                    _host.Dismiss();
-                }
+                CloseScreen();
             }
         }
         catch (Exception ex)
@@ -496,7 +486,9 @@ public sealed class SnippetEditorScreen : IPaletteScreen
         }
     }
 
-    private void Cancel()
+    private void Cancel() => CloseScreen();
+
+    private void CloseScreen()
     {
         if (!_host.PopScreen())
         {
@@ -558,16 +550,10 @@ public sealed class SnippetEditorScreen : IPaletteScreen
         _cancelButton.BorderBrush = theme.CardStroke;
         _cancelButton.Foreground = theme.TextPrimary;
 
-        var (top, bottom) = PaletteTheme.TileFill(IconTint.Purple);
-        _saveButton.Background = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-            GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-        };
+        _saveButton.Background = PaletteTheme.TileBrush(IconTint.Purple);
     }
 
-    private static void StyleTextBox(TextBox box, PaletteTheme theme)
+    internal static void StyleTextBox(TextBox box, PaletteTheme theme)
     {
         box.Background = theme.ControlSurface;
         box.BorderBrush = theme.CardStroke;

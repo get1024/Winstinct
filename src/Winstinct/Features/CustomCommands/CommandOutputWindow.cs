@@ -6,14 +6,12 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Styling;
 using Avalonia.Threading;
 using Winstinct.Core.CustomCommands;
 using Winstinct.Core.Settings;
 using Winstinct.Launcher;
 using Winstinct.Services;
 using Winstinct.UI;
-using Path = System.IO.Path;
 
 namespace Winstinct.Features.CustomCommands;
 
@@ -26,12 +24,10 @@ public sealed class CommandOutputWindow : Window
 {
     private const int MaxRenderedLines = 2_000;
 
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
-
     private readonly AppCore _core;
     private readonly CommandInvocation _invocation;
     private readonly JobProcessRunner _runner = new();
+    private readonly Dictionary<(uint Argb, bool LightForeground), SolidColorBrush> _ansiBrushCache = [];
     private readonly DispatcherTimer _flushTimer;
     private readonly DispatcherTimer _copyResetTimer;
 
@@ -42,8 +38,7 @@ public sealed class CommandOutputWindow : Window
     private readonly Grid _headerBar;
     private readonly TextBlock _titleText;
     private readonly TextBlock _subtitleText;
-    private readonly Border _statusPill;
-    private readonly TextBlock _statusText;
+    private readonly ContentControl _statusHost;
     private readonly Rectangle _headerDivider;
     private readonly Border _terminalCard;
     private readonly ScrollViewer _outputScroller;
@@ -87,8 +82,7 @@ public sealed class CommandOutputWindow : Window
         TransparencyLevelHint = [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.None];
         Background = Brushes.Transparent;
 
-        var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Winstinct.ico");
-        if (File.Exists(icoPath)) Icon = new WindowIcon(icoPath);
+        SubWindowChrome.ApplyWindowIcon(this);
 
         // Top drag title bar (height 34 clears Windows caption buttons on top-right cleanly).
         _topHairline = new Border
@@ -150,7 +144,7 @@ public sealed class CommandOutputWindow : Window
         {
             Text = subtitle,
             FontSize = 11.5,
-            FontFamily = MonoFont,
+            FontFamily = PaletteTheme.MonoFont,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
         titleStack.Children.Add(_titleText);
@@ -158,29 +152,16 @@ public sealed class CommandOutputWindow : Window
         Grid.SetColumn(titleStack, 1);
         _headerBar.Children.Add(titleStack);
 
-        _statusText = new TextBlock
-        {
-            FontSize = 11.5,
-            FontWeight = FontWeight.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        _statusPill = new Border
-        {
-            CornerRadius = new CornerRadius(10),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(10, 4),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = _statusText,
-        };
-        Grid.SetColumn(_statusPill, 2);
-        _headerBar.Children.Add(_statusPill);
+        _statusHost = new ContentControl { VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(_statusHost, 2);
+        _headerBar.Children.Add(_statusHost);
 
         _headerDivider = new Rectangle { Height = 1 };
 
         // Streaming ANSI terminal surface.
         _outputText = new SelectableTextBlock
         {
-            FontFamily = MonoFont,
+            FontFamily = PaletteTheme.MonoFont,
             FontSize = 12.5,
             LineHeight = 18.5,
             TextWrapping = TextWrapping.Wrap,
@@ -188,7 +169,7 @@ public sealed class CommandOutputWindow : Window
         _emptyHint = new TextBlock
         {
             Text = L.T("Waiting for output…", "等待输出…"),
-            FontFamily = MonoFont,
+            FontFamily = PaletteTheme.MonoFont,
             FontSize = 12.5,
             VerticalAlignment = VerticalAlignment.Top,
             IsHitTestVisible = false,
@@ -229,7 +210,7 @@ public sealed class CommandOutputWindow : Window
         _elapsedText = new TextBlock
         {
             FontSize = 12,
-            FontFamily = MonoFont,
+            FontFamily = PaletteTheme.MonoFont,
             VerticalAlignment = VerticalAlignment.Center,
         };
         footerBar.Children.Add(_elapsedText);
@@ -316,15 +297,11 @@ public sealed class CommandOutputWindow : Window
 
         WireWindowEvents();
         SyncRequestedThemeFromSettings();
-        _theme = ResolveTheme();
+        _theme = SubWindowChrome.ResolveWindowTheme(this);
         ApplyTheme();
-        UpdateStatusAndButtons();
     }
 
-    public void StartExecution()
-    {
-        LaunchRun();
-    }
+    public void StartExecution() => LaunchRun();
 
     private void WireWindowEvents()
     {
@@ -347,7 +324,7 @@ public sealed class CommandOutputWindow : Window
         ActualThemeVariantChanged += (_, _) =>
         {
             if (_syncingTheme) return;
-            _theme = ResolveTheme();
+            _theme = SubWindowChrome.ResolveWindowTheme(this);
             ApplyTheme();
             RenderAnsiOutput();
         };
@@ -373,7 +350,7 @@ public sealed class CommandOutputWindow : Window
         {
             if (!_isOpen) return;
             SyncRequestedThemeFromSettings();
-            _theme = ResolveTheme();
+            _theme = SubWindowChrome.ResolveWindowTheme(this);
             ApplyTheme();
             RenderAnsiOutput();
         });
@@ -389,7 +366,7 @@ public sealed class CommandOutputWindow : Window
         }
         if (e.KeyModifiers == KeyModifiers.Control && e.Key == Key.R)
         {
-            LaunchRun();
+            if (!_isRunning) LaunchRun();
             e.Handled = true;
             return;
         }
@@ -517,13 +494,17 @@ public sealed class CommandOutputWindow : Window
 
     private IBrush ResolveAnsiBrush(uint argb, bool isForeground)
     {
+        var lightForeground = isForeground && !_theme.IsDark;
+        var key = (argb, lightForeground);
+        if (_ansiBrushCache.TryGetValue(key, out var cached)) return cached;
+
         var a = (byte)((argb >> 24) & 0xFF);
         var r = (byte)((argb >> 16) & 0xFF);
         var g = (byte)((argb >> 8) & 0xFF);
         var b = (byte)(argb & 0xFF);
 
         // Keep light-mode ANSI text crisp when a terminal emits very bright gray/white foregrounds.
-        if (isForeground && !_theme.IsDark)
+        if (lightForeground)
         {
             var luminance = 0.299 * r + 0.587 * g + 0.114 * b;
             if (luminance > 195)
@@ -534,7 +515,9 @@ public sealed class CommandOutputWindow : Window
             }
         }
 
-        return new SolidColorBrush(Color.FromArgb(a == 0 ? (byte)255 : a, r, g, b));
+        var brush = new SolidColorBrush(Color.FromArgb(a == 0 ? (byte)255 : a, r, g, b));
+        _ansiBrushCache[key] = brush;
+        return brush;
     }
 
     private void UpdateStatusAndButtons()
@@ -544,33 +527,17 @@ public sealed class CommandOutputWindow : Window
         _runAgainButton.IsEnabled = !_isRunning;
         _runAgainButton.Opacity = _isRunning ? 0.55 : 1.0;
 
-        Color accent;
-        string label;
-        if (_isRunning)
-        {
-            accent = _theme.IsDark ? Color.FromRgb(77, 163, 255) : Color.FromRgb(26, 111, 235);
-            label = L.T("Running…", "运行中…");
-        }
-        else if (_lastStopped)
-        {
-            accent = _theme.IsDark ? Color.FromRgb(251, 191, 36) : Color.FromRgb(217, 119, 6);
-            label = L.T("Stopped", "已停止");
-        }
-        else if (_lastExitCode == 0)
-        {
-            accent = _theme.IsDark ? Color.FromRgb(74, 222, 128) : Color.FromRgb(22, 163, 74);
-            label = L.T("Exit 0", "退出码 0");
-        }
-        else
-        {
-            accent = Color.FromRgb(255, 69, 58);
-            label = L.T($"Exit {_lastExitCode ?? -1}", $"退出码 {_lastExitCode ?? -1}");
-        }
+        var (accentBrush, label) = _isRunning
+            ? (_theme.Accent, L.T("Running…", "运行中…"))
+            : _lastStopped
+                ? (_theme.Warning, L.T("Stopped", "已停止"))
+                : _lastExitCode == 0
+                    ? (_theme.Success, L.T("Exit 0", "退出码 0"))
+                    : (_theme.Destructive, L.T($"Exit {_lastExitCode ?? -1}", $"退出码 {_lastExitCode ?? -1}"));
 
-        _statusText.Text = label;
-        _statusText.Foreground = new SolidColorBrush(accent);
-        _statusPill.Background = new SolidColorBrush(Color.FromArgb(_theme.IsDark ? (byte)42 : (byte)28, accent.R, accent.G, accent.B));
-        _statusPill.BorderBrush = new SolidColorBrush(Color.FromArgb(120, accent.R, accent.G, accent.B));
+        var pill = SubWindowChrome.StatusPill(label, accentBrush, _theme);
+        pill.Padding = new Thickness(10, 4);
+        _statusHost.Content = pill;
     }
 
     private void UpdateElapsedLabel()
@@ -587,12 +554,7 @@ public sealed class CommandOutputWindow : Window
         _syncingTheme = true;
         try
         {
-            RequestedThemeVariant = _core.Settings.ThemeMode switch
-            {
-                ThemeMode.Dark => ThemeVariant.Dark,
-                ThemeMode.Light => ThemeVariant.Light,
-                _ => ThemeVariant.Default,
-            };
+            RequestedThemeVariant = SubWindowChrome.ToThemeVariant(_core.Settings.ThemeMode);
         }
         finally
         {
@@ -600,39 +562,10 @@ public sealed class CommandOutputWindow : Window
         }
     }
 
-    private PaletteTheme ResolveTheme()
-    {
-        if (RequestedThemeVariant == ThemeVariant.Dark) return PaletteTheme.Dark;
-        if (RequestedThemeVariant == ThemeVariant.Light) return PaletteTheme.Light;
-        return PaletteTheme.For(ActualThemeVariant);
-    }
-
     private void ApplyTheme()
     {
         var theme = _theme;
-        _windowRoot.Background = theme.IsDark
-            ? new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                GradientStops =
-                {
-                    new GradientStop(Color.FromArgb(246, 17, 21, 31), 0),
-                    new GradientStop(Color.FromArgb(246, 12, 16, 24), 0.55),
-                    new GradientStop(Color.FromArgb(246, 16, 20, 32), 1),
-                },
-            }
-            : new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                GradientStops =
-                {
-                    new GradientStop(Color.FromArgb(250, 243, 247, 253), 0),
-                    new GradientStop(Color.FromArgb(250, 235, 241, 250), 0.55),
-                    new GradientStop(Color.FromArgb(250, 241, 245, 252), 1),
-                },
-            };
+        _windowRoot.Background = SubWindowChrome.WindowCanvas(theme);
 
         _topHairline.Background = new SolidColorBrush(theme.IsDark
             ? Color.FromArgb(52, 255, 255, 255)
@@ -674,7 +607,7 @@ public sealed class CommandOutputWindow : Window
         row.Children.Add(new TextBlock
         {
             Text = glyph,
-            FontFamily = GlyphFont,
+            FontFamily = PaletteTheme.GlyphFont,
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
         });

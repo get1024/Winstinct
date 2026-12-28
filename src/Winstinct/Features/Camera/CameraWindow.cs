@@ -9,7 +9,6 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
-using Avalonia.Styling;
 using Avalonia.Threading;
 using SkiaSharp;
 using Winstinct.Core.Camera;
@@ -27,8 +26,8 @@ using Path = System.IO.Path;
 namespace Winstinct.Features.Camera;
 
 /// <summary>
-/// Dedicated floating Avalonia 12 Liquid Glass Mirror &amp; Camera Preview window (480×370, Topmost,
-/// Dark/Light aware) backed by WinRT <see cref="MediaCapture"/> and <see cref="MediaFrameReader"/>
+/// Dedicated floating Mirror &amp; Camera Preview window (480×370, Topmost, Dark/Light aware)
+/// backed by WinRT <see cref="MediaCapture"/> and <see cref="MediaFrameReader"/>
 /// with instantaneous webcam hardware release on close.
 /// </summary>
 public sealed class CameraWindow : Window
@@ -41,7 +40,6 @@ public sealed class CameraWindow : Window
     private const int HResultNoCaptureDevices = unchecked((int)0xC00D3704);
 
     private static readonly uint CfPng = RegisterClipboardFormatW("PNG");
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
 
     private readonly AppCore _core;
     private readonly CancellationTokenSource _lifetimeCts = new();
@@ -66,6 +64,7 @@ public sealed class CameraWindow : Window
     private readonly Image _previewImage;
     private readonly ScaleTransform _mirrorTransform;
     private readonly Border _loadingOverlay;
+    private readonly TextBlock _loadingGlyph;
     private readonly TextBlock _loadingText;
     private readonly Border _emptyStateCard;
     private readonly TextBlock _emptyGlyph;
@@ -98,7 +97,6 @@ public sealed class CameraWindow : Window
     private IReadOnlyList<CameraDeviceInfo> _devices = [];
     private CameraState _state = CameraState.Idle;
     private WriteableBitmap? _writeableBitmap;
-    private byte[]? _stagingBytes;
     private byte[]? _latestPixels;
     private int _latestWidth;
     private int _latestHeight;
@@ -126,8 +124,7 @@ public sealed class CameraWindow : Window
         Background = Brushes.Transparent;
         Topmost = true;
 
-        var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Winstinct.ico");
-        if (File.Exists(icoPath)) Icon = new WindowIcon(icoPath);
+        SubWindowChrome.ApplyWindowIcon(this);
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.3) };
 
@@ -157,7 +154,7 @@ public sealed class CameraWindow : Window
             Spacing = 7,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        brandStack.Children.Add(BuildMiniCameraBadge());
+        brandStack.Children.Add(SubWindowChrome.CreateMiniBadge("\uE722", IconTint.Teal, size: 18));
         _windowTitleText = new TextBlock
         {
             Text = L.T("Camera", "悬浮相机"),
@@ -237,6 +234,13 @@ public sealed class CameraWindow : Window
         viewportStage.Children.Add(_previewImage);
 
         // Loading overlay
+        _loadingGlyph = new TextBlock
+        {
+            Text = "\uE722",
+            FontFamily = PaletteTheme.GlyphFont,
+            FontSize = 22,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
         _loadingText = new TextBlock
         {
             Text = L.T("Starting camera…", "正在启动摄像头…"),
@@ -254,17 +258,7 @@ public sealed class CameraWindow : Window
             {
                 Spacing = 6,
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Children =
-                {
-                    new TextBlock
-                    {
-                        Text = "\uE722",
-                        FontFamily = GlyphFont,
-                        FontSize = 22,
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                    },
-                    _loadingText,
-                },
+                Children = { _loadingGlyph, _loadingText },
             },
         };
         viewportStage.Children.Add(_loadingOverlay);
@@ -273,7 +267,7 @@ public sealed class CameraWindow : Window
         _emptyGlyph = new TextBlock
         {
             Text = "\uE722",
-            FontFamily = GlyphFont,
+            FontFamily = PaletteTheme.GlyphFont,
             FontSize = 28,
             HorizontalAlignment = HorizontalAlignment.Center,
         };
@@ -305,13 +299,14 @@ public sealed class CameraWindow : Window
                 Spacing = 6,
                 Children =
                 {
-                    new TextBlock { Text = "\uE72E", FontFamily = GlyphFont, FontSize = 12, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center },
+                    new TextBlock { Text = "\uE72E", FontFamily = PaletteTheme.GlyphFont, FontSize = 12, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center },
                     new TextBlock { Text = L.T("Open Windows Camera Privacy", "打开 Windows 相机隐私设置"), FontSize = 12, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center },
                 },
             },
             Padding = new Thickness(13, 7),
             CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(0),
+            BorderThickness = new Thickness(1),
+            BorderBrush = PaletteTheme.Transparent,
             Cursor = new Cursor(StandardCursorType.Hand),
             Focusable = false,
         };
@@ -360,7 +355,7 @@ public sealed class CameraWindow : Window
         _toastGlyph = new TextBlock
         {
             Text = "\uE73E",
-            FontFamily = GlyphFont,
+            FontFamily = PaletteTheme.GlyphFont,
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -430,7 +425,8 @@ public sealed class CameraWindow : Window
             Height = 30,
             Padding = new Thickness(12, 0),
             CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(0),
+            BorderThickness = new Thickness(1),
+            BorderBrush = PaletteTheme.Transparent,
             Cursor = new Cursor(StandardCursorType.Hand),
             Focusable = false,
             Content = new StackPanel
@@ -439,7 +435,7 @@ public sealed class CameraWindow : Window
                 Spacing = 6,
                 Children =
                 {
-                    new TextBlock { Text = "\uE722", FontFamily = GlyphFont, FontSize = 12, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center },
+                    new TextBlock { Text = "\uE722", FontFamily = PaletteTheme.GlyphFont, FontSize = 12, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center },
                     new TextBlock { Text = L.T("Copy Photo (PNG)", "复制照片 (PNG)"), FontSize = 12, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center },
                 },
             },
@@ -469,7 +465,7 @@ public sealed class CameraWindow : Window
 
         WireEvents();
         SyncRequestedThemeFromSettings();
-        _theme = ResolveTheme();
+        _theme = SubWindowChrome.ResolveWindowTheme(this);
         ApplyTheme();
     }
 
@@ -497,7 +493,7 @@ public sealed class CameraWindow : Window
         ActualThemeVariantChanged += (_, _) =>
         {
             if (_syncingTheme || _closing) return;
-            _theme = ResolveTheme();
+            _theme = SubWindowChrome.ResolveWindowTheme(this);
             ApplyTheme();
         };
 
@@ -533,18 +529,19 @@ public sealed class CameraWindow : Window
             return;
         }
 
-        if (ctrl && !alt && !shift && e.Key == Key.C)
+        if (ctrl && !alt && !shift)
         {
-            e.Handled = true;
-            CapturePhoto(copyToClipboard: true, saveSnapshot: false);
-            return;
-        }
-
-        if (ctrl && !alt && !shift && e.Key == Key.S)
-        {
-            e.Handled = true;
-            CapturePhoto(copyToClipboard: false, saveSnapshot: true);
-            return;
+            switch (e.Key)
+            {
+                case Key.C:
+                    e.Handled = true;
+                    CapturePhoto(copyToClipboard: true, saveSnapshot: false);
+                    return;
+                case Key.S:
+                    e.Handled = true;
+                    CapturePhoto(copyToClipboard: false, saveSnapshot: true);
+                    return;
+            }
         }
 
         if (!ctrl && !alt && !shift)
@@ -576,7 +573,7 @@ public sealed class CameraWindow : Window
             if (diff.Affects(SettingsSection.Appearance))
             {
                 SyncRequestedThemeFromSettings();
-                _theme = ResolveTheme();
+                _theme = SubWindowChrome.ResolveWindowTheme(this);
                 ApplyTheme();
             }
         });
@@ -779,8 +776,7 @@ public sealed class CameraWindow : Window
                 reader.FrameArrived -= OnFrameArrived;
                 capture.Failed -= OnMediaCaptureFailed;
                 try { await reader.StopAsync().AsTask().ConfigureAwait(false); } catch { }
-                reader.Dispose();
-                capture.Dispose();
+                CleanupTransientCapture(reader, capture);
 
                 if (!_closing)
                 {
@@ -797,21 +793,28 @@ public sealed class CameraWindow : Window
                 return;
             }
 
+            var closingDuringStart = false;
             lock (_hardwareLock)
             {
                 if (_closing)
                 {
-                    reader.FrameArrived -= OnFrameArrived;
-                    capture.Failed -= OnMediaCaptureFailed;
-                    try { reader.StopAsync().AsTask().Wait(TimeSpan.FromMilliseconds(400)); } catch { }
-                    reader.Dispose();
-                    capture.Dispose();
-                    return;
+                    closingDuringStart = true;
                 }
+                else
+                {
+                    _mediaCapture = capture;
+                    _frameReader = reader;
+                    _stoppingCapture = false;
+                }
+            }
 
-                _mediaCapture = capture;
-                _frameReader = reader;
-                _stoppingCapture = false;
+            if (closingDuringStart)
+            {
+                reader.FrameArrived -= OnFrameArrived;
+                capture.Failed -= OnMediaCaptureFailed;
+                try { await Task.WhenAny(reader.StopAsync().AsTask(), Task.Delay(400)).ConfigureAwait(false); } catch { }
+                CleanupTransientCapture(reader, capture);
+                return;
             }
 
             _state = _state with { SelectedDeviceId = device.Id, IsActive = true };
@@ -1005,26 +1008,22 @@ public sealed class CameraWindow : Window
 
             lock (_frameLock)
             {
-                if (_stagingBytes is null || _stagingBytes.Length != byteCount)
+                if (_latestPixels is null || _latestPixels.Length != byteCount)
                 {
-                    _stagingBytes = new byte[byteCount];
+                    _latestWidth = 0;
+                    _latestHeight = 0;
+                    _latestPixels = new byte[byteCount];
                 }
 
-                sourceBitmap.CopyToBuffer(_stagingBytes.AsBuffer());
+                sourceBitmap.CopyToBuffer(_latestPixels.AsBuffer());
                 if (needsOpaqueAlphaFix)
                 {
                     for (var i = 3; i < byteCount; i += 4)
                     {
-                        _stagingBytes[i] = 255;
+                        _latestPixels[i] = 255;
                     }
                 }
 
-                if (_latestPixels is null || _latestPixels.Length != byteCount)
-                {
-                    _latestPixels = new byte[byteCount];
-                }
-
-                Buffer.BlockCopy(_stagingBytes, 0, _latestPixels, 0, byteCount);
                 _latestWidth = width;
                 _latestHeight = height;
             }
@@ -1144,18 +1143,22 @@ public sealed class CameraWindow : Window
         }
     }
 
-    private async Task StopCaptureCoreAsync()
+    private (MediaFrameReader? Reader, MediaCapture? Capture) DetachHardware()
     {
-        MediaFrameReader? reader;
-        MediaCapture? capture;
         lock (_hardwareLock)
         {
             _stoppingCapture = true;
-            reader = _frameReader;
-            capture = _mediaCapture;
+            var reader = _frameReader;
+            var capture = _mediaCapture;
             _frameReader = null;
             _mediaCapture = null;
+            return (reader, capture);
         }
+    }
+
+    private async Task StopCaptureCoreAsync()
+    {
+        var (reader, capture) = DetachHardware();
 
         if (reader is not null)
         {
@@ -1191,15 +1194,7 @@ public sealed class CameraWindow : Window
             try { _lifetimeCts.Cancel(); } catch { }
         }
 
-        MediaFrameReader? reader;
-        MediaCapture? capture;
-        lock (_hardwareLock)
-        {
-            reader = _frameReader;
-            capture = _mediaCapture;
-            _frameReader = null;
-            _mediaCapture = null;
-        }
+        var (reader, capture) = DetachHardware();
 
         if (reader is not null)
         {
@@ -1229,7 +1224,6 @@ public sealed class CameraWindow : Window
             lock (_frameLock)
             {
                 _latestPixels = null;
-                _stagingBytes = null;
                 _latestWidth = 0;
                 _latestHeight = 0;
             }
@@ -1239,14 +1233,16 @@ public sealed class CameraWindow : Window
         }
     }
 
-    private static void CleanupTransientCapture(MediaFrameReader? reader, MediaCapture? capture)
+    private void CleanupTransientCapture(MediaFrameReader? reader, MediaCapture? capture)
     {
         if (reader is not null)
         {
+            reader.FrameArrived -= OnFrameArrived;
             try { reader.Dispose(); } catch { }
         }
         if (capture is not null)
         {
+            capture.Failed -= OnMediaCaptureFailed;
             try { capture.Dispose(); } catch { }
         }
     }
@@ -1388,12 +1384,7 @@ public sealed class CameraWindow : Window
         _syncingTheme = true;
         try
         {
-            RequestedThemeVariant = _core.Settings.ThemeMode switch
-            {
-                ThemeMode.Dark => ThemeVariant.Dark,
-                ThemeMode.Light => ThemeVariant.Light,
-                _ => ThemeVariant.Default,
-            };
+            RequestedThemeVariant = SubWindowChrome.ToThemeVariant(_core.Settings.ThemeMode);
         }
         finally
         {
@@ -1401,40 +1392,11 @@ public sealed class CameraWindow : Window
         }
     }
 
-    private PaletteTheme ResolveTheme()
-    {
-        if (RequestedThemeVariant == ThemeVariant.Dark) return PaletteTheme.Dark;
-        if (RequestedThemeVariant == ThemeVariant.Light) return PaletteTheme.Light;
-        return PaletteTheme.For(ActualThemeVariant);
-    }
-
     private void ApplyTheme()
     {
         var theme = _theme;
 
-        _windowRoot.Background = theme.IsDark
-            ? new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                GradientStops =
-                {
-                    new GradientStop(Color.FromArgb(242, 18, 22, 34), 0),
-                    new GradientStop(Color.FromArgb(245, 12, 16, 26), 0.55),
-                    new GradientStop(Color.FromArgb(242, 16, 20, 32), 1),
-                },
-            }
-            : new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                GradientStops =
-                {
-                    new GradientStop(Color.FromArgb(244, 246, 249, 255), 0),
-                    new GradientStop(Color.FromArgb(246, 238, 243, 251), 0.55),
-                    new GradientStop(Color.FromArgb(244, 243, 247, 254), 1),
-                },
-            };
+        _windowRoot.Background = SubWindowChrome.WindowCanvas(theme);
 
         _topHairline.Background = new SolidColorBrush(theme.IsDark
             ? Color.FromArgb(52, 255, 255, 255)
@@ -1442,9 +1404,7 @@ public sealed class CameraWindow : Window
 
         _windowTitleText.Foreground = theme.TextPrimary;
         _deviceNameText.Foreground = theme.TextSecondary;
-        _liveDot.Fill = new SolidColorBrush(theme.IsDark
-            ? Color.FromRgb(74, 222, 128)
-            : Color.FromRgb(22, 163, 74));
+        _liveDot.Fill = theme.Success;
 
         _resolutionBadge.Background = theme.ControlSurface;
         _resolutionBadge.BorderBrush = theme.CardStroke;
@@ -1457,11 +1417,8 @@ public sealed class CameraWindow : Window
 
         _loadingOverlay.Background = theme.CardFill;
         _loadingOverlay.BorderBrush = theme.CardStroke;
+        _loadingGlyph.Foreground = theme.TextSecondary;
         _loadingText.Foreground = theme.TextSecondary;
-        if (_loadingOverlay.Child is StackPanel loadStack && loadStack.Children[0] is TextBlock loadGlyph)
-        {
-            loadGlyph.Foreground = theme.TextSecondary;
-        }
 
         _emptyStateCard.Background = theme.IsDark
             ? new SolidColorBrush(Color.FromArgb(212, 24, 30, 44))
@@ -1471,13 +1428,7 @@ public sealed class CameraWindow : Window
         _emptyTitle.Foreground = theme.TextPrimary;
         _emptySubtitle.Foreground = theme.TextSecondary;
 
-        var (accentTop, accentBottom) = PaletteTheme.TileFill(IconTint.Blue);
-        var accentGradient = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-            GradientStops = { new GradientStop(accentTop, 0), new GradientStop(accentBottom, 1) },
-        };
+        var accentGradient = PaletteTheme.TileBrush(IconTint.Blue);
         _privacyButton.Background = accentGradient;
         _copyButton.Background = accentGradient;
 
@@ -1534,38 +1485,12 @@ public sealed class CameraWindow : Window
         _saveButton.Opacity = hasFrame ? 1.0 : 0.45;
     }
 
-    private static Border BuildMiniCameraBadge()
-    {
-        var (top, bottom) = PaletteTheme.TileFill(IconTint.Teal);
-        return new Border
-        {
-            Width = 18,
-            Height = 18,
-            CornerRadius = new CornerRadius(5),
-            Background = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-                GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-            },
-            Child = new TextBlock
-            {
-                Text = "\uE722",
-                FontFamily = GlyphFont,
-                FontSize = 10,
-                Foreground = Brushes.White,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            },
-        };
-    }
-
     private static (Button Button, TextBlock Glyph, TextBlock Label) CreateDockPillButton(string glyphText, string text, string tooltip)
     {
         var glyph = new TextBlock
         {
             Text = glyphText,
-            FontFamily = GlyphFont,
+            FontFamily = PaletteTheme.GlyphFont,
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -1600,7 +1525,7 @@ public sealed class CameraWindow : Window
         var glyph = new TextBlock
         {
             Text = glyphText,
-            FontFamily = GlyphFont,
+            FontFamily = PaletteTheme.GlyphFont,
             FontSize = 12.5,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,

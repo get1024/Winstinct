@@ -1,7 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
-using Avalonia.VisualTree;
 
 namespace Winstinct.UI;
 
@@ -13,37 +12,71 @@ namespace Winstinct.UI;
 public sealed class EdgeDissolve
 {
     private readonly ScrollViewer _scroller;
-    private readonly ItemsControl _items;
     private readonly Control[] _extras;
     private readonly HashSet<Control> _realized = [];
+    private bool _needsRefresh;
 
     public EdgeDissolve(ScrollViewer scroller, ItemsControl items, params Control[] extras)
     {
         _scroller = scroller;
-        _items = items;
         _extras = extras;
         items.ContainerPrepared += (_, e) =>
         {
             _realized.Add(e.Container);
-            ApplyRow(e.Container);
+            // ContainerPrepared runs during Measure before Arrange updates recycled container Bounds;
+            // reset stale recycled opacity now and recompute once LayoutUpdated fires post-Arrange.
+            e.Container.Opacity = 1;
+            ScheduleRefresh();
         };
+        items.ContainerIndexChanged += (_, _) => ScheduleRefresh();
         items.ContainerClearing += (_, e) =>
         {
             _realized.Remove(e.Container);
             e.Container.Opacity = 1;
+            ScheduleRefresh();
         };
-        scroller.ScrollChanged += (_, _) => Refresh();
+        scroller.ScrollChanged += (_, _) =>
+        {
+            Refresh();
+            ScheduleRefresh();
+        };
         scroller.PropertyChanged += (_, e) =>
         {
-            if (e.Property == Visual.BoundsProperty || e.Property == ScrollViewer.ExtentProperty || e.Property == ScrollViewer.ViewportProperty)
+            if (e.Property == Visual.BoundsProperty
+                || e.Property == ScrollViewer.ExtentProperty
+                || e.Property == ScrollViewer.ViewportProperty
+                || e.Property == Visual.IsVisibleProperty)
             {
-                Refresh();
+                ScheduleRefresh();
             }
+        };
+        foreach (var extra in extras)
+        {
+            extra.PropertyChanged += (_, e) =>
+            {
+                if (e.Property == Visual.BoundsProperty || e.Property == Visual.IsVisibleProperty)
+                {
+                    ScheduleRefresh();
+                }
+            };
+        }
+        scroller.LayoutUpdated += (_, _) =>
+        {
+            if (!_needsRefresh || !_scroller.IsEffectivelyVisible) return;
+            _needsRefresh = false;
+            Refresh();
         };
     }
 
+    public void ScheduleRefresh() => _needsRefresh = true;
+
     public void Refresh()
     {
+        if (!_scroller.IsEffectivelyVisible)
+        {
+            _needsRefresh = true;
+            return;
+        }
         foreach (var extra in _extras) ApplyBanner(extra);
         foreach (var element in _realized) ApplyRow(element);
     }
@@ -53,7 +86,7 @@ public sealed class EdgeDissolve
         var viewport = _scroller.Viewport.Height;
         if (element.Bounds.Height <= 0 || viewport <= 0)
         {
-            element.Opacity = 1;
+            SetOpacity(element, 1);
             return;
         }
         var hiddenAbove = _scroller.Offset.Y;
@@ -61,14 +94,22 @@ public sealed class EdgeDissolve
         var point = element.TranslatePoint(default, _scroller);
         if (point is not { } pos)
         {
-            element.Opacity = 1;
+            SetOpacity(element, 1);
             return;
         }
         var center = pos.Y + element.Bounds.Height / 2.0;
 
         var topOpacity = EdgeOpacity(center, hiddenAbove, PaletteTheme.Size.HeaderHeight, PaletteTheme.Fade.TopBand, PaletteTheme.Fade.TopFloor);
         var bottomOpacity = EdgeOpacity(viewport - center, hiddenBelow, PaletteTheme.Size.BottomBarHeight, PaletteTheme.Fade.BottomBand, PaletteTheme.Fade.BottomFloor);
-        element.Opacity = Math.Clamp(Math.Min(topOpacity, bottomOpacity), 0, 1);
+        SetOpacity(element, Math.Clamp(Math.Min(topOpacity, bottomOpacity), 0, 1));
+    }
+
+    private static void SetOpacity(Control element, double opacity)
+    {
+        if (Math.Abs(element.Opacity - opacity) > 0.002)
+        {
+            element.Opacity = opacity;
+        }
     }
 
     /// <summary>

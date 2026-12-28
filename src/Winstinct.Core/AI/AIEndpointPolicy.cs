@@ -11,8 +11,23 @@ namespace Winstinct.Core.AI;
 public static class AIEndpointPolicy
 {
     /// <summary>Validates an endpoint URL and returns an error diagnostic when rejected.</summary>
-    public static bool ValidateEndpoint(string? url, out string? error)
+    public static bool ValidateEndpoint(string? url, out string? error) =>
+        TryValidateEndpoint(url, out _, out error);
+
+    /// <summary>Validates <paramref name="url"/> and returns the parsed <see cref="Uri"/>, throwing on failure.</summary>
+    public static Uri EnsureValidEndpoint(string url)
     {
+        if (!TryValidateEndpoint(url, out var uri, out var error))
+        {
+            throw new ArgumentException(error ?? "Invalid endpoint URL.", nameof(url));
+        }
+
+        return uri!;
+    }
+
+    private static bool TryValidateEndpoint(string? url, out Uri? uri, out string? error)
+    {
+        uri = null;
         if (string.IsNullOrWhiteSpace(url))
         {
             error = "Endpoint URL cannot be empty.";
@@ -29,13 +44,13 @@ public static class AIEndpointPolicy
             }
         }
 
-        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var parsed))
         {
             error = "Endpoint URL must be a valid absolute URI.";
             return false;
         }
 
-        var scheme = uri.Scheme;
+        var scheme = parsed.Scheme;
         if (!string.Equals(scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
             && !string.Equals(scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
         {
@@ -43,43 +58,33 @@ public static class AIEndpointPolicy
             return false;
         }
 
-        if (!string.IsNullOrEmpty(uri.UserInfo) || AuthorityContainsAtSign(trimmed))
+        if (!string.IsNullOrEmpty(parsed.UserInfo) || AuthorityContainsAtSign(trimmed))
         {
             error = "Endpoint URL cannot contain embedded userinfo credentials.";
             return false;
         }
 
-        if (string.IsNullOrWhiteSpace(uri.Host))
+        if (string.IsNullOrWhiteSpace(parsed.Host))
         {
             error = "Endpoint URL must include a valid host.";
             return false;
         }
 
-        if (uri.Port <= 0 || uri.Port > 65535)
+        if (parsed.Port <= 0 || parsed.Port > 65535)
         {
             error = "Endpoint URL specifies an invalid port.";
             return false;
         }
 
-        if (string.Equals(scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && !IsLoopbackHost(uri))
+        if (string.Equals(scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && !IsLoopbackHost(parsed))
         {
-            error = $"Insecure http:// endpoints are only permitted for loopback hosts (localhost, 127.0.0.1, [::1]); host '{uri.Host}' requires https://.";
+            error = $"Insecure http:// endpoints are only permitted for loopback hosts (localhost, 127.0.0.1, [::1]); host '{parsed.Host}' requires https://.";
             return false;
         }
 
+        uri = parsed;
         error = null;
         return true;
-    }
-
-    /// <summary>Validates <paramref name="url"/> and returns the parsed <see cref="Uri"/>, throwing on failure.</summary>
-    public static Uri EnsureValidEndpoint(string url)
-    {
-        if (!ValidateEndpoint(url, out var error))
-        {
-            throw new ArgumentException(error ?? "Invalid endpoint URL.", nameof(url));
-        }
-
-        return new Uri(url.Trim(), UriKind.Absolute);
     }
 
     /// <summary>Returns true strictly for <c>localhost</c>, <c>127.0.0.1</c>, or IPv6 loopback <c>[::1]</c>.</summary>
@@ -88,30 +93,15 @@ public static class AIEndpointPolicy
         ArgumentNullException.ThrowIfNull(uri);
 
         var host = uri.Host;
-        if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
+            || host is "127.0.0.1" or "[::1]" or "::1")
         {
             return true;
         }
 
-        if (string.Equals(host, "127.0.0.1", StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        if (string.Equals(host, "[::1]", StringComparison.Ordinal)
-            || string.Equals(host, "::1", StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        if (uri.HostNameType == UriHostNameType.IPv6
+        return uri.HostNameType == UriHostNameType.IPv6
             && IPAddress.TryParse(uri.DnsSafeHost, out var ip)
-            && ip.Equals(IPAddress.IPv6Loopback))
-        {
-            return true;
-        }
-
-        return false;
+            && ip.Equals(IPAddress.IPv6Loopback);
     }
 
     private static bool AuthorityContainsAtSign(string rawUrl)

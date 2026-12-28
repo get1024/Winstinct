@@ -1,9 +1,11 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Winstinct.Core.Quicklinks;
+using Winstinct.Features.TextInjection;
 using Winstinct.Palette;
 using Winstinct.Services;
 using Winstinct.UI;
@@ -17,15 +19,10 @@ namespace Winstinct.Features.Quicklinks;
 /// </summary>
 public sealed class QuicklinksScreen(AppCore core, IPaletteHost host) : IPaletteScreen
 {
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
-
     private string _query = "";
 
     public string Placeholder => L.SearchQuicklinksPlaceholder;
-    public bool IsRoot { get; init; }
     public bool UsesSplitPane => true;
-    public bool ClickSelects => true;
     public string? EmptyMessage => L.T("No quicklinks found", "未找到快捷链接");
     public IReadOnlyList<Row> Rows { get; private set; } = [];
     public event Action? RowsChanged { add { } remove { } }
@@ -127,7 +124,9 @@ public sealed class QuicklinksScreen(AppCore core, IPaletteHost host) : IPalette
     {
         if (selectedRow is not CustomRow { Tag: QuicklinkEntry entry })
         {
-            return BuildEmptyPreview(theme);
+            return PreviewUi.BuildEmptyPreview(
+                L.T("Select a quicklink to inspect its template", "选择快捷链接以预览模板和参数"),
+                theme);
         }
 
         var placeholders = QuicklinkTemplate.ExtractPlaceholders(entry.Link);
@@ -188,7 +187,7 @@ public sealed class QuicklinksScreen(AppCore core, IPaletteHost host) : IPalette
             Child = new SelectableTextBlock
             {
                 Text = entry.Link,
-                FontFamily = MonoFont,
+                FontFamily = PaletteTheme.MonoFont,
                 FontSize = 12,
                 LineHeight = 18,
                 Foreground = theme.TextPrimary,
@@ -229,13 +228,13 @@ public sealed class QuicklinksScreen(AppCore core, IPaletteHost host) : IPalette
         });
 
         var aliasDisplay = BuildAliasDisplay(entry);
-        infoSection.Children.Add(MakeInfoRow(L.Name, entry.Name, theme));
-        infoSection.Children.Add(MakeInfoRow(L.T("Alias / Keyword", "别名 / 关键词"), aliasDisplay, theme));
-        infoSection.Children.Add(MakeInfoRow(
+        infoSection.Children.Add(PreviewUi.MakeInfoRow(L.Name, entry.Name, theme));
+        infoSection.Children.Add(PreviewUi.MakeInfoRow(L.T("Alias / Keyword", "别名 / 关键词"), aliasDisplay, theme));
+        infoSection.Children.Add(PreviewUi.MakeInfoRow(
             L.T("Open With", "打开方式"),
             string.IsNullOrWhiteSpace(entry.OpenWith) ? L.T("System Default", "系统默认") : entry.OpenWith,
             theme));
-        infoSection.Children.Add(MakeInfoRow(
+        infoSection.Children.Add(PreviewUi.MakeInfoRow(
             L.T("Pinned", "固定状态"),
             entry.IsPinned ? L.T("Pinned", "已固定") : L.T("No", "否"),
             theme));
@@ -246,8 +245,8 @@ public sealed class QuicklinksScreen(AppCore core, IPaletteHost host) : IPalette
         {
             Focusable = false,
             Padding = new Thickness(16, 10, 16, 14),
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Content = stack,
         };
     }
@@ -315,113 +314,78 @@ public sealed class QuicklinksScreen(AppCore core, IPaletteHost host) : IPalette
             Tag: entry);
     }
 
-    private void CopyLink(QuicklinkEntry entry)
+    private void CopyLink(QuicklinkEntry entry) => host.Guard(() =>
     {
-        try
-        {
-            FileEffects.CopyText(entry.Link);
-            host.ShowNotice(L.Copied);
-        }
-        catch (Exception ex)
-        {
-            host.ShowNotice(ex.Message, isError: true);
-        }
-    }
+        FileEffects.CopyText(entry.Link);
+        host.ShowNotice(L.Copied);
+    });
 
-    private void DuplicateEntry(QuicklinkEntry entry)
+    private void DuplicateEntry(QuicklinkEntry entry) => host.Guard(() =>
     {
-        try
-        {
-            var copy = core.Quicklinks.Duplicate(entry.Id);
-            host.Rerender();
-            host.ShowNotice(L.T($"Duplicated \"{copy.Name}\"", $"已复制“{copy.Name}”"));
-        }
-        catch (Exception ex)
-        {
-            host.ShowNotice(ex.Message, isError: true);
-        }
-    }
+        var copy = core.Quicklinks.Duplicate(entry.Id);
+        host.Rerender();
+        host.ShowNotice(L.T($"Duplicated \"{copy.Name}\"", $"已复制“{copy.Name}”"));
+    });
 
-    private void TogglePin(QuicklinkEntry entry)
+    private void TogglePin(QuicklinkEntry entry) => host.Guard(() =>
     {
-        try
-        {
-            var updated = core.Quicklinks.TogglePin(entry.Id);
-            host.Rerender();
-            host.ShowNotice(updated.IsPinned ? L.Pinned : L.Unpin);
-        }
-        catch (Exception ex)
-        {
-            host.ShowNotice(ex.Message, isError: true);
-        }
-    }
+        var updated = core.Quicklinks.TogglePin(entry.Id);
+        host.Rerender();
+        host.ShowNotice(updated.IsPinned ? L.Pinned : L.Unpin);
+    });
 
-    private void ExportToClipboard()
+    private void ExportToClipboard() => host.Guard(() =>
     {
-        try
+        var json = core.Quicklinks.ExportJson();
+        FileEffects.CopyText(json);
+        host.ShowNotice(L.T(
+            $"Exported {core.Quicklinks.All.Count} quicklinks to clipboard",
+            $"已导出 {core.Quicklinks.All.Count} 条快捷链接到剪贴板"));
+    });
+
+    private void ImportFromClipboard() => host.Guard(() =>
+    {
+        var json = WindowsTextInjector.TryGetClipboardText();
+        if (string.IsNullOrWhiteSpace(json))
         {
-            var json = core.Quicklinks.ExportJson();
-            FileEffects.CopyText(json);
+            host.ShowNotice(L.T("Clipboard does not contain JSON text.", "剪贴板中没有 JSON 文本。"), isError: true);
+            return;
+        }
+
+        var result = core.Quicklinks.ImportJson(json);
+        host.Rerender();
+        if (result.ImportedCount > 0)
+        {
             host.ShowNotice(L.T(
-                $"Exported {core.Quicklinks.All.Count} quicklinks to clipboard",
-                $"已导出 {core.Quicklinks.All.Count} 条快捷链接到剪贴板"));
+                $"Imported {result.ImportedCount} quicklinks ({result.SkippedDuplicates} duplicates skipped)",
+                $"已导入 {result.ImportedCount} 条快捷链接（跳过 {result.SkippedDuplicates} 条重复）"));
         }
-        catch (Exception ex)
+        else if (result.SkippedDuplicates > 0)
         {
-            host.ShowNotice(ex.Message, isError: true);
+            host.ShowNotice(L.T(
+                $"All {result.SkippedDuplicates} quicklinks already exist.",
+                $"全部 {result.SkippedDuplicates} 条快捷链接均已存在。"));
         }
-    }
+        else
+        {
+            host.ShowNotice(L.T("No valid quicklinks found in clipboard JSON.", "剪贴板 JSON 中没有有效的快捷链接。"), isError: true);
+        }
+    });
 
-    private void ImportFromClipboard()
+    private void DeleteEntry(QuicklinkEntry entry) => host.Guard(() =>
     {
-        try
+        if (core.Quicklinks.Delete(entry.Id))
         {
-            var json = QuicklinksFeature.TryReadClipboardText();
-            if (string.IsNullOrWhiteSpace(json))
-            {
-                host.ShowNotice(L.T("Clipboard does not contain JSON text.", "剪贴板中没有 JSON 文本。"), isError: true);
-                return;
-            }
-
-            var result = core.Quicklinks.ImportJson(json);
             host.Rerender();
-            if (result.ImportedCount > 0)
-            {
-                host.ShowNotice(L.T(
-                    $"Imported {result.ImportedCount} quicklinks ({result.SkippedDuplicates} duplicates skipped)",
-                    $"已导入 {result.ImportedCount} 条快捷链接（跳过 {result.SkippedDuplicates} 条重复）"));
-            }
-            else if (result.SkippedDuplicates > 0)
-            {
-                host.ShowNotice(L.T(
-                    $"All {result.SkippedDuplicates} quicklinks already exist.",
-                    $"全部 {result.SkippedDuplicates} 条快捷链接均已存在。"));
-            }
-            else
-            {
-                host.ShowNotice(L.T("No valid quicklinks found in clipboard JSON.", "剪贴板 JSON 中没有有效的快捷链接。"), isError: true);
-            }
+            host.ShowNotice(L.T($"Deleted \"{entry.Name}\"", $"已删除“{entry.Name}”"));
         }
-        catch (Exception ex)
-        {
-            host.ShowNotice(ex.Message, isError: true);
-        }
-    }
+    });
 
-    private void DeleteEntry(QuicklinkEntry entry)
+    internal static void StyleErrorBanner(Border banner, TextBlock text, PaletteTheme theme)
     {
-        try
-        {
-            if (core.Quicklinks.Delete(entry.Id))
-            {
-                host.Rerender();
-                host.ShowNotice(L.T($"Deleted \"{entry.Name}\"", $"已删除“{entry.Name}”"));
-            }
-        }
-        catch (Exception ex)
-        {
-            host.ShowNotice(ex.Message, isError: true);
-        }
+        text.Foreground = theme.Destructive;
+        banner.Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)36 : (byte)24, 255, 69, 58));
+        banner.BorderBrush = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)110 : (byte)90, 255, 69, 58));
     }
 
     private static string BuildAliasDisplay(QuicklinkEntry entry)
@@ -435,34 +399,6 @@ public sealed class QuicklinksScreen(AppCore core, IPaletteHost host) : IPalette
         return entry.EffectiveAlias ?? L.T("None", "无");
     }
 
-    private static Control BuildEmptyPreview(PaletteTheme theme)
-    {
-        var stack = new StackPanel
-        {
-            Spacing = 8,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(24),
-        };
-        stack.Children.Add(new TextBlock
-        {
-            Text = "\uE71B",
-            FontFamily = GlyphFont,
-            FontSize = 28,
-            Foreground = theme.TextTertiary,
-            HorizontalAlignment = HorizontalAlignment.Center,
-        });
-        stack.Children.Add(new TextBlock
-        {
-            Text = L.T("Select a quicklink to inspect its template", "选择快捷链接以预览模板和参数"),
-            FontSize = 13,
-            Foreground = theme.TextSecondary,
-            TextAlignment = TextAlignment.Center,
-            TextWrapping = TextWrapping.Wrap,
-        });
-        return stack;
-    }
-
     private static Border MakePill(string text, string? leading, PaletteTheme theme, bool useGlyphFont = false)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
@@ -471,7 +407,7 @@ public sealed class QuicklinksScreen(AppCore core, IPaletteHost host) : IPalette
             row.Children.Add(new TextBlock
             {
                 Text = leading,
-                FontFamily = useGlyphFont ? GlyphFont : MonoFont,
+                FontFamily = useGlyphFont ? PaletteTheme.GlyphFont : PaletteTheme.MonoFont,
                 FontSize = 10.5,
                 Foreground = theme.TextSecondary,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -515,7 +451,7 @@ public sealed class QuicklinksScreen(AppCore core, IPaletteHost host) : IPalette
         panel.Children.Add(new TextBlock
         {
             Text = label,
-            FontFamily = MonoFont,
+            FontFamily = PaletteTheme.MonoFont,
             FontSize = 11.5,
             Foreground = theme.TextPrimary,
             VerticalAlignment = VerticalAlignment.Center,
@@ -540,40 +476,6 @@ public sealed class QuicklinksScreen(AppCore core, IPaletteHost host) : IPalette
             Padding = new Thickness(8, 4),
             Margin = new Thickness(0, 0, 6, 6),
             Child = panel,
-        };
-    }
-
-    private static Border MakeInfoRow(string label, string value, PaletteTheme theme)
-    {
-        var grid = new Grid { ColumnSpacing = 12 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.Children.Add(new TextBlock
-        {
-            Text = label,
-            FontSize = 13,
-            Foreground = theme.TextSecondary,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        var valueBlock = new SelectableTextBlock
-        {
-            Text = value,
-            FontSize = 13,
-            Foreground = theme.TextPrimary,
-            TextAlignment = TextAlignment.Right,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        ToolTip.SetTip(valueBlock, value);
-        Grid.SetColumn(valueBlock, 1);
-        grid.Children.Add(valueBlock);
-
-        return new Border
-        {
-            Padding = new Thickness(0, 7),
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            BorderBrush = theme.Separator,
-            Child = grid,
         };
     }
 }

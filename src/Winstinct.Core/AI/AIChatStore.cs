@@ -1,4 +1,3 @@
-using System.Text.Encodings.Web;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Winstinct.Core.Search;
@@ -12,13 +11,13 @@ public sealed class AIChatStore : IDisposable
 {
     private const int CurrentSchemaVersion = 1;
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = false,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-    };
+    private readonly record struct SessionHeader(
+        string Id,
+        string Title,
+        string? PresetId,
+        string Model,
+        DateTimeOffset CreatedAt,
+        DateTimeOffset UpdatedAt);
 
     private readonly SqliteConnection _connection;
     private readonly Func<DateTimeOffset> _clock;
@@ -52,9 +51,16 @@ public sealed class AIChatStore : IDisposable
         };
 
         _connection = new SqliteConnection(builder.ToString());
-        _connection.Open();
-
-        InitializeSchema(isMemory);
+        try
+        {
+            _connection.Open();
+            InitializeSchema(isMemory);
+        }
+        catch
+        {
+            _connection.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Creates and persists a new empty chat session.</summary>
@@ -123,20 +129,11 @@ public sealed class AIChatStore : IDisposable
             cmd.Parameters.AddWithValue("$limit", limit);
             cmd.Parameters.AddWithValue("$offset", offset);
 
-            var headers = new List<(string Id, string Title, string? PresetId, string Model, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt)>();
-            using (var reader = cmd.ExecuteReader())
-            {
-                while (reader.Read())
-                {
-                    headers.Add(ReadSessionHeader(reader));
-                }
-            }
-
+            var headers = ReadSessionHeadersUnsafe(cmd);
             var sessions = new List<AIChatSession>(headers.Count);
             foreach (var h in headers)
             {
-                var messages = LoadMessagesUnsafe(h.Id);
-                sessions.Add(new AIChatSession(h.Id, h.Title, h.PresetId, h.Model, h.CreatedAt, h.UpdatedAt, messages));
+                sessions.Add(HydrateSessionUnsafe(h));
             }
             return sessions;
         }
@@ -169,20 +166,11 @@ public sealed class AIChatStore : IDisposable
                 ORDER BY updated_at_ms DESC, created_at_ms DESC, rowid DESC;
                 """;
 
-            var headers = new List<(string Id, string Title, string? PresetId, string Model, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt)>();
-            using (var reader = cmd.ExecuteReader())
-            {
-                while (reader.Read())
-                {
-                    headers.Add(ReadSessionHeader(reader));
-                }
-            }
-
+            var headers = ReadSessionHeadersUnsafe(cmd);
             var results = new List<AIChatSession>();
             foreach (var h in headers)
             {
-                var messages = LoadMessagesUnsafe(h.Id);
-                var session = new AIChatSession(h.Id, h.Title, h.PresetId, h.Model, h.CreatedAt, h.UpdatedAt, messages);
+                var session = HydrateSessionUnsafe(h);
                 if (MatchesTokens(session, foldedTokens))
                 {
                     results.Add(session);
@@ -202,12 +190,15 @@ public sealed class AIChatStore : IDisposable
 
         var cleanSessionId = sessionId.Trim();
         var messageId = string.IsNullOrWhiteSpace(message.Id) ? Guid.NewGuid().ToString("N") : message.Id.Trim();
+        var content = message.Content ?? string.Empty;
+        var tokensIn = Math.Max(0, message.TokensIn);
+        var tokensOut = Math.Max(0, message.TokensOut);
         var createdAt = message.CreatedAtUtc == default ? _clock().ToUniversalTime() : message.CreatedAtUtc.ToUniversalTime();
         var createdAtMs = createdAt.ToUnixTimeMilliseconds();
         var citations = message.Citations ?? [];
         var replies = message.SuggestedReplies ?? [];
-        var citationsJson = JsonSerializer.Serialize(citations, JsonOptions);
-        var repliesJson = JsonSerializer.Serialize(replies, JsonOptions);
+        var citationsJson = JsonSerializer.Serialize(citations, CoreJsonOptions.Compact);
+        var repliesJson = JsonSerializer.Serialize(replies, CoreJsonOptions.Compact);
 
         lock (_gate)
         {
@@ -257,13 +248,13 @@ public sealed class AIChatStore : IDisposable
                 insert.Parameters.AddWithValue("$sessionId", cleanSessionId);
                 insert.Parameters.AddWithValue("$seq", nextSeq);
                 insert.Parameters.AddWithValue("$role", (int)message.Role);
-                insert.Parameters.AddWithValue("$content", message.Content ?? string.Empty);
+                insert.Parameters.AddWithValue("$content", content);
                 insert.Parameters.AddWithValue("$thinkingContent", (object?)message.ThinkingContent ?? DBNull.Value);
                 insert.Parameters.AddWithValue("$citationsJson", citationsJson);
                 insert.Parameters.AddWithValue("$repliesJson", repliesJson);
                 insert.Parameters.AddWithValue("$model", (object?)message.Model ?? DBNull.Value);
-                insert.Parameters.AddWithValue("$tokensIn", Math.Max(0, message.TokensIn));
-                insert.Parameters.AddWithValue("$tokensOut", Math.Max(0, message.TokensOut));
+                insert.Parameters.AddWithValue("$tokensIn", tokensIn);
+                insert.Parameters.AddWithValue("$tokensOut", tokensOut);
                 insert.Parameters.AddWithValue("$createdAt", createdAtMs);
                 insert.ExecuteNonQuery();
             }
@@ -283,11 +274,11 @@ public sealed class AIChatStore : IDisposable
             return message with
             {
                 Id = messageId,
-                Content = message.Content ?? string.Empty,
+                Content = content,
                 Citations = citations,
                 SuggestedReplies = replies,
-                TokensIn = Math.Max(0, message.TokensIn),
-                TokensOut = Math.Max(0, message.TokensOut),
+                TokensIn = tokensIn,
+                TokensOut = tokensOut,
                 CreatedAtUtc = DateTimeOffset.FromUnixTimeMilliseconds(createdAtMs),
             };
         }
@@ -317,6 +308,7 @@ public sealed class AIChatStore : IDisposable
 
         var id = string.IsNullOrWhiteSpace(preset.Id) ? Guid.NewGuid().ToString("N") : preset.Id.Trim();
         var cleanName = preset.Name.Trim();
+        var cleanSystemPrompt = preset.SystemPrompt ?? string.Empty;
         var cleanModel = string.IsNullOrWhiteSpace(preset.Model) ? null : preset.Model.Trim();
         var clampedTemp = Math.Clamp(preset.Temperature, 0.0, 2.0);
         var nowMs = _clock().ToUniversalTime().ToUnixTimeMilliseconds();
@@ -339,7 +331,7 @@ public sealed class AIChatStore : IDisposable
                 """;
             cmd.Parameters.AddWithValue("$id", id);
             cmd.Parameters.AddWithValue("$name", cleanName);
-            cmd.Parameters.AddWithValue("$systemPrompt", preset.SystemPrompt ?? string.Empty);
+            cmd.Parameters.AddWithValue("$systemPrompt", cleanSystemPrompt);
             cmd.Parameters.AddWithValue("$model", (object?)cleanModel ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$temperature", clampedTemp);
             cmd.Parameters.AddWithValue("$webSearch", preset.WebSearchEnabled ? 1 : 0);
@@ -350,7 +342,7 @@ public sealed class AIChatStore : IDisposable
             {
                 Id = id,
                 Name = cleanName,
-                SystemPrompt = preset.SystemPrompt ?? string.Empty,
+                SystemPrompt = cleanSystemPrompt,
                 Model = cleanModel,
                 Temperature = clampedTemp,
             };
@@ -600,16 +592,29 @@ public sealed class AIChatStore : IDisposable
             """;
         cmd.Parameters.AddWithValue("$id", sessionId);
 
-        (string Id, string Title, string? PresetId, string Model, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt) header;
+        SessionHeader header;
         using (var reader = cmd.ExecuteReader())
         {
             if (!reader.Read()) return null;
             header = ReadSessionHeader(reader);
         }
 
-        var messages = LoadMessagesUnsafe(header.Id);
-        return new AIChatSession(header.Id, header.Title, header.PresetId, header.Model, header.CreatedAt, header.UpdatedAt, messages);
+        return HydrateSessionUnsafe(header);
     }
+
+    private List<SessionHeader> ReadSessionHeadersUnsafe(SqliteCommand cmd)
+    {
+        var headers = new List<SessionHeader>();
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            headers.Add(ReadSessionHeader(reader));
+        }
+        return headers;
+    }
+
+    private AIChatSession HydrateSessionUnsafe(SessionHeader header) =>
+        new(header.Id, header.Title, header.PresetId, header.Model, header.CreatedAt, header.UpdatedAt, LoadMessagesUnsafe(header.Id));
 
     private List<AIChatMessage> LoadMessagesUnsafe(string sessionId)
     {
@@ -645,16 +650,14 @@ public sealed class AIChatStore : IDisposable
         return messages;
     }
 
-    private static (string Id, string Title, string? PresetId, string Model, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt)
-        ReadSessionHeader(SqliteDataReader reader) =>
-    (
-        Id: reader.GetString(0),
-        Title: reader.GetString(1),
-        PresetId: reader.IsDBNull(2) ? null : reader.GetString(2),
-        Model: reader.GetString(3),
-        CreatedAt: DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(4)),
-        UpdatedAt: DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(5))
-    );
+    private static SessionHeader ReadSessionHeader(SqliteDataReader reader) =>
+        new(
+            Id: reader.GetString(0),
+            Title: reader.GetString(1),
+            PresetId: reader.IsDBNull(2) ? null : reader.GetString(2),
+            Model: reader.GetString(3),
+            CreatedAt: DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(4)),
+            UpdatedAt: DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(5)));
 
     private static AIChatPreset ReadPreset(SqliteDataReader reader) =>
         new(
@@ -705,7 +708,7 @@ public sealed class AIChatStore : IDisposable
         if (string.IsNullOrWhiteSpace(json)) return new T();
         try
         {
-            return JsonSerializer.Deserialize<T>(json, JsonOptions) ?? new T();
+            return JsonSerializer.Deserialize<T>(json, CoreJsonOptions.Compact) ?? new T();
         }
         catch (JsonException)
         {

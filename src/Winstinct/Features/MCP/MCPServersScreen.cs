@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
@@ -23,8 +24,7 @@ namespace Winstinct.Features.MCP;
 /// </summary>
 public sealed class MCPServersScreen : IPaletteScreen
 {
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
+    private static readonly JsonSerializerOptions PrettyJsonOptions = new() { WriteIndented = true };
 
     private sealed record ServerRowTag(MCPServerConfig Server);
     private sealed record AddServerRowTag;
@@ -39,9 +39,7 @@ public sealed class MCPServersScreen : IPaletteScreen
     private bool _deactivated;
 
     public string Placeholder => L.T("Search MCP servers & @handles…", "搜索 MCP 工具服务与 @handle…");
-    public bool IsRoot { get; init; }
     public bool UsesSplitPane => true;
-    public bool ClickSelects => true;
     public string? EmptyMessage => L.T("No MCP servers match your search", "未找到匹配的 MCP 工具服务");
     public IReadOnlyList<Row> Rows { get; private set; } = [];
 
@@ -164,7 +162,9 @@ public sealed class MCPServersScreen : IPaletteScreen
 
         if (selectedRow is not CustomRow { Tag: ServerRowTag tag })
         {
-            return BuildEmptyPreview(theme);
+            return PreviewUi.BuildEmptyPreview(
+                L.T("Select an MCP server to connect and inspect tools", "选择 MCP 工具服务以连接并查看工具 Schema"),
+                theme);
         }
 
         var server = tag.Server;
@@ -264,7 +264,7 @@ public sealed class MCPServersScreen : IPaletteScreen
         if (server.Transport == MCPTransportKind.HttpSse)
         {
             AddMetaRow(configStack, L.T("Endpoint", "服务端点"), server.EndpointUrl ?? "—", theme, monospace: true);
-            var hasToken = SecretVault.Has($"mcp:{server.Id}:accessToken");
+            var hasToken = SecretVault.Has(MCPClientService.AccessTokenVaultKey(server.Id));
             AddMetaRow(configStack, L.T("Auth Token", "认证令牌"),
                 hasToken ? L.T("Stored in Windows DPAPI Vault", "已通过 Windows DPAPI 加密保存") : L.T("None", "未设置"),
                 theme);
@@ -288,15 +288,7 @@ public sealed class MCPServersScreen : IPaletteScreen
                 : L.T("Default Deny (explicit trust required)", "默认拒绝（需手动授权）"),
             theme);
 
-        stack.Children.Add(new Border
-        {
-            CornerRadius = new CornerRadius(10),
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(11, 9),
-            Child = configStack,
-        });
+        stack.Children.Add(MakeCard(configStack, theme));
 
         // 5. Discovered Tools + Inspect Schema cards
         var toolsHeader = new TextBlock
@@ -312,14 +304,8 @@ public sealed class MCPServersScreen : IPaletteScreen
 
         if (tools.Count == 0)
         {
-            stack.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(10),
-                Background = theme.CardFill,
-                BorderBrush = theme.CardStroke,
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(12, 10),
-                Child = new TextBlock
+            stack.Children.Add(MakeCard(
+                new TextBlock
                 {
                     Text = isConnected
                         ? L.T("Connected, but this server advertised 0 tools.", "已连接，但该服务未公开任何工具。")
@@ -328,7 +314,8 @@ public sealed class MCPServersScreen : IPaletteScreen
                     Foreground = theme.TextSecondary,
                     TextWrapping = TextWrapping.Wrap,
                 },
-            });
+                theme,
+                new Thickness(12, 10)));
         }
         else
         {
@@ -367,7 +354,7 @@ public sealed class MCPServersScreen : IPaletteScreen
         header.Children.Add(new SelectableTextBlock
         {
             Text = tool.Name,
-            FontFamily = MonoFont,
+            FontFamily = PaletteTheme.MonoFont,
             FontSize = 12.5,
             FontWeight = FontWeight.SemiBold,
             Foreground = theme.TextPrimary,
@@ -382,6 +369,7 @@ public sealed class MCPServersScreen : IPaletteScreen
             : decision == MCPTrustDecision.AllowOnce ? L.T("Allow Once", "单次允许")
             : L.T("Deny", "拒绝");
 
+        var (trustTop, trustBottom) = PaletteTheme.TileFill(trustTint);
         var trustBtn = new Button
         {
             Padding = new Thickness(7, 2),
@@ -394,10 +382,10 @@ public sealed class MCPServersScreen : IPaletteScreen
                 Text = trustText,
                 FontSize = 10.5,
                 FontWeight = FontWeight.SemiBold,
-                Foreground = new SolidColorBrush(theme.IsDark ? PaletteTheme.TileFill(trustTint).Top : PaletteTheme.TileFill(trustTint).Bottom),
+                Foreground = new SolidColorBrush(theme.IsDark ? trustTop : trustBottom),
             },
-            Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)36 : (byte)22, PaletteTheme.TileFill(trustTint).Top.R, PaletteTheme.TileFill(trustTint).Top.G, PaletteTheme.TileFill(trustTint).Top.B)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)96 : (byte)72, PaletteTheme.TileFill(trustTint).Top.R, PaletteTheme.TileFill(trustTint).Top.G, PaletteTheme.TileFill(trustTint).Top.B)),
+            Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)36 : (byte)22, trustTop.R, trustTop.G, trustTop.B)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)96 : (byte)72, trustTop.R, trustTop.G, trustTop.B)),
         };
         ToolTip.SetTip(trustBtn, L.T("Click to cycle Always Allow / Allow Once / Deny", "点击切换 始终允许 / 单次允许 / 拒绝"));
         trustBtn.Click += (_, _) =>
@@ -467,7 +455,7 @@ public sealed class MCPServersScreen : IPaletteScreen
                 Child = new SelectableTextBlock
                 {
                     Text = PrettyPrintJson(tool.InputSchemaJson),
-                    FontFamily = MonoFont,
+                    FontFamily = PaletteTheme.MonoFont,
                     FontSize = 11,
                     LineHeight = 16,
                     Foreground = theme.TextPrimary,
@@ -476,15 +464,7 @@ public sealed class MCPServersScreen : IPaletteScreen
             });
         }
 
-        return new Border
-        {
-            CornerRadius = new CornerRadius(10),
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(11, 9),
-            Child = body,
-        };
+        return MakeCard(body, theme);
     }
 
     private List<Row> BuildRows(string query)
@@ -650,7 +630,7 @@ public sealed class MCPServersScreen : IPaletteScreen
     {
         _client.Disconnect(server.Id);
         _core.MCPTrust.RevokeServer(server.Handle);
-        SecretVault.Remove($"mcp:{server.Id}:accessToken");
+        SecretVault.Remove(MCPClientService.AccessTokenVaultKey(server.Id));
 
         var updatedSettings = _core.Settings.Clone();
         updatedSettings.AI.McpServers.RemoveAll(s => string.Equals(s.Id, server.Id, StringComparison.OrdinalIgnoreCase));
@@ -670,7 +650,7 @@ public sealed class MCPServersScreen : IPaletteScreen
         }));
     }
 
-    private Control BuildAddServerInfoPreview(PaletteTheme theme) => new StackPanel
+    private static Control BuildAddServerInfoPreview(PaletteTheme theme) => new StackPanel
     {
         HorizontalAlignment = HorizontalAlignment.Center,
         VerticalAlignment = VerticalAlignment.Center,
@@ -681,7 +661,7 @@ public sealed class MCPServersScreen : IPaletteScreen
             new TextBlock
             {
                 Text = "\uE968",
-                FontFamily = GlyphFont,
+                FontFamily = PaletteTheme.GlyphFont,
                 FontSize = 30,
                 Foreground = theme.TextTertiary,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -709,33 +689,6 @@ public sealed class MCPServersScreen : IPaletteScreen
         },
     };
 
-    private static Control BuildEmptyPreview(PaletteTheme theme) => new StackPanel
-    {
-        HorizontalAlignment = HorizontalAlignment.Center,
-        VerticalAlignment = VerticalAlignment.Center,
-        Spacing = 8,
-        Margin = new Thickness(24),
-        Children =
-        {
-            new TextBlock
-            {
-                Text = "\uE968",
-                FontFamily = GlyphFont,
-                FontSize = 28,
-                Foreground = theme.TextTertiary,
-                HorizontalAlignment = HorizontalAlignment.Center,
-            },
-            new TextBlock
-            {
-                Text = L.T("Select an MCP server to connect and inspect tools", "选择 MCP 工具服务以连接并查看工具 Schema"),
-                FontSize = 13,
-                Foreground = theme.TextSecondary,
-                TextAlignment = TextAlignment.Center,
-                TextWrapping = TextWrapping.Wrap,
-            },
-        },
-    };
-
     private static void AddMetaRow(StackPanel host, string label, string value, PaletteTheme theme, bool monospace = false)
     {
         var row = new Grid { ColumnSpacing = 10 };
@@ -753,7 +706,7 @@ public sealed class MCPServersScreen : IPaletteScreen
         var val = new SelectableTextBlock
         {
             Text = value,
-            FontFamily = monospace ? MonoFont : FontFamily.Default,
+            FontFamily = monospace ? PaletteTheme.MonoFont : FontFamily.Default,
             FontSize = monospace ? 11.2 : 11.8,
             Foreground = theme.TextPrimary,
             TextWrapping = TextWrapping.Wrap,
@@ -785,6 +738,16 @@ public sealed class MCPServersScreen : IPaletteScreen
         };
     }
 
+    private static Border MakeCard(Control child, PaletteTheme theme, Thickness? padding = null) => new()
+    {
+        CornerRadius = new CornerRadius(10),
+        Background = theme.CardFill,
+        BorderBrush = theme.CardStroke,
+        BorderThickness = new Thickness(1),
+        Padding = padding ?? new Thickness(11, 9),
+        Child = child,
+    };
+
     private static Button MakePreviewButton(
         string glyph,
         string label,
@@ -799,13 +762,7 @@ public sealed class MCPServersScreen : IPaletteScreen
         IBrush fg;
         if (accent)
         {
-            var (top, bottom) = PaletteTheme.TileFill(IconTint.Indigo);
-            bg = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-                GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-            };
+            bg = PaletteTheme.TileBrush(IconTint.Indigo);
             border = Brushes.Transparent;
             fg = Brushes.White;
         }
@@ -841,7 +798,7 @@ public sealed class MCPServersScreen : IPaletteScreen
                 VerticalAlignment = VerticalAlignment.Center,
                 Children =
                 {
-                    new TextBlock { Text = glyph, FontFamily = GlyphFont, FontSize = 11, Foreground = fg, VerticalAlignment = VerticalAlignment.Center },
+                    new TextBlock { Text = glyph, FontFamily = PaletteTheme.GlyphFont, FontSize = 11, Foreground = fg, VerticalAlignment = VerticalAlignment.Center },
                     new TextBlock { Text = label, FontSize = 11.5, FontWeight = FontWeight.Medium, Foreground = fg, VerticalAlignment = VerticalAlignment.Center },
                 },
             },
@@ -856,7 +813,7 @@ public sealed class MCPServersScreen : IPaletteScreen
         try
         {
             using var doc = JsonDocument.Parse(json);
-            return JsonSerializer.Serialize(doc.RootElement, new JsonSerializerOptions { WriteIndented = true });
+            return JsonSerializer.Serialize(doc.RootElement, PrettyJsonOptions);
         }
         catch
         {
@@ -870,8 +827,6 @@ public sealed class MCPServersScreen : IPaletteScreen
 /// </summary>
 public sealed class AddMCPServerScreen : IPaletteScreen
 {
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
-
     private readonly AppCore _core;
     private readonly IPaletteHost _host;
     private readonly Action? _onSaved;
@@ -902,7 +857,6 @@ public sealed class AddMCPServerScreen : IPaletteScreen
     private bool _handleEditedManually;
 
     public string Placeholder => string.Empty;
-    public bool IsRoot { get; init; }
     public bool ShowSearchBox => false;
     public bool UsesSplitPane => false;
     public IReadOnlyList<Row> Rows => [];
@@ -1052,7 +1006,9 @@ public sealed class AddMCPServerScreen : IPaletteScreen
         _cancelButton = new Button
         {
             Content = L.Cancel,
-            Padding = new Thickness(14, 6),
+            Height = 32,
+            Padding = new Thickness(14, 0),
+            VerticalContentAlignment = VerticalAlignment.Center,
             CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
             BorderThickness = new Thickness(1),
             Cursor = new Cursor(StandardCursorType.Hand),
@@ -1064,11 +1020,14 @@ public sealed class AddMCPServerScreen : IPaletteScreen
         _saveButton = new Button
         {
             Content = L.Save,
-            Padding = new Thickness(18, 6),
+            Height = 32,
+            Padding = new Thickness(18, 0),
+            VerticalContentAlignment = VerticalAlignment.Center,
             FontWeight = FontWeight.SemiBold,
             Foreground = Brushes.White,
             CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(0),
+            BorderThickness = new Thickness(1),
+            BorderBrush = PaletteTheme.Transparent,
             Cursor = new Cursor(StandardCursorType.Hand),
         };
         _saveButton.Click += (_, _) => Save();
@@ -1190,12 +1149,12 @@ public sealed class AddMCPServerScreen : IPaletteScreen
 
         if (isHttp && !string.IsNullOrWhiteSpace(_tokenBox.Text))
         {
-            SecretVault.Set($"mcp:{id}:accessToken", _tokenBox.Text.Trim());
+            SecretVault.Set(MCPClientService.AccessTokenVaultKey(id), _tokenBox.Text.Trim());
         }
 
         _onSaved?.Invoke();
         _host.ShowNotice(L.T($"Added MCP server @{handle}", $"已添加 MCP 服务 @{handle}"));
-        if (!_host.PopScreen()) _host.Dismiss();
+        Cancel();
     }
 
     private void Cancel()
@@ -1246,13 +1205,7 @@ public sealed class AddMCPServerScreen : IPaletteScreen
         _cancelButton.BorderBrush = theme.CardStroke;
         _cancelButton.Foreground = theme.TextPrimary;
 
-        var (top, bottom) = PaletteTheme.TileFill(IconTint.Indigo);
-        _saveButton.Background = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-            GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-        };
+        _saveButton.Background = PaletteTheme.TileBrush(IconTint.Indigo);
     }
 
     private static TextBlock MakeLabel(string text) => new()
@@ -1265,7 +1218,7 @@ public sealed class AddMCPServerScreen : IPaletteScreen
     private static TextBox MakeInput(string placeholder, bool monospace = false) => new()
     {
         PlaceholderText = placeholder,
-        FontFamily = monospace ? MonoFont : FontFamily.Default,
+        FontFamily = monospace ? PaletteTheme.MonoFont : FontFamily.Default,
         FontSize = monospace ? 12.5 : 13.5,
         Padding = new Thickness(10, 6),
         CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
@@ -1284,7 +1237,7 @@ public sealed class AddMCPServerScreen : IPaletteScreen
     private static List<string> SplitArgs(string input)
     {
         var list = new List<string>();
-        var current = new System.Text.StringBuilder();
+        var current = new StringBuilder();
         var inQuotes = false;
         foreach (var ch in input)
         {

@@ -7,7 +7,6 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Winstinct.Core.AI;
@@ -17,22 +16,17 @@ using Winstinct.Features.MCP;
 using Winstinct.Launcher;
 using Winstinct.Services;
 using Winstinct.UI;
-using Path = System.IO.Path;
 
 namespace Winstinct.Features.AI;
 
 /// <summary>
-/// Dedicated Avalonia 12 Liquid Glass multi-session AI Chat Window (880×620, Min 700×480,
-/// Dark/Light theme synced): left sidebar with New Chat, search, persisted SQLite sessions,
-/// Chat Presets, and Monthly Token Usage card; right stage with Provider + Model selector,
-/// MCP <c>@handle</c> badge, streaming message cards with collapsible Thinking &amp; citations,
-/// and Enter/Shift+Enter composer with live Stop cancellation.
+/// Dedicated multi-session AI Chat Window (880×620, Min 700×480, Dark/Light theme synced):
+/// left sidebar with New Chat, search, persisted SQLite sessions, Chat Presets, and Monthly Token
+/// Usage card; right stage with Provider + Model selector, MCP <c>@handle</c> badge, streaming
+/// message cards with collapsible Thinking &amp; citations, and Enter/Shift+Enter composer.
 /// </summary>
 public sealed class AIChatWindow : Window
 {
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
-
     private readonly AppCore _core;
     private readonly AIStreamingClient _client = new();
     private readonly DispatcherTimer _streamRenderTimer;
@@ -47,7 +41,6 @@ public sealed class AIChatWindow : Window
     private readonly Border _sidebarHost;
     private readonly Button _newChatButton;
     private readonly TextBox _sessionSearchBox;
-    private readonly ScrollViewer _sessionScroller;
     private readonly StackPanel _sessionListStack;
     private readonly Rectangle _presetDivider;
     private readonly TextBlock _presetLabel;
@@ -59,11 +52,12 @@ public sealed class AIChatWindow : Window
     private readonly TextBlock _usageCostText;
     private readonly TextBlock _usageDetailText;
     private readonly Border _usageBarTrack;
+    private readonly ColumnDefinition _usageFillCol;
+    private readonly ColumnDefinition _usageRemainderCol;
     private readonly Border _usageBarFill;
     private readonly Rectangle _sidebarVerticalDivider;
 
     // Right stage
-    private readonly Border _stageHeaderHost;
     private readonly ComboBox _providerCombo;
     private readonly ComboBox _modelCombo;
     private readonly Border _mcpBadge;
@@ -97,7 +91,6 @@ public sealed class AIChatWindow : Window
     private readonly StringBuilder _streamAnswer = new();
     private readonly StringBuilder _streamThinking = new();
     private readonly List<AICitation> _streamCitations = [];
-    private readonly List<AIToolCallRequest> _streamToolCalls = [];
     private string? _streamError;
     private bool _isStreaming;
     private bool _streamDirty;
@@ -126,8 +119,7 @@ public sealed class AIChatWindow : Window
         TransparencyLevelHint = [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.None];
         Background = Brushes.Transparent;
 
-        var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Winstinct.ico");
-        if (File.Exists(icoPath)) Icon = new WindowIcon(icoPath);
+        SubWindowChrome.ApplyWindowIcon(this);
 
         (_selectedProvider, _selectedModel) = AIStreamingClient.ResolveProviderAndModel(core);
         _selectedPreset = AIChatPreset.BuiltInPresets()[0];
@@ -152,7 +144,7 @@ public sealed class AIChatWindow : Window
         _titleBar = new Grid
         {
             Height = 34,
-            Margin = new Thickness(14, 0, 142, 0),
+            Margin = new Thickness(14, 0, SubWindowChrome.CaptionButtonsRightMargin, 0),
             Background = Brushes.Transparent,
         };
         SubWindowChrome.MarkDragTitleBar(_titleBar);
@@ -162,7 +154,7 @@ public sealed class AIChatWindow : Window
             Spacing = 8,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        titleBrand.Children.Add(BuildMiniAIBadge(18));
+        titleBrand.Children.Add(SubWindowChrome.CreateMiniBadge("\uE99A", IconTint.Purple, 18));
         _windowTitleText = new TextBlock
         {
             Text = L.T("Winstinct AI Chat", "Winstinct AI 对话"),
@@ -216,7 +208,7 @@ public sealed class AIChatWindow : Window
                     new TextBlock
                     {
                         Text = "\uE710",
-                        FontFamily = GlyphFont,
+                        FontFamily = PaletteTheme.GlyphFont,
                         FontSize = 12,
                         Foreground = Brushes.White,
                         VerticalAlignment = VerticalAlignment.Center,
@@ -248,14 +240,14 @@ public sealed class AIChatWindow : Window
         sidebarGrid.Children.Add(_sessionSearchBox);
 
         _sessionListStack = new StackPanel { Spacing = 3 };
-        _sessionScroller = new ScrollViewer
+        var sessionScroller = new ScrollViewer
         {
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             Content = _sessionListStack,
         };
-        Grid.SetRow(_sessionScroller, 2);
-        sidebarGrid.Children.Add(_sessionScroller);
+        Grid.SetRow(sessionScroller, 2);
+        sidebarGrid.Children.Add(sessionScroller);
 
         _presetDivider = new Rectangle { Height = 1, Margin = new Thickness(0, 2) };
         Grid.SetRow(_presetDivider, 3);
@@ -322,19 +314,27 @@ public sealed class AIChatWindow : Window
         usageValueRow.Children.Add(_usageTokensText);
         usageValueRow.Children.Add(_usageCostText);
 
+        _usageFillCol = new ColumnDefinition { Width = new GridLength(0, GridUnitType.Star) };
+        _usageRemainderCol = new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) };
+        var usageBarGrid = new Grid();
+        usageBarGrid.ColumnDefinitions.Add(_usageFillCol);
+        usageBarGrid.ColumnDefinitions.Add(_usageRemainderCol);
+
         _usageBarFill = new Border
         {
             Height = 4,
             CornerRadius = new CornerRadius(2),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Width = 12,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            IsVisible = false,
         };
+        usageBarGrid.Children.Add(_usageBarFill);
+
         _usageBarTrack = new Border
         {
             Height = 4,
             CornerRadius = new CornerRadius(2),
             ClipToBounds = true,
-            Child = _usageBarFill,
+            Child = usageBarGrid,
         };
 
         _usageDetailText = new TextBlock
@@ -430,7 +430,7 @@ public sealed class AIChatWindow : Window
                     new TextBlock
                     {
                         Text = "\uE968",
-                        FontFamily = GlyphFont,
+                        FontFamily = PaletteTheme.GlyphFont,
                         FontSize = 11,
                         VerticalAlignment = VerticalAlignment.Center,
                     },
@@ -444,7 +444,7 @@ public sealed class AIChatWindow : Window
         _settingsGlyph = new TextBlock
         {
             Text = "\uE713",
-            FontFamily = GlyphFont,
+            FontFamily = PaletteTheme.GlyphFont,
             FontSize = 13,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
@@ -463,12 +463,12 @@ public sealed class AIChatWindow : Window
         Grid.SetColumn(_settingsButton, 4);
         stageHeader.Children.Add(_settingsButton);
 
-        _stageHeaderHost = new Border
+        var stageHeaderHost = new Border
         {
             Padding = new Thickness(16, 4, 16, 10),
             Child = stageHeader,
         };
-        stageGrid.Children.Add(_stageHeaderHost);
+        stageGrid.Children.Add(stageHeaderHost);
 
         _stageHeaderDivider = new Rectangle { Height = 1 };
         Grid.SetRow(_stageHeaderDivider, 1);
@@ -524,7 +524,7 @@ public sealed class AIChatWindow : Window
         _sendStopGlyph = new TextBlock
         {
             Text = "\uE724",
-            FontFamily = GlyphFont,
+            FontFamily = PaletteTheme.GlyphFont,
             FontSize = 12,
             Foreground = Brushes.White,
             VerticalAlignment = VerticalAlignment.Center,
@@ -588,7 +588,7 @@ public sealed class AIChatWindow : Window
 
         WireEvents();
         SyncRequestedThemeFromSettings();
-        _theme = ResolveTheme();
+        _theme = SubWindowChrome.ResolveWindowTheme(this);
         LoadProvidersAndModels();
         LoadPresets();
         ReloadSessions(selectSessionId: null);
@@ -612,44 +612,19 @@ public sealed class AIChatWindow : Window
     /// populating a rich sample conversation if the user's real chat database is empty without
     /// mutating the user's real SQLite database.
     /// </summary>
-    public static async Task RenderPreviewPngAsync(AppCore core, string path, bool isDark)
+    public static Task RenderPreviewPngAsync(AppCore core, string path, bool isDark)
     {
         ArgumentNullException.ThrowIfNull(core);
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
 
         var win = new AIChatWindow(core)
         {
             ShowActivated = false,
             ShowInTaskbar = false,
             Topmost = false,
-            RequestedThemeVariant = isDark ? ThemeVariant.Dark : ThemeVariant.Light,
         };
 
         win.PrepareForPreviewCapture(isDark);
-
-        try
-        {
-            win.Show();
-            await Task.Delay(320);
-            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
-
-            var scale = win.RenderScaling > 0 ? win.RenderScaling : 1.0;
-            var root = win._windowRoot;
-            var dipW = root.Bounds.Width > 0 ? root.Bounds.Width : win.Width;
-            var dipH = root.Bounds.Height > 0 ? root.Bounds.Height : win.Height;
-            var pxW = Math.Max(1, (int)Math.Round(dipW * scale));
-            var pxH = Math.Max(1, (int)Math.Round(dipH * scale));
-
-            using var rtb = new RenderTargetBitmap(new PixelSize(pxW, pxH), new Vector(96 * scale, 96 * scale));
-            rtb.Render(root);
-
-            using var stream = File.Create(path);
-            rtb.Save(stream, new PngBitmapEncoderOptions());
-        }
-        finally
-        {
-            win.Close();
-        }
+        return SubWindowChrome.CapturePreviewPngAsync(win, win._windowRoot, path, settleDelayMs: 320);
     }
 
     private void PrepareForPreviewCapture(bool isDark)
@@ -760,7 +735,7 @@ public sealed class AIChatWindow : Window
         ActualThemeVariantChanged += (_, _) =>
         {
             if (_syncingTheme) return;
-            _theme = ResolveTheme();
+            _theme = SubWindowChrome.ResolveWindowTheme(this);
             ApplyTheme();
             RenderSessionList();
             RenderMessages(scrollToEndIfNearBottom: false);
@@ -790,7 +765,7 @@ public sealed class AIChatWindow : Window
             _selectedPreset = _presets[idx];
             if (!string.IsNullOrWhiteSpace(_selectedPreset.Model))
             {
-                SelectModelByName(_selectedPreset.Model);
+                PopulateModelsForSelectedProvider(_selectedPreset.Model);
             }
             RenderMessages(scrollToEndIfNearBottom: false);
         };
@@ -842,7 +817,7 @@ public sealed class AIChatWindow : Window
             if (diff.Affects(SettingsSection.Appearance))
             {
                 SyncRequestedThemeFromSettings();
-                _theme = ResolveTheme();
+                _theme = SubWindowChrome.ResolveWindowTheme(this);
                 ApplyTheme();
                 RenderSessionList();
                 RenderMessages(scrollToEndIfNearBottom: false);
@@ -939,12 +914,6 @@ public sealed class AIChatWindow : Window
         }
     }
 
-    private void SelectModelByName(string modelName)
-    {
-        if (string.IsNullOrWhiteSpace(modelName)) return;
-        PopulateModelsForSelectedProvider(modelName);
-    }
-
     private void LoadPresets()
     {
         _suppressSelectors = true;
@@ -1013,7 +982,7 @@ public sealed class AIChatWindow : Window
 
         if (_activeSession is not null && !string.IsNullOrWhiteSpace(_activeSession.Model))
         {
-            SelectModelByName(_activeSession.Model);
+            PopulateModelsForSelectedProvider(_activeSession.Model);
         }
 
         RenderSessionList();
@@ -1054,17 +1023,7 @@ public sealed class AIChatWindow : Window
                 session = _core.AIChats.GetSession(_activeSession.Id) ?? _activeSession;
             }
 
-            var userMsg = new AIChatMessage(
-                Id: Guid.NewGuid().ToString("N"),
-                Role: AIRole.User,
-                Content: prompt,
-                ThinkingContent: null,
-                Citations: [],
-                SuggestedReplies: [],
-                Model: _selectedModel,
-                TokensIn: 0,
-                TokensOut: 0,
-                CreatedAtUtc: DateTimeOffset.UtcNow);
+            var userMsg = AIStreamingClient.CreateUserMessage(prompt, _selectedModel);
 
             _core.AIChats.AppendMessage(session.Id, userMsg);
             _activeSession = _core.AIChats.GetSession(session.Id) ?? session;
@@ -1081,7 +1040,6 @@ public sealed class AIChatWindow : Window
         _streamAnswer.Clear();
         _streamThinking.Clear();
         _streamCitations.Clear();
-        _streamToolCalls.Clear();
         _streamError = null;
         _streamTokensIn = 0;
         _streamTokensOut = 0;
@@ -1209,18 +1167,7 @@ public sealed class AIChatWindow : Window
 
                 if (token.IsCancellationRequested || !IsOpen) break;
 
-                if (roundIn > 0 || roundOut > 0)
-                {
-                    try
-                    {
-                        var cost = AIStreamingClient.EstimateCostUsd(provider.Kind, model, roundIn, roundOut);
-                        _core.AIChats.RecordUsage(provider.Id, model, roundIn, roundOut, cost, sessionId);
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Write($"AIChatWindow RecordUsage failed: {ex.Message}");
-                    }
-                }
+                AIStreamingClient.TryRecordUsage(_core, provider, model, roundIn, roundOut, "AIChatWindow", sessionId);
 
                 // If the model emitted MCP tool calls, execute trusted ones and continue next round.
                 if (roundToolCalls.Count > 0 && roundError is null)
@@ -1290,6 +1237,7 @@ public sealed class AIChatWindow : Window
         }
         finally
         {
+            cts.Dispose();
             Dispatcher.UIThread.Post(() =>
             {
                 if (!IsOpen || !ReferenceEquals(_streamCts, cts)) return;
@@ -1385,12 +1333,10 @@ public sealed class AIChatWindow : Window
         {
             _streamCts = null;
         }
-        try { cts.Dispose(); } catch { /* ignored */ }
 
         _streamAnswer.Clear();
         _streamThinking.Clear();
         _streamCitations.Clear();
-        _streamToolCalls.Clear();
 
         UpdateSendStopButton();
         ReloadSessions(sessionId);
@@ -1413,8 +1359,8 @@ public sealed class AIChatWindow : Window
         var cts = _streamCts;
         _streamCts = null;
         if (cts is null) return;
+        // Dispose happens in ExecuteConversationTurnAsync's finally once the worker exits.
         try { cts.Cancel(); } catch { /* ignored */ }
-        try { cts.Dispose(); } catch { /* ignored */ }
     }
 
     private string ComposeSystemPrompt(AIChatPreset preset)
@@ -1470,7 +1416,7 @@ public sealed class AIChatWindow : Window
             });
             textStack.Children.Add(new TextBlock
             {
-                Text = $"{captured.Model} · {FormatRelativeTime(captured.UpdatedAtUtc)}",
+                Text = $"{captured.Model} · {PreviewUi.FormatRelativeTime(captured.UpdatedAtUtc)}",
                 FontSize = 10.5,
                 Foreground = _theme.TextTertiary,
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -1492,7 +1438,7 @@ public sealed class AIChatWindow : Window
                 Content = new TextBlock
                 {
                     Text = "\uE711",
-                    FontFamily = GlyphFont,
+                    FontFamily = PaletteTheme.GlyphFont,
                     FontSize = 9.5,
                     Foreground = _theme.TextSecondary,
                     HorizontalAlignment = HorizontalAlignment.Center,
@@ -1551,7 +1497,7 @@ public sealed class AIChatWindow : Window
                 _activeSession = _core.AIChats.GetSession(captured.Id) ?? captured;
                 if (!string.IsNullOrWhiteSpace(_activeSession.Model))
                 {
-                    SelectModelByName(_activeSession.Model);
+                    PopulateModelsForSelectedProvider(_activeSession.Model);
                 }
                 _streamError = null;
                 RenderSessionList();
@@ -1586,7 +1532,10 @@ public sealed class AIChatWindow : Window
 
         if (!string.IsNullOrWhiteSpace(_streamError))
         {
-            _messagesStack.Children.Add(BuildErrorBanner(_streamError));
+            _messagesStack.Children.Add(AIMarkdownView.BuildErrorBanner(
+                _streamError,
+                _theme,
+                () => _core.OpenSettings("ai-mcp")));
         }
 
         if (scrollToEndIfNearBottom && nearBottom)
@@ -1659,7 +1608,7 @@ public sealed class AIChatWindow : Window
                         new SelectableTextBlock
                         {
                             Text = msg.Content.Length > 600 ? msg.Content[..600] + "…" : msg.Content,
-                            FontFamily = MonoFont,
+                            FontFamily = PaletteTheme.MonoFont,
                             FontSize = 11.5,
                             Foreground = _theme.TextSecondary,
                             TextWrapping = TextWrapping.Wrap,
@@ -1675,7 +1624,7 @@ public sealed class AIChatWindow : Window
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        header.Children.Add(BuildMiniAIBadge(18));
+        header.Children.Add(SubWindowChrome.CreateIconBadge("\uE99A", IconTint.Purple, 18));
 
         var metaParts = new List<string> { string.IsNullOrWhiteSpace(msg.Model) ? _selectedModel : msg.Model };
         if (msg.TokensIn > 0 || msg.TokensOut > 0)
@@ -1721,7 +1670,7 @@ public sealed class AIChatWindow : Window
                     new TextBlock
                     {
                         Text = "\uE8C8",
-                        FontFamily = GlyphFont,
+                        FontFamily = PaletteTheme.GlyphFont,
                         FontSize = 10.5,
                         Foreground = _theme.TextSecondary,
                         VerticalAlignment = VerticalAlignment.Center,
@@ -1730,18 +1679,19 @@ public sealed class AIChatWindow : Window
                 },
             },
         };
-        copyBtn.Click += (_, _) =>
+        AIMarkdownView.AttachCopyFeedback(copyBtn, copyBtnLabel, () =>
         {
             try
             {
                 FileEffects.CopyText(msg.Content);
-                copyBtnLabel.Text = L.T("Copied", "已复制");
+                return true;
             }
             catch (Exception ex)
             {
                 Log.Write($"AIChatWindow copy failed: {ex.Message}");
+                return false;
             }
-        };
+        });
         Grid.SetColumn(copyBtn, 2);
         header.Children.Add(copyBtn);
 
@@ -1783,7 +1733,7 @@ public sealed class AIChatWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                BuildMiniAIBadge(18),
+                SubWindowChrome.CreateIconBadge("\uE99A", IconTint.Purple, 18),
                 new TextBlock
                 {
                     Text = $"{_selectedProvider.Name} · {_selectedModel}",
@@ -1796,9 +1746,7 @@ public sealed class AIChatWindow : Window
                 {
                     Text = L.T("Streaming…", "生成中…"),
                     FontSize = 11,
-                    Foreground = new SolidColorBrush(_theme.IsDark
-                        ? Color.FromRgb(77, 163, 255)
-                        : Color.FromRgb(26, 111, 235)),
+                    Foreground = _theme.Accent,
                     VerticalAlignment = VerticalAlignment.Center,
                 },
             },
@@ -1898,7 +1846,7 @@ public sealed class AIChatWindow : Window
             Margin = new Thickness(20, 48),
             Children =
             {
-                BuildMiniAIBadge(42),
+                SubWindowChrome.CreateIconBadge("\uE99A", IconTint.Purple, 42),
                 new TextBlock
                 {
                     Text = L.T("Winstinct AI Chat", "Winstinct AI 对话"),
@@ -1917,51 +1865,6 @@ public sealed class AIChatWindow : Window
                     HorizontalAlignment = HorizontalAlignment.Center,
                 },
                 wrap,
-            },
-        };
-    }
-
-    private Border BuildErrorBanner(string error)
-    {
-        var openSettings = new Button
-        {
-            Content = L.T("Open Settings -> AI & MCP", "打开设置 -> AI 与 MCP"),
-            FontSize = 11.5,
-            FontWeight = FontWeight.SemiBold,
-            Foreground = _theme.TextPrimary,
-            Background = _theme.ControlSurface,
-            BorderBrush = _theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(7),
-            Padding = new Thickness(10, 4),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Cursor = new Cursor(StandardCursorType.Hand),
-        };
-        openSettings.Click += (_, _) => _core.OpenSettings("ai-mcp");
-
-        return new Border
-        {
-            CornerRadius = new CornerRadius(10),
-            Background = new SolidColorBrush(_theme.IsDark
-                ? Color.FromArgb(44, 255, 69, 58)
-                : Color.FromArgb(26, 255, 69, 58)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(135, 255, 69, 58)),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 9),
-            Child = new StackPanel
-            {
-                Spacing = 8,
-                Children =
-                {
-                    new SelectableTextBlock
-                    {
-                        Text = error,
-                        FontSize = 12.5,
-                        Foreground = _theme.Destructive,
-                        TextWrapping = TextWrapping.Wrap,
-                    },
-                    openSettings,
-                },
             },
         };
     }
@@ -1999,7 +1902,10 @@ public sealed class AIChatWindow : Window
             $"{FormatTokenCount(summary.TotalTokensIn)} in · {FormatTokenCount(summary.TotalTokensOut)} out",
             $"{FormatTokenCount(summary.TotalTokensIn)} 输入 · {FormatTokenCount(summary.TotalTokensOut)} 输出");
 
-        _usageBarFill.Width = Math.Max(summary.TotalTokens > 0 ? 8 : 0, Math.Round(186 * ratio));
+        var fillRatio = summary.TotalTokens > 0 ? Math.Clamp(Math.Max(0.04, ratio), 0.0, 1.0) : 0.0;
+        _usageFillCol.Width = new GridLength(fillRatio, GridUnitType.Star);
+        _usageRemainderCol.Width = new GridLength(1.0 - fillRatio, GridUnitType.Star);
+        _usageBarFill.IsVisible = summary.TotalTokens > 0;
 
         var barColor = ratio >= 1.0
             ? Color.FromRgb(255, 69, 58)
@@ -2051,13 +1957,7 @@ public sealed class AIChatWindow : Window
         {
             _sendStopGlyph.Text = "\uE724";
             _sendStopLabel.Text = L.T("Send", "发送");
-            var (top, bottom) = PaletteTheme.TileFill(IconTint.Purple);
-            _sendStopButton.Background = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-                GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-            };
+            _sendStopButton.Background = PaletteTheme.TileBrush(IconTint.Purple);
         }
     }
 
@@ -2074,12 +1974,7 @@ public sealed class AIChatWindow : Window
         _syncingTheme = true;
         try
         {
-            RequestedThemeVariant = _core.Settings.ThemeMode switch
-            {
-                ThemeMode.Dark => ThemeVariant.Dark,
-                ThemeMode.Light => ThemeVariant.Light,
-                _ => ThemeVariant.Default,
-            };
+            RequestedThemeVariant = SubWindowChrome.ToThemeVariant(_core.Settings.ThemeMode);
         }
         finally
         {
@@ -2087,40 +1982,11 @@ public sealed class AIChatWindow : Window
         }
     }
 
-    private PaletteTheme ResolveTheme()
-    {
-        if (RequestedThemeVariant == ThemeVariant.Dark) return PaletteTheme.Dark;
-        if (RequestedThemeVariant == ThemeVariant.Light) return PaletteTheme.Light;
-        return PaletteTheme.For(ActualThemeVariant);
-    }
-
     private void ApplyTheme()
     {
         var theme = _theme;
 
-        _windowRoot.Background = theme.IsDark
-            ? new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                GradientStops =
-                {
-                    new GradientStop(Color.FromArgb(245, 17, 21, 33), 0),
-                    new GradientStop(Color.FromArgb(247, 12, 16, 26), 0.55),
-                    new GradientStop(Color.FromArgb(245, 16, 20, 32), 1),
-                },
-            }
-            : new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                GradientStops =
-                {
-                    new GradientStop(Color.FromArgb(248, 246, 249, 255), 0),
-                    new GradientStop(Color.FromArgb(250, 238, 243, 251), 0.55),
-                    new GradientStop(Color.FromArgb(248, 243, 247, 254), 1),
-                },
-            };
+        _windowRoot.Background = SubWindowChrome.WindowCanvas(theme);
 
         _topHairline.Background = new SolidColorBrush(theme.IsDark
             ? Color.FromArgb(52, 255, 255, 255)
@@ -2136,12 +2002,7 @@ public sealed class AIChatWindow : Window
         _composerDivider.Fill = theme.Separator;
 
         var (purpleTop, purpleBottom) = PaletteTheme.TileFill(IconTint.Purple);
-        _newChatButton.Background = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-            GradientStops = { new GradientStop(purpleTop, 0), new GradientStop(purpleBottom, 1) },
-        };
+        _newChatButton.Background = PaletteTheme.TileBrush(IconTint.Purple);
 
         _sessionSearchBox.Background = theme.ControlSurface;
         _sessionSearchBox.BorderBrush = theme.CardStroke;
@@ -2194,32 +2055,6 @@ public sealed class AIChatWindow : Window
         combo.Foreground = theme.TextPrimary;
     }
 
-    private static Border BuildMiniAIBadge(double size)
-    {
-        var (top, bottom) = PaletteTheme.TileFill(IconTint.Purple);
-        return new Border
-        {
-            Width = size,
-            Height = size,
-            CornerRadius = new CornerRadius(size * 0.27),
-            Background = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-                GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-            },
-            Child = new TextBlock
-            {
-                Text = "\uE99A",
-                FontFamily = GlyphFont,
-                FontSize = size * 0.54,
-                Foreground = Brushes.White,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            },
-        };
-    }
-
     private static string DeriveTitle(string prompt)
     {
         var oneLine = prompt.Replace('\r', ' ').Replace('\n', ' ').Trim();
@@ -2231,14 +2066,5 @@ public sealed class AIChatWindow : Window
         if (count >= 1_000_000) return $"{count / 1_000_000.0:0.##}M";
         if (count >= 1_000) return $"{count / 1_000.0:0.#}K";
         return count.ToString(CultureInfo.InvariantCulture);
-    }
-
-    private static string FormatRelativeTime(DateTimeOffset utc)
-    {
-        var delta = DateTimeOffset.UtcNow - utc;
-        if (delta.TotalMinutes < 1) return L.T("just now", "刚刚");
-        if (delta.TotalHours < 1) return L.T($"{(int)delta.TotalMinutes}m ago", $"{(int)delta.TotalMinutes} 分钟前");
-        if (delta.TotalDays < 1) return L.T($"{(int)delta.TotalHours}h ago", $"{(int)delta.TotalHours} 小时前");
-        return utc.ToLocalTime().ToString("MM-dd", CultureInfo.InvariantCulture);
     }
 }

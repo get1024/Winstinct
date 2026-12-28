@@ -65,4 +65,15 @@ public static class EntryNaming
 
     private static bool IsPlaceholder(string name) =>
         name.Contains('_') && !name.Any(c => char.IsLower(c) || char.IsWhiteSpace(c));
+
+    /// <summary>Prepends the direct (non-transliterated) folded <paramref name="title"/> so CJK queries match alongside Pinyin.</summary>
+    internal static SearchProfile WithDirectTitle(this SearchProfile profile, string title)
+    {
+        var direct = new SearchText(title, transliterated: false);
+        if (direct.IsEmpty || direct.Equals(profile.Title) || profile.AlternateTitles.Contains(direct))
+        {
+            return profile;
+        }
+        return profile with { AlternateTitles = [direct, .. profile.AlternateTitles] };
+    }
 }

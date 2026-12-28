@@ -1,4 +1,3 @@
-using System.Text.Encodings.Web;
 using System.Text.Json;
 using Winstinct.Core.Launcher;
 using Winstinct.Core.SystemActions;
@@ -19,16 +18,6 @@ public sealed class DictationVolumeLedger
         public bool WasMuted { get; set; }
         public DateTimeOffset SavedAtUtc { get; set; }
     }
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
 
     private readonly string _filePath;
     private readonly Func<DateTimeOffset> _clock;
@@ -65,7 +54,7 @@ public sealed class DictationVolumeLedger
 
         lock (_gate)
         {
-            AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, JsonOptions));
+            AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, CoreJsonOptions.Indented));
         }
     }
 
@@ -84,7 +73,7 @@ public sealed class DictationVolumeLedger
 
             try
             {
-                var doc = JsonSerializer.Deserialize<LedgerDocument>(File.ReadAllText(_filePath), JsonOptions);
+                var doc = JsonSerializer.Deserialize<LedgerDocument>(File.ReadAllText(_filePath), CoreJsonOptions.Indented);
                 if (doc is null || !doc.PendingRestore || !double.IsFinite(doc.VolumeLevel))
                 {
                     return false;
@@ -125,7 +114,7 @@ public sealed class DictationVolumeLedger
                     WasMuted = false,
                     SavedAtUtc = _clock().ToUniversalTime(),
                 };
-                AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(cleared, JsonOptions));
+                AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(cleared, CoreJsonOptions.Indented));
             }
         }
     }

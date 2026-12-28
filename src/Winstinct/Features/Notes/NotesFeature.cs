@@ -18,18 +18,15 @@ public static class NotesFeature
     public static void Attach(AppCore core)
     {
         ArgumentNullException.ThrowIfNull(core);
-        core.OpenNoteWindow = noteId =>
+        core.OpenNoteWindow = noteId => RunOnUiThread(() => ShowOrFocus(core, noteId));
+        core.RegisterDisposable(() =>
         {
-            if (Dispatcher.UIThread.CheckAccess())
+            if (_window is { IsOpen: true } win)
             {
-                ShowOrFocus(core, noteId);
+                RunOnUiThread(win.Close);
             }
-            else
-            {
-                Dispatcher.UIThread.Post(() => ShowOrFocus(core, noteId));
-            }
-        };
-        core.RegisterDisposable(new WindowCleanup());
+            _window = null;
+        });
     }
 
     /// <summary>Shows or focuses the singleton Floating Quick Notes window, optionally targeting a note or creating a new one.</summary>
@@ -39,15 +36,16 @@ public static class NotesFeature
 
         if (_window is null || !_window.IsOpen)
         {
-            _window = new FloatingNotesWindow(core);
-            _window.Closed += (_, _) => _window = null;
-            if (createNew || !string.IsNullOrWhiteSpace(noteId))
+            var created = new FloatingNotesWindow(core);
+            created.Closed += (_, _) =>
             {
-                _window.OpenNote(noteId, createNew);
-            }
-            _window.Show();
-            _window.Activate();
-            return _window;
+                if (ReferenceEquals(_window, created)) _window = null;
+            };
+            _window = created;
+        }
+        else if (_window.WindowState == WindowState.Minimized)
+        {
+            _window.WindowState = WindowState.Normal;
         }
 
         if (createNew || !string.IsNullOrWhiteSpace(noteId))
@@ -55,10 +53,6 @@ public static class NotesFeature
             _window.OpenNote(noteId, createNew);
         }
 
-        if (_window.WindowState == WindowState.Minimized)
-        {
-            _window.WindowState = WindowState.Normal;
-        }
         _window.Show();
         _window.Activate();
         return _window;
@@ -78,15 +72,15 @@ public static class NotesFeature
         NotesChanged?.Invoke(core);
     }
 
-    private sealed class WindowCleanup : IDisposable
+    private static void RunOnUiThread(Action action)
     {
-        public void Dispose()
+        if (Dispatcher.UIThread.CheckAccess())
         {
-            if (_window is { IsOpen: true } win)
-            {
-                Dispatcher.UIThread.Post(() => win.Close());
-            }
-            _window = null;
+            action();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(action);
         }
     }
 }

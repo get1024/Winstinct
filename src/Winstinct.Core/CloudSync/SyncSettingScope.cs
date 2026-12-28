@@ -47,52 +47,11 @@ public static class SyncSettingScope
         "hotkeys.commandHotkeys",
     };
 
-    // Exact segment names (case-insensitive) that must NEVER be synced across machines.
+    // Exact segment names (case-insensitive) not already matched by SensitiveSegmentSuffixes.
     private static readonly HashSet<string> SensitiveSegmentNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "apikey",
-        "apikeys",
-        "api_key",
-        "api_keys",
-        "api-key",
-        "api-keys",
         "oauth",
-        "oauthtoken",
-        "oauthtokens",
-        "oauth_token",
-        "oauth_tokens",
-        "oauth-token",
-        "oauth-tokens",
-        "accesstoken",
-        "access_token",
-        "access-token",
-        "refreshtoken",
-        "refresh_token",
-        "refresh-token",
-        "idtoken",
-        "id_token",
-        "id-token",
-        "bearertoken",
-        "bearer_token",
-        "bearer-token",
-        "token",
-        "tokens",
-        "secret",
-        "secrets",
-        "clientsecret",
-        "client_secret",
-        "client-secret",
-        "password",
-        "passwords",
-        "passphrase",
-        "passphrases",
-        "credential",
-        "credentials",
-        "privatekey",
-        "private_key",
         "private-key",
-        "secretkey",
-        "secret_key",
         "secret-key",
         "encryptionkey",
         "encryption_key",
@@ -100,14 +59,6 @@ public static class SyncSettingScope
         "master_key",
         "signingkey",
         "signing_key",
-        "consent",
-        "consents",
-        "deeplinkconsents",
-        "deeplink_consents",
-        "deeplink-consents",
-        "mcpconsents",
-        "mcp_consents",
-        "mcp-consents",
         "cloudsync",
         "cloud_sync",
         "cloud-sync",
@@ -126,10 +77,6 @@ public static class SyncSettingScope
         "api_keys",
         "api-key",
         "api-keys",
-        "oauthtoken",
-        "oauthtokens",
-        "oauth_token",
-        "oauth_tokens",
         "token",
         "tokens",
         "secret",
@@ -196,30 +143,23 @@ public static class SyncSettingScope
         }
 
         // Handle optional hand-authored grouped root sections supported by SettingsSerializer (general.*, appearance.*, launcher.*, hotkeys.*).
+        var ungrouped = normalized;
         foreach (var prefix in GroupedRootPrefixes)
         {
             if (normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             {
-                var unprefixed = normalized[prefix.Length..];
-                if (KnownScopesMap.TryGetValue(unprefixed, out var grouped))
+                ungrouped = normalized[prefix.Length..];
+                if (KnownScopesMap.TryGetValue(ungrouped, out var grouped))
                 {
                     return grouped;
                 }
-                if (unprefixed.StartsWith("commandHotkeys.", StringComparison.OrdinalIgnoreCase))
-                {
-                    return SettingSyncScope.Syncable;
-                }
+                break;
             }
         }
 
-        if (normalized.StartsWith("commandHotkeys.", StringComparison.OrdinalIgnoreCase))
+        if (ungrouped.StartsWith("commandHotkeys.", StringComparison.OrdinalIgnoreCase))
         {
             return SettingSyncScope.Syncable;
-        }
-
-        if (SensitiveCompoundPaths.Contains(normalized))
-        {
-            return SettingSyncScope.DeviceLocalOnly;
         }
 
         // Check if any prefix of the path matches a known DeviceLocalOnly subtree or sensitive compound path.

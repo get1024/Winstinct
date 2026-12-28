@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -13,13 +14,9 @@ using MenuItem = Winstinct.Palette.MenuItem;
 
 namespace Winstinct.Features.Quicklinks;
 
-/// <summary>
-/// Liquid Glass in-palette form for creating or editing a Winstinct quicklink.
-/// </summary>
+/// <summary>In-palette form for creating or editing a Winstinct quicklink.</summary>
 public sealed class QuicklinkEditorScreen : IPaletteScreen
 {
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
-
     private readonly AppCore _core;
     private readonly IPaletteHost _host;
     private readonly QuicklinkEntry? _existing;
@@ -40,6 +37,7 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
     private readonly TextBlock _linkHintText;
     private readonly TextBox _aliasBox;
     private readonly TextBox _openWithBox;
+    private readonly TextBox[] _textBoxes;
     private readonly CheckBox _pinnedCheck;
     private readonly Button _cancelButton;
     private readonly Button _saveButton;
@@ -49,7 +47,6 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
     private bool _initialized;
 
     public string Placeholder => "";
-    public bool IsRoot => false;
     public bool ShowSearchBox => false;
     public IReadOnlyList<Row> Rows => [];
     public Control CustomBody => _root;
@@ -91,7 +88,7 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
         };
         _errorBanner = new Border
         {
-            CornerRadius = new CornerRadius(9),
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(10, 7),
             IsVisible = false,
@@ -197,7 +194,7 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
         {
             Height = 32,
             Padding = new Thickness(14, 0),
-            CornerRadius = new CornerRadius(9),
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
             BorderThickness = new Thickness(1),
             Cursor = new Cursor(StandardCursorType.Hand),
             Content = _cancelLabel,
@@ -215,7 +212,7 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
         {
             Height = 32,
             Padding = new Thickness(16, 0),
-            CornerRadius = new CornerRadius(9),
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
             BorderThickness = new Thickness(1),
             Cursor = new Cursor(StandardCursorType.Hand),
             Content = _saveLabel,
@@ -228,14 +225,15 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
         footerRow.Children.Add(buttonRow);
         form.Children.Add(footerRow);
 
+        _textBoxes = [_nameBox, _linkBox, _aliasBox, _openWithBox];
         _focusOrder.AddRange([_nameBox, _linkBox, _aliasBox, _openWithBox, _pinnedCheck, _cancelButton, _saveButton]);
 
         _root = new ScrollViewer
         {
             Focusable = false,
             Padding = new Thickness(22, 8, 22, 16),
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Content = form,
         };
 
@@ -379,10 +377,7 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
             }
 
             _host.ShowNotice(L.T($"Saved \"{saved.Name}\"", $"已保存“{saved.Name}”"));
-            if (!_host.PopScreen())
-            {
-                _host.Dismiss();
-            }
+            Cancel();
         }
         catch (Exception ex)
         {
@@ -518,7 +513,7 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
     private static TextBox MakeTextBox(bool mono) => new()
     {
         FontSize = mono ? 13 : 14,
-        FontFamily = mono ? MonoFont : FontFamily.Default,
+        FontFamily = mono ? PaletteTheme.MonoFont : FontFamily.Default,
         Background = Brushes.Transparent,
         BorderThickness = new Thickness(0),
         Padding = new Thickness(0),
@@ -541,7 +536,7 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
             Content = new TextBlock
             {
                 Text = label,
-                FontFamily = MonoFont,
+                FontFamily = PaletteTheme.MonoFont,
                 FontSize = 11.5,
                 VerticalAlignment = VerticalAlignment.Center,
             },
@@ -559,9 +554,7 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
         _pinnedCheck.Foreground = theme.TextPrimary;
         _cancelLabel.Foreground = theme.TextPrimary;
 
-        _errorText.Foreground = theme.Destructive;
-        _errorBanner.Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)36 : (byte)24, 255, 69, 58));
-        _errorBanner.BorderBrush = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)110 : (byte)90, 255, 69, 58));
+        QuicklinksScreen.StyleErrorBanner(_errorBanner, _errorText, theme);
 
         foreach (var label in _fieldLabels)
         {
@@ -579,7 +572,7 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
             frame.BorderBrush = theme.CardStroke;
         }
 
-        foreach (var tb in new[] { _nameBox, _linkBox, _aliasBox, _openWithBox })
+        foreach (var tb in _textBoxes)
         {
             tb.Foreground = theme.TextPrimary;
             tb.CaretBrush = theme.TextPrimary;
@@ -598,17 +591,7 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
         _cancelButton.Background = theme.ControlSurface;
         _cancelButton.BorderBrush = theme.CardStroke;
 
-        var (top, bottom) = PaletteTheme.TileFill(IconTint.Blue);
-        _saveButton.Background = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-            GradientStops =
-            {
-                new GradientStop { Color = top, Offset = 0 },
-                new GradientStop { Color = bottom, Offset = 1 },
-            },
-        };
+        _saveButton.Background = PaletteTheme.TileBrush(IconTint.Blue);
         _saveButton.BorderBrush = theme.SelectionStroke;
     }
 }

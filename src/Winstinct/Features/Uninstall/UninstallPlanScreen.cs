@@ -15,15 +15,12 @@ using MenuItem = Winstinct.Palette.MenuItem;
 namespace Winstinct.Features.Uninstall;
 
 /// <summary>
-/// Liquid Glass in-palette Uninstall Plan screen inspecting leftovers for an <see cref="InstalledAppInfo"/>,
+/// In-palette Uninstall Plan screen inspecting leftovers for an <see cref="InstalledAppInfo"/>,
 /// surfacing locked shield badges on protected paths, and moving selected leftovers strictly to the
 /// Windows Recycle Bin via <see cref="FileEffects.Recycle"/> (never permanent delete).
 /// </summary>
 public sealed class UninstallPlanScreen : IPaletteScreen
 {
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
-
     private sealed class LeftoverSelection(UninstallLeftover leftover, bool isSelected)
     {
         public UninstallLeftover Leftover { get; } = leftover;
@@ -50,18 +47,17 @@ public sealed class UninstallPlanScreen : IPaletteScreen
     private bool _scanning;
     private bool _recycling;
     private bool _initialized;
+    private bool _deactivated;
 
     public string Placeholder => "";
-    public bool IsRoot => false;
     public bool ShowSearchBox => false;
     public IReadOnlyList<Row> Rows => [];
     public Control CustomBody => _root;
     public string CustomPrimaryTitle => L.T("Move Selected to Recycle Bin", "移到回收站");
     public event Action? RowsChanged { add { } remove { } }
 
-    public UninstallPlanScreen(AppCore core, IPaletteHost host, InstalledAppInfo app)
+    public UninstallPlanScreen(IPaletteHost host, InstalledAppInfo app)
     {
-        ArgumentNullException.ThrowIfNull(core);
         _host = host;
         _app = app;
 
@@ -199,6 +195,7 @@ public sealed class UninstallPlanScreen : IPaletteScreen
 
     public void Update(string query)
     {
+        _deactivated = false;
         if (!_initialized)
         {
             _initialized = true;
@@ -254,6 +251,7 @@ public sealed class UninstallPlanScreen : IPaletteScreen
 
     public void Deactivate()
     {
+        _deactivated = true;
         _scanCts?.Cancel();
         _scanCts?.Dispose();
         _scanCts = null;
@@ -264,21 +262,24 @@ public sealed class UninstallPlanScreen : IPaletteScreen
         _scanCts?.Cancel();
         _scanCts?.Dispose();
         var cts = new CancellationTokenSource();
+        var token = cts.Token;
         _scanCts = cts;
         _scanning = true;
         _selections.Clear();
-        RenderScanningState();
+        RenderStatusCard(L.T(
+            "Scanning Install Directory, AppData, ProgramData, Start Menu, and Desktop…",
+            "正在扫描安装目录、AppData、ProgramData、开始菜单与桌面快捷方式…"));
         UpdateSummary();
 
         _ = Task.Run(() =>
         {
             try
             {
-                var plan = WindowsAppScanner.BuildUninstallPlan(_app, cts.Token);
-                if (cts.IsCancellationRequested) return;
+                var plan = WindowsAppScanner.BuildUninstallPlan(_app, token);
+                if (token.IsCancellationRequested) return;
                 Dispatcher.UIThread.Post(() =>
                 {
-                    if (cts.IsCancellationRequested) return;
+                    if (token.IsCancellationRequested) return;
                     _scanning = false;
                     _selections.Clear();
                     foreach (var item in plan.Leftovers)
@@ -289,30 +290,26 @@ public sealed class UninstallPlanScreen : IPaletteScreen
                     UpdateSummary();
                 });
             }
+            catch (OperationCanceledException)
+            {
+                // Rescan or screen deactivation cancelled the previous scan.
+            }
             catch (Exception ex)
             {
                 Dispatcher.UIThread.Post(() =>
                 {
+                    if (token.IsCancellationRequested) return;
                     _scanning = false;
                     _host.ShowNotice(ex.Message, isError: true);
                     RenderLeftovers();
                     UpdateSummary();
                 });
             }
-        }, cts.Token);
+        }, token);
     }
 
-    private void RunOfficialUninstaller()
-    {
-        if (WindowsAppScanner.LaunchOfficialUninstaller(_app, out var error))
-        {
-            _host.ShowNotice(L.T($"Launched uninstaller for {_app.DisplayName}", $"已启动 {_app.DisplayName} 卸载程序"));
-        }
-        else if (!string.IsNullOrWhiteSpace(error))
-        {
-            _host.ShowNotice(error, isError: true);
-        }
-    }
+    private void RunOfficialUninstaller() =>
+        UninstallFeature.LaunchOfficialUninstaller(_app, _host);
 
     private async void RecycleSelected()
     {
@@ -376,10 +373,13 @@ public sealed class UninstallPlanScreen : IPaletteScreen
                 "无法将选中项移至回收站（文件可能被占用或需要管理员权限）。"), isError: true);
         }
 
-        BeginScan();
+        if (!_deactivated)
+        {
+            BeginScan();
+        }
     }
 
-    private void RenderScanningState()
+    private void RenderStatusCard(string message)
     {
         _listHost.Children.Clear();
         var theme = _host.CurrentTheme;
@@ -392,8 +392,7 @@ public sealed class UninstallPlanScreen : IPaletteScreen
             Padding = new Thickness(16, 22),
             Child = new TextBlock
             {
-                Text = L.T("Scanning Install Directory, AppData, ProgramData, Start Menu, and Desktop…",
-                    "正在扫描安装目录、AppData、ProgramData、开始菜单与桌面快捷方式…"),
+                Text = message,
                 FontSize = 13,
                 Foreground = theme.TextSecondary,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -404,31 +403,16 @@ public sealed class UninstallPlanScreen : IPaletteScreen
 
     private void RenderLeftovers()
     {
-        _listHost.Children.Clear();
-        var theme = _host.CurrentTheme;
-
         if (_selections.Count == 0)
         {
-            _listHost.Children.Add(new Border
-            {
-                Background = theme.CardFill,
-                BorderBrush = theme.CardStroke,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(16, 22),
-                Child = new TextBlock
-                {
-                    Text = L.T("No matching leftover files or folders detected for this application.",
-                        "未检测到此应用的残留文件或文件夹。"),
-                    FontSize = 13,
-                    Foreground = theme.TextSecondary,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    TextWrapping = TextWrapping.Wrap,
-                },
-            });
+            RenderStatusCard(L.T(
+                "No matching leftover files or folders detected for this application.",
+                "未检测到此应用的残留文件或文件夹。"));
             return;
         }
 
+        _listHost.Children.Clear();
+        var theme = _host.CurrentTheme;
         foreach (var item in _selections)
         {
             _listHost.Children.Add(BuildLeftoverRow(item, theme));
@@ -438,8 +422,9 @@ public sealed class UninstallPlanScreen : IPaletteScreen
     private Border BuildLeftoverRow(LeftoverSelection item, PaletteTheme theme)
     {
         var leftover = item.Leftover;
+        var amberColor = theme.WarningAmber is ISolidColorBrush sb ? sb.Color : Color.FromRgb(245, 158, 11);
         var row = new Grid { ColumnSpacing = 10 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -451,16 +436,17 @@ public sealed class UninstallPlanScreen : IPaletteScreen
                 Width = 22,
                 Height = 22,
                 CornerRadius = new CornerRadius(6),
-                Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)45 : (byte)32, 245, 158, 11)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(130, 245, 158, 11)),
+                Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)45 : (byte)32, amberColor.R, amberColor.G, amberColor.B)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(130, amberColor.R, amberColor.G, amberColor.B)),
                 BorderThickness = new Thickness(1),
+                HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = new TextBlock
                 {
                     Text = "\uE72E",
-                    FontFamily = GlyphFont,
+                    FontFamily = PaletteTheme.GlyphFont,
                     FontSize = 11.5,
-                    Foreground = new SolidColorBrush(Color.FromRgb(245, 158, 11)),
+                    Foreground = theme.WarningAmber,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
                 },
@@ -475,6 +461,7 @@ public sealed class UninstallPlanScreen : IPaletteScreen
                 IsChecked = item.IsSelected,
                 MinWidth = 0,
                 Padding = new Thickness(0),
+                HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             };
             cb.IsCheckedChanged += (_, _) =>
@@ -508,15 +495,15 @@ public sealed class UninstallPlanScreen : IPaletteScreen
             {
                 CornerRadius = new CornerRadius(5),
                 Padding = new Thickness(6, 1),
-                Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)40 : (byte)28, 245, 158, 11)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(120, 245, 158, 11)),
+                Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)40 : (byte)28, amberColor.R, amberColor.G, amberColor.B)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(120, amberColor.R, amberColor.G, amberColor.B)),
                 BorderThickness = new Thickness(1),
                 Child = new TextBlock
                 {
                     Text = L.T("Protected", "受保护"),
                     FontSize = 10,
                     FontWeight = FontWeight.SemiBold,
-                    Foreground = new SolidColorBrush(Color.FromRgb(245, 158, 11)),
+                    Foreground = theme.WarningAmber,
                 },
             });
         }
@@ -525,7 +512,7 @@ public sealed class UninstallPlanScreen : IPaletteScreen
         var pathBlock = new TextBlock
         {
             Text = leftover.Path,
-            FontFamily = MonoFont,
+            FontFamily = PaletteTheme.MonoFont,
             FontSize = 11.5,
             Foreground = leftover.IsProtected ? theme.TextSecondary : theme.TextPrimary,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -550,7 +537,7 @@ public sealed class UninstallPlanScreen : IPaletteScreen
         var sizeBlock = new TextBlock
         {
             Text = WindowsAppScanner.FormatBytes(leftover.SizeBytes),
-            FontFamily = MonoFont,
+            FontFamily = PaletteTheme.MonoFont,
             FontSize = 11.5,
             Foreground = theme.TextSecondary,
             VerticalAlignment = VerticalAlignment.Center,
@@ -572,7 +559,7 @@ public sealed class UninstallPlanScreen : IPaletteScreen
             Content = new TextBlock
             {
                 Text = "\uED43",
-                FontFamily = GlyphFont,
+                FontFamily = PaletteTheme.GlyphFont,
                 FontSize = 12,
                 Foreground = theme.TextSecondary,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -580,11 +567,7 @@ public sealed class UninstallPlanScreen : IPaletteScreen
             },
         };
         ToolTip.SetTip(revealBtn, L.ShowInExplorer);
-        revealBtn.Click += (_, _) =>
-        {
-            try { AppLauncher.Reveal(leftover.Path); }
-            catch (Exception ex) { _host.ShowNotice(ex.Message, isError: true); }
-        };
+        revealBtn.Click += (_, _) => _host.Guard(() => AppLauncher.Reveal(leftover.Path));
         Grid.SetColumn(revealBtn, 3);
         row.Children.Add(revealBtn);
 
@@ -639,13 +622,7 @@ public sealed class UninstallPlanScreen : IPaletteScreen
         _officialButton.Background = theme.ControlSurface;
         _officialButton.BorderBrush = theme.CardStroke;
 
-        var (top, bottom) = PaletteTheme.TileFill(IconTint.Red);
-        _recycleButton.Background = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-            GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-        };
+        _recycleButton.Background = PaletteTheme.TileBrush(IconTint.Red);
         _recycleButton.BorderBrush = theme.SelectionStroke;
     }
 

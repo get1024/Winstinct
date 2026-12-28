@@ -19,7 +19,6 @@ namespace Winstinct.Features.Widgets;
 /// </summary>
 public sealed class ManageWidgetsScreen : IPaletteScreen
 {
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
     private static readonly int[] SpanChoices = [3, 4, 6, 8, 12];
 
     private readonly AppCore _core;
@@ -30,7 +29,6 @@ public sealed class ManageWidgetsScreen : IPaletteScreen
     private PaletteTheme _theme;
 
     public string Placeholder => L.T("Manage 12-Track Widgets", "管理 12 栏仪表盘小组件");
-    public bool IsRoot => false;
     public bool ShowSearchBox => false;
     public IReadOnlyList<Row> Rows => [];
     public Control CustomBody => _root;
@@ -126,11 +124,12 @@ public sealed class ManageWidgetsScreen : IPaletteScreen
             FontWeight = FontWeight.SemiBold,
             Foreground = theme.TextPrimary,
         });
+        var totalSpan = slots.Sum(s => s.SpanColumns);
         headLeft.Children.Add(new TextBlock
         {
             Text = L.T(
-                $"{slots.Count} / {WidgetLayoutEngine.MaxSlots} active cards · Total span: {slots.Sum(s => s.SpanColumns)} / 12 columns",
-                $"当前 {slots.Count} / {WidgetLayoutEngine.MaxSlots} 张卡片 · 总栏宽 {slots.Sum(s => s.SpanColumns)} / 12 栏"),
+                $"{slots.Count} / {WidgetLayoutEngine.MaxSlots} active cards · Total span: {totalSpan} / 12 columns",
+                $"当前 {slots.Count} / {WidgetLayoutEngine.MaxSlots} 张卡片 · 总栏宽 {totalSpan} / 12 栏"),
             FontSize = 12,
             Foreground = theme.TextSecondary,
         });
@@ -188,7 +187,7 @@ public sealed class ManageWidgetsScreen : IPaletteScreen
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            row.Children.Add(IconBadge(KindGlyph(slot.Kind), KindTint(slot.Kind), 24));
+            row.Children.Add(SubWindowChrome.CreateIconBadge(WidgetsFeature.KindGlyph(slot.Kind), WidgetsFeature.KindTint(slot.Kind), 24));
 
             var titleStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
             titleStack.Children.Add(new TextBlock
@@ -296,7 +295,7 @@ public sealed class ManageWidgetsScreen : IPaletteScreen
         {
             var captured = info;
             var chipContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
-            chipContent.Children.Add(IconBadge(KindGlyph(captured.Kind), KindTint(captured.Kind), 20));
+            chipContent.Children.Add(SubWindowChrome.CreateIconBadge(WidgetsFeature.KindGlyph(captured.Kind), WidgetsFeature.KindTint(captured.Kind), 20));
             chipContent.Children.Add(new TextBlock
             {
                 Text = LocalizedTitle(captured.Kind),
@@ -349,16 +348,21 @@ public sealed class ManageWidgetsScreen : IPaletteScreen
 
     private static Button PillButton(string label, Action onClick, PaletteTheme theme, bool accent = false, bool destructive = false)
     {
-        var accentBrush = theme.IsDark
-            ? new SolidColorBrush(Color.FromArgb(255, 77, 163, 255))
-            : new SolidColorBrush(Color.FromArgb(255, 26, 111, 235));
-        var fg = destructive ? theme.Destructive : accent ? Brushes.White : theme.TextPrimary;
+        var fg = destructive
+            ? theme.Destructive
+            : accent
+                ? Brushes.White
+                : theme.TextPrimary;
         var bg = destructive
             ? new SolidColorBrush(theme.IsDark ? Color.FromArgb(40, 255, 69, 58) : Color.FromArgb(26, 255, 69, 58))
-            : accent ? accentBrush : theme.ControlSurface;
+            : accent
+                ? theme.Accent
+                : theme.ControlSurface;
         var border = destructive
             ? new SolidColorBrush(Color.FromArgb(140, 255, 69, 58))
-            : accent ? accentBrush : theme.CardStroke;
+            : accent
+                ? theme.Accent
+                : theme.CardStroke;
 
         var button = new Button
         {
@@ -371,37 +375,12 @@ public sealed class ManageWidgetsScreen : IPaletteScreen
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(10, 5),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
             Cursor = new Cursor(StandardCursorType.Hand),
         };
         button.Click += (_, _) => onClick();
         return button;
-    }
-
-    private static Border IconBadge(string glyph, IconTint tint, double size)
-    {
-        var (top, bottom) = PaletteTheme.TileFill(tint);
-        return new Border
-        {
-            Width = size,
-            Height = size,
-            CornerRadius = new CornerRadius(size * 0.28),
-            VerticalAlignment = VerticalAlignment.Center,
-            Background = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-                GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-            },
-            Child = new TextBlock
-            {
-                Text = glyph,
-                FontFamily = GlyphFont,
-                FontSize = size * 0.54,
-                Foreground = Brushes.White,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            },
-        };
     }
 
     private static string LocalizedTitle(WidgetKind kind) => kind switch
@@ -419,39 +398,5 @@ public sealed class ManageWidgetsScreen : IPaletteScreen
         WidgetKind.FlightTracker => L.T("Flight Tracker", "航班追踪"),
         WidgetKind.Extension => L.T("Extension", "扩展"),
         _ => WidgetCatalog.GetDefaultTitle(kind),
-    };
-
-    private static string KindGlyph(WidgetKind kind) => kind switch
-    {
-        WidgetKind.Cpu => "\uE950",
-        WidgetKind.Memory => "\uE964",
-        WidgetKind.Network => "\uE704",
-        WidgetKind.WorldClocks => "\uE823",
-        WidgetKind.Weather => "\uE706",
-        WidgetKind.Agenda => "\uE787",
-        WidgetKind.NowPlaying => "\uE8D6",
-        WidgetKind.Notes => "\uE70B",
-        WidgetKind.AIUsage => "\uE99A",
-        WidgetKind.AIChatSessions => "\uE8BD",
-        WidgetKind.FlightTracker => "\uE709",
-        WidgetKind.Extension => "\uEA86",
-        _ => "\uE80A",
-    };
-
-    private static IconTint KindTint(WidgetKind kind) => kind switch
-    {
-        WidgetKind.Cpu => IconTint.Cyan,
-        WidgetKind.Memory => IconTint.Purple,
-        WidgetKind.Network => IconTint.Mint,
-        WidgetKind.WorldClocks => IconTint.Blue,
-        WidgetKind.Weather => IconTint.Orange,
-        WidgetKind.Agenda => IconTint.Mint,
-        WidgetKind.NowPlaying => IconTint.Pink,
-        WidgetKind.Notes => IconTint.Yellow,
-        WidgetKind.AIUsage => IconTint.Purple,
-        WidgetKind.AIChatSessions => IconTint.Indigo,
-        WidgetKind.FlightTracker => IconTint.Cyan,
-        WidgetKind.Extension => IconTint.Orange,
-        _ => IconTint.Gray,
     };
 }

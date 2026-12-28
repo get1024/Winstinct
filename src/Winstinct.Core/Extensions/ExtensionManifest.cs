@@ -1,6 +1,4 @@
-using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Winstinct.Core.Updates;
 
 namespace Winstinct.Core.Extensions;
@@ -69,14 +67,6 @@ public static class ExtensionManifestCodec
 {
     /// <summary>Maximum permitted length of an extension or command slug identifier.</summary>
     public const int MaxSlugLength = 64;
-
-    private static readonly JsonSerializerOptions SerializeOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    };
 
     /// <summary>
     /// Parses and strictly validates an extension manifest JSON document.
@@ -243,7 +233,7 @@ public static class ExtensionManifestCodec
             }).ToList(),
         };
 
-        return JsonSerializer.Serialize(payload, SerializeOptions);
+        return JsonSerializer.Serialize(payload, CoreJsonOptions.IndentedIgnoreNull);
     }
 
     /// <summary>Returns true when <paramref name="value"/> is a strict lowercase slug (`a-z`, `0-9`, single `-` separators).</summary>
@@ -263,7 +253,7 @@ public static class ExtensionManifestCodec
                 continue;
             }
 
-            if (!(c is >= 'a' and <= 'z' || c is >= '0' and <= '9'))
+            if (!char.IsAsciiLetterLower(c) && !char.IsAsciiDigit(c))
             {
                 return false;
             }
@@ -509,7 +499,7 @@ public static class ExtensionManifestCodec
             return false;
         }
 
-        if (entryPoint[0] is '/' or '\\' or '~' || Path.IsPathRooted(entryPoint) || Path.IsPathFullyQualified(entryPoint))
+        if (entryPoint[0] is '/' or '\\' or '~' || Path.IsPathRooted(entryPoint))
         {
             error = $"Entry point '{entryPoint}' must be a relative path inside the extension directory.";
             return false;
@@ -622,86 +612,46 @@ public static class ExtensionManifestCodec
 
     private static bool TryParseRuntime(string? raw, out ExtensionRuntimeKind runtime)
     {
-        runtime = ExtensionRuntimeKind.Node;
-        if (string.IsNullOrWhiteSpace(raw)) return false;
-
-        switch (raw.Trim().ToLowerInvariant())
+        var parsed = raw?.Trim().ToLowerInvariant() switch
         {
-            case "node":
-            case "nodejs":
-                runtime = ExtensionRuntimeKind.Node;
-                return true;
-            case "deno":
-                runtime = ExtensionRuntimeKind.Deno;
-                return true;
-            case "executable":
-            case "exe":
-            case "binary":
-                runtime = ExtensionRuntimeKind.Executable;
-                return true;
-            case "powershell":
-            case "pwsh":
-                runtime = ExtensionRuntimeKind.PowerShell;
-                return true;
-            default:
-                return false;
-        }
+            "node" or "nodejs" => (ExtensionRuntimeKind?)ExtensionRuntimeKind.Node,
+            "deno" => ExtensionRuntimeKind.Deno,
+            "executable" or "exe" or "binary" => ExtensionRuntimeKind.Executable,
+            "powershell" or "pwsh" => ExtensionRuntimeKind.PowerShell,
+            _ => null,
+        };
+        runtime = parsed ?? ExtensionRuntimeKind.Node;
+        return parsed.HasValue;
     }
 
     private static bool TryParseCommandMode(string? raw, out ExtensionCommandMode mode)
     {
-        mode = ExtensionCommandMode.View;
-        if (string.IsNullOrWhiteSpace(raw)) return false;
-
-        switch (raw.Trim().ToLowerInvariant())
+        var parsed = raw?.Trim().ToLowerInvariant() switch
         {
-            case "view":
-                mode = ExtensionCommandMode.View;
-                return true;
-            case "noview":
-            case "no-view":
-            case "no_view":
-                mode = ExtensionCommandMode.NoView;
-                return true;
-            case "widget":
-                mode = ExtensionCommandMode.Widget;
-                return true;
-            default:
-                return false;
-        }
+            "view" => (ExtensionCommandMode?)ExtensionCommandMode.View,
+            "noview" or "no-view" or "no_view" => ExtensionCommandMode.NoView,
+            "widget" => ExtensionCommandMode.Widget,
+            _ => null,
+        };
+        mode = parsed ?? ExtensionCommandMode.View;
+        return parsed.HasValue;
     }
 
     internal static bool TryParseSinglePermission(string? raw, out ExtensionPermission permission)
     {
-        permission = ExtensionPermission.None;
-        if (string.IsNullOrWhiteSpace(raw)) return false;
-
-        switch (raw.Trim().ToLowerInvariant())
+        var parsed = raw?.Trim().ToLowerInvariant() switch
         {
-            case "none":
-                permission = ExtensionPermission.None;
-                return true;
-            case "clipboard":
-                permission = ExtensionPermission.Clipboard;
-                return true;
-            case "network":
-                permission = ExtensionPermission.Network;
-                return true;
-            case "filesystem":
-                permission = ExtensionPermission.Filesystem;
-                return true;
-            case "shell":
-                permission = ExtensionPermission.Shell;
-                return true;
-            case "notifications":
-                permission = ExtensionPermission.Notifications;
-                return true;
-            case "ai":
-                permission = ExtensionPermission.AI;
-                return true;
-            default:
-                return false;
-        }
+            "none" => (ExtensionPermission?)ExtensionPermission.None,
+            "clipboard" => ExtensionPermission.Clipboard,
+            "network" => ExtensionPermission.Network,
+            "filesystem" => ExtensionPermission.Filesystem,
+            "shell" => ExtensionPermission.Shell,
+            "notifications" => ExtensionPermission.Notifications,
+            "ai" => ExtensionPermission.AI,
+            _ => null,
+        };
+        permission = parsed ?? ExtensionPermission.None;
+        return parsed.HasValue;
     }
 
     private static string FormatRuntime(ExtensionRuntimeKind runtime) => runtime switch

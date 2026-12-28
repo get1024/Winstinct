@@ -116,44 +116,6 @@ public static class AudioSpectrumAnalyzer
         return rms > 0.0 && rms >= effectiveThreshold;
     }
 
-    /// <summary>
-    /// Computes the normalized single-frequency amplitude of <paramref name="samples"/> at
-    /// <paramref name="frequencyHz"/> using a Hann-windowed Goertzel filter.
-    /// </summary>
-    public static double ComputeGoertzelAmplitude(
-        ReadOnlySpan<float> samples,
-        double frequencyHz,
-        int sampleRateHz = SampleRateHz)
-    {
-        if (samples.IsEmpty || frequencyHz <= 0.0 || sampleRateHz <= 0) return 0.0;
-
-        var n = samples.Length;
-        var mean = ComputeMean(samples);
-        var omega = 2.0 * Math.PI * frequencyHz / sampleRateHz;
-        var coeff = 2.0 * Math.Cos(omega);
-
-        double s1 = 0.0;
-        double s2 = 0.0;
-        double windowSum = 0.0;
-
-        for (var i = 0; i < n; i++)
-        {
-            var raw = samples[i];
-            var x = float.IsFinite(raw) ? raw - mean : 0.0;
-            var w = n > 1 ? 0.5 * (1.0 - Math.Cos(2.0 * Math.PI * i / (n - 1))) : 1.0;
-            windowSum += w;
-            var s0 = x * w + coeff * s1 - s2;
-            s2 = s1;
-            s1 = s0;
-        }
-
-        if (windowSum <= 0.0) return 0.0;
-
-        var power = s1 * s1 + s2 * s2 - coeff * s1 * s2;
-        if (power <= 0.0) return 0.0;
-        return 2.0 * Math.Sqrt(power) / windowSum;
-    }
-
     private static void AccumulateWindowBandAmplitudes(ReadOnlySpan<float> windowSamples, double[] bandAmplitudes)
     {
         var n = windowSamples.Length;

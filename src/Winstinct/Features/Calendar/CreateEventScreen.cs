@@ -15,14 +15,15 @@ using PaletteMenuItem = Winstinct.Palette.MenuItem;
 namespace Winstinct.Features.Calendar;
 
 /// <summary>
-/// Clean Liquid Glass <see cref="IPaletteScreen"/> form (<see cref="ShowSearchBox"/> = <see langword="false"/>)
+/// In-palette <see cref="IPaletteScreen"/> form (<see cref="ShowSearchBox"/> = <see langword="false"/>)
 /// for creating a local Winstinct calendar event (<see cref="EventDraft"/>) saved via
 /// <see cref="LocalCalendarStore.CreateEvent"/>.
 /// </summary>
 public sealed class CreateEventScreen : IPaletteScreen
 {
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
     private static readonly int[] DurationPresets = [15, 30, 45, 60, 90];
+    private static readonly string[] DateFormats = ["yyyy-MM-dd", "yyyy/MM/dd", "yyyy.MM.dd", "M/d/yyyy"];
+    private static readonly string[] TimeFormats = ["HH:mm", "H:mm", "HH:mm:ss", "h:mm tt", "hh:mm tt"];
 
     private readonly AppCore _core;
     private readonly IPaletteHost _host;
@@ -31,22 +32,17 @@ public sealed class CreateEventScreen : IPaletteScreen
     private readonly ScrollViewer _body;
     private readonly TextBlock _headerTitle;
     private readonly TextBlock _headerHint;
-    private readonly TextBlock _titleLabel;
+    private readonly List<TextBlock> _fieldLabels = [];
+    private readonly List<TextBox> _inputBoxes = [];
     private readonly TextBox _titleBox;
-    private readonly TextBlock _dateLabel;
     private readonly TextBox _dateBox;
-    private readonly TextBlock _timeLabel;
     private readonly TextBox _timeBox;
-    private readonly TextBlock _durationLabel;
     private readonly TextBox _durationBox;
     private readonly List<Button> _quickChips = [];
-    private readonly TextBlock _meetingUrlLabel;
     private readonly TextBox _meetingUrlBox;
     private readonly Border _detectedProviderPill;
     private readonly TextBlock _detectedProviderText;
-    private readonly TextBlock _locationLabel;
     private readonly TextBox _locationBox;
-    private readonly TextBlock _notesLabel;
     private readonly TextBox _notesBox;
     private readonly TextBlock _errorText;
     private readonly Button _cancelButton;
@@ -55,7 +51,6 @@ public sealed class CreateEventScreen : IPaletteScreen
     private PaletteTheme _theme;
 
     public string Placeholder => string.Empty;
-    public bool IsRoot { get; init; }
     public bool ShowSearchBox => false;
     public bool UsesSplitPane => false;
     public IReadOnlyList<Row> Rows => [];
@@ -110,12 +105,10 @@ public sealed class CreateEventScreen : IPaletteScreen
 
         // Title field
         var titleStack = new StackPanel { Spacing = 4 };
-        _titleLabel = CreateFieldLabel(L.T("Event Title", "事件标题"));
         _titleBox = CreateInputBox(
             string.Empty,
             L.T("e.g. Weekly Product Sync", "例如：每周产品同步会"));
-        _titleBox.TextChanged += (_, _) => ClearError();
-        titleStack.Children.Add(_titleLabel);
+        titleStack.Children.Add(CreateFieldLabel(L.T("Event Title", "事件标题")));
         titleStack.Children.Add(_titleBox);
         root.Children.Add(titleStack);
 
@@ -126,9 +119,7 @@ public sealed class CreateEventScreen : IPaletteScreen
         scheduleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.3, GridUnitType.Star) });
 
         var dateStack = new StackPanel { Spacing = 4 };
-        _dateLabel = CreateFieldLabel(L.T("Date (YYYY-MM-DD)", "日期 (YYYY-MM-DD)"));
         _dateBox = CreateInputBox(defaultStart.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), "2026-12-28", monospace: true);
-        _dateBox.TextChanged += (_, _) => ClearError();
         _titleBox.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None)
@@ -137,24 +128,20 @@ public sealed class CreateEventScreen : IPaletteScreen
                 _dateBox.Focus();
             }
         };
-        dateStack.Children.Add(_dateLabel);
+        dateStack.Children.Add(CreateFieldLabel(L.T("Date (YYYY-MM-DD)", "日期 (YYYY-MM-DD)")));
         dateStack.Children.Add(_dateBox);
         scheduleGrid.Children.Add(dateStack);
 
         var timeStack = new StackPanel { Spacing = 4 };
-        _timeLabel = CreateFieldLabel(L.T("Start Time (HH:mm)", "开始时间 (HH:mm)"));
         _timeBox = CreateInputBox(defaultStart.ToString("HH:mm", CultureInfo.InvariantCulture), "14:30", monospace: true);
-        _timeBox.TextChanged += (_, _) => ClearError();
-        timeStack.Children.Add(_timeLabel);
+        timeStack.Children.Add(CreateFieldLabel(L.T("Start Time (HH:mm)", "开始时间 (HH:mm)")));
         timeStack.Children.Add(_timeBox);
         Grid.SetColumn(timeStack, 1);
         scheduleGrid.Children.Add(timeStack);
 
         var durStack = new StackPanel { Spacing = 4 };
-        _durationLabel = CreateFieldLabel(L.T("Duration (min)", "时长 (分钟)"));
         _durationBox = CreateInputBox("30", "30", monospace: true);
-        _durationBox.TextChanged += (_, _) => ClearError();
-        durStack.Children.Add(_durationLabel);
+        durStack.Children.Add(CreateFieldLabel(L.T("Duration (min)", "时长 (分钟)")));
         durStack.Children.Add(_durationBox);
         Grid.SetColumn(durStack, 2);
         scheduleGrid.Children.Add(durStack);
@@ -166,17 +153,13 @@ public sealed class CreateEventScreen : IPaletteScreen
         presetsWrap.Children.Add(CreateQuickChip(L.T("Now", "现在"), () => ApplyStartTime(DateTime.Now)));
         presetsWrap.Children.Add(CreateQuickChip(L.T("+30m", "30分钟后"), () => ApplyStartTime(DateTime.Now.AddMinutes(30))));
         presetsWrap.Children.Add(CreateQuickChip(L.T("Tomorrow 09:00", "明天 09:00"), () =>
-        {
-            var tmr = DateTime.Today.AddDays(1).AddHours(9);
-            ApplyStartTime(tmr);
-        }));
+            ApplyStartTime(DateTime.Today.AddDays(1).AddHours(9))));
 
         foreach (var minutes in DurationPresets)
         {
-            var captured = minutes;
             presetsWrap.Children.Add(CreateQuickChip(
-                L.T($"{captured}m", $"{captured}分钟"),
-                () => _durationBox.Text = captured.ToString(CultureInfo.InvariantCulture)));
+                L.T($"{minutes}m", $"{minutes}分钟"),
+                () => _durationBox.Text = minutes.ToString(CultureInfo.InvariantCulture)));
         }
         root.Children.Add(presetsWrap);
 
@@ -190,8 +173,7 @@ public sealed class CreateEventScreen : IPaletteScreen
         urlHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         urlHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        _meetingUrlLabel = CreateFieldLabel(L.T("Meeting URL", "会议链接"));
-        urlHeader.Children.Add(_meetingUrlLabel);
+        urlHeader.Children.Add(CreateFieldLabel(L.T("Meeting URL", "会议链接")));
 
         _detectedProviderText = new TextBlock
         {
@@ -213,27 +195,18 @@ public sealed class CreateEventScreen : IPaletteScreen
 
         _meetingUrlBox = CreateInputBox(
             string.Empty,
-            L.T("https://meet.google.com/… or Zoom / Teams link", "https://meet.google.com/… 或飞书 / 腾讯会议 / Zoom 链接"));
-        _meetingUrlBox.TextChanged += (_, _) =>
-        {
-            ClearError();
-            UpdateDetectedProviderBadge();
-        };
+            L.T("https://meet.google.com/… or Zoom / Teams link", "https://meet.google.com/… 或飞书 / 腾讯会议 / Zoom 链接"),
+            onTextChanged: UpdateDetectedProviderBadge);
         urlStack.Children.Add(urlHeader);
         urlStack.Children.Add(_meetingUrlBox);
         linkLocGrid.Children.Add(urlStack);
 
         var locStack = new StackPanel { Spacing = 4 };
-        _locationLabel = CreateFieldLabel(L.T("Location", "地点"));
         _locationBox = CreateInputBox(
             string.Empty,
-            L.T("e.g. Room 4B / Remote", "例如：4B 会议室 / 线上"));
-        _locationBox.TextChanged += (_, _) =>
-        {
-            ClearError();
-            UpdateDetectedProviderBadge();
-        };
-        locStack.Children.Add(_locationLabel);
+            L.T("e.g. Room 4B / Remote", "例如：4B 会议室 / 线上"),
+            onTextChanged: UpdateDetectedProviderBadge);
+        locStack.Children.Add(CreateFieldLabel(L.T("Location", "地点")));
         locStack.Children.Add(_locationBox);
         Grid.SetColumn(locStack, 1);
         linkLocGrid.Children.Add(locStack);
@@ -241,7 +214,6 @@ public sealed class CreateEventScreen : IPaletteScreen
 
         // Notes
         var notesStack = new StackPanel { Spacing = 4 };
-        _notesLabel = CreateFieldLabel(L.T("Notes", "备注"));
         _notesBox = new TextBox
         {
             PlaceholderText = L.T("Agenda, talking points, or dial-in info…", "会议议程、讨论要点或入会说明…"),
@@ -252,7 +224,7 @@ public sealed class CreateEventScreen : IPaletteScreen
             MaxHeight = 86,
             Padding = new Thickness(10, 7),
             VerticalContentAlignment = VerticalAlignment.Top,
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
             BorderThickness = new Thickness(1),
         };
         _notesBox.TextChanged += (_, _) =>
@@ -260,7 +232,8 @@ public sealed class CreateEventScreen : IPaletteScreen
             ClearError();
             UpdateDetectedProviderBadge();
         };
-        notesStack.Children.Add(_notesLabel);
+        _inputBoxes.Add(_notesBox);
+        notesStack.Children.Add(CreateFieldLabel(L.T("Notes", "备注")));
         notesStack.Children.Add(_notesBox);
         root.Children.Add(notesStack);
 
@@ -298,7 +271,8 @@ public sealed class CreateEventScreen : IPaletteScreen
             FontWeight = FontWeight.SemiBold,
             Foreground = Brushes.White,
             CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(0),
+            BorderThickness = new Thickness(1),
+            BorderBrush = PaletteTheme.Transparent,
             Cursor = new Cursor(StandardCursorType.Hand),
         };
         _saveButton.Click += (_, _) => Save();
@@ -407,8 +381,7 @@ public sealed class CreateEventScreen : IPaletteScreen
             Location: location.Length == 0 ? null : location,
             Notes: notes.Length == 0 ? null : notes,
             MeetingUrl: meetingUrl.Length == 0 ? null : meetingUrl,
-            CalendarName: L.T("Local", "本地日程"),
-            ColorHex: "#3B82F6");
+            CalendarName: L.T("Local", "本地日程"));
 
         try
         {
@@ -416,10 +389,7 @@ public sealed class CreateEventScreen : IPaletteScreen
             CalendarFeature.GetSyncService(_core)?.NotifyEventsChanged();
             _onCreated?.Invoke(created);
             _host.ShowNotice(L.T($"Created “{created.Title}”", $"已创建“{created.Title}”"));
-            if (!_host.PopScreen())
-            {
-                _host.Dismiss();
-            }
+            Cancel();
         }
         catch (Exception ex)
         {
@@ -480,22 +450,17 @@ public sealed class CreateEventScreen : IPaletteScreen
     {
         _headerTitle.Foreground = theme.TextPrimary;
         _headerHint.Foreground = theme.TextTertiary;
-        _titleLabel.Foreground = theme.TextSecondary;
-        _dateLabel.Foreground = theme.TextSecondary;
-        _timeLabel.Foreground = theme.TextSecondary;
-        _durationLabel.Foreground = theme.TextSecondary;
-        _meetingUrlLabel.Foreground = theme.TextSecondary;
-        _locationLabel.Foreground = theme.TextSecondary;
-        _notesLabel.Foreground = theme.TextSecondary;
         _errorText.Foreground = theme.Destructive;
 
-        StyleTextBox(_titleBox, theme);
-        StyleTextBox(_dateBox, theme);
-        StyleTextBox(_timeBox, theme);
-        StyleTextBox(_durationBox, theme);
-        StyleTextBox(_meetingUrlBox, theme);
-        StyleTextBox(_locationBox, theme);
-        StyleTextBox(_notesBox, theme);
+        foreach (var label in _fieldLabels)
+        {
+            label.Foreground = theme.TextSecondary;
+        }
+
+        foreach (var box in _inputBoxes)
+        {
+            ScheduleScreen.StyleTextBox(box, theme);
+        }
 
         foreach (var chip in _quickChips)
         {
@@ -508,13 +473,7 @@ public sealed class CreateEventScreen : IPaletteScreen
         _cancelButton.BorderBrush = theme.CardStroke;
         _cancelButton.Foreground = theme.TextPrimary;
 
-        var (top, bottom) = PaletteTheme.TileFill(IconTint.Blue);
-        _saveButton.Background = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-            GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-        };
+        _saveButton.Background = PaletteTheme.TileBrush(IconTint.Blue);
 
         UpdateDetectedProviderBadge();
     }
@@ -530,7 +489,7 @@ public sealed class CreateEventScreen : IPaletteScreen
             },
             Focusable = false,
             Padding = new Thickness(8, 3),
-            Margin = new Thickness(0, 0, 6, 2),
+            Margin = new Thickness(0, 0, 6, 6),
             CornerRadius = new CornerRadius(7),
             BorderThickness = new Thickness(1),
             Cursor = new Cursor(StandardCursorType.Hand),
@@ -540,37 +499,28 @@ public sealed class CreateEventScreen : IPaletteScreen
         return chip;
     }
 
-    private static TextBlock CreateFieldLabel(string text) => new()
+    private TextBlock CreateFieldLabel(string text)
     {
-        Text = text,
-        FontSize = 12,
-        FontWeight = FontWeight.SemiBold,
-    };
+        var label = ScheduleScreen.CreateFieldLabel(text);
+        _fieldLabels.Add(label);
+        return label;
+    }
 
-    private static TextBox CreateInputBox(string initial, string placeholder, bool monospace = false) => new()
+    private TextBox CreateInputBox(string initial, string placeholder, bool monospace = false, Action? onTextChanged = null)
     {
-        Text = initial,
-        PlaceholderText = placeholder,
-        FontFamily = monospace ? MonoFont : FontFamily.Default,
-        FontSize = monospace ? 13 : 13.5,
-        Padding = new Thickness(10, 6),
-        CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-        BorderThickness = new Thickness(1),
-    };
-
-    private static void StyleTextBox(TextBox box, PaletteTheme theme)
-    {
-        box.Background = theme.ControlSurface;
-        box.BorderBrush = theme.CardStroke;
-        box.Foreground = theme.TextPrimary;
-        box.CaretBrush = theme.TextPrimary;
-        box.PlaceholderForeground = theme.TextTertiary;
+        var box = ScheduleScreen.CreateInputBox(initial, placeholder, monospace);
+        box.TextChanged += (_, _) =>
+        {
+            ClearError();
+            onTextChanged?.Invoke();
+        };
+        _inputBoxes.Add(box);
+        return box;
     }
 
     private static DateTime ComputeNextSlot(DateTime now)
     {
-        var minute = now.Minute;
-        var nextHalf = minute < 30 ? 30 : 60;
+        var nextHalf = now.Minute < 30 ? 30 : 60;
         return new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0, DateTimeKind.Local)
             .AddMinutes(nextHalf);
     }
@@ -578,16 +528,14 @@ public sealed class CreateEventScreen : IPaletteScreen
     private static bool TryParseDate(string? raw, out DateOnly date)
     {
         var trimmed = (raw ?? string.Empty).Trim();
-        string[] formats = ["yyyy-MM-dd", "yyyy/MM/dd", "yyyy.MM.dd", "M/d/yyyy"];
-        return DateOnly.TryParseExact(trimmed, formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out date)
+        return DateOnly.TryParseExact(trimmed, DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out date)
             || DateOnly.TryParse(trimmed, CultureInfo.CurrentCulture, DateTimeStyles.None, out date);
     }
 
     private static bool TryParseTime(string? raw, out TimeOnly time)
     {
         var trimmed = (raw ?? string.Empty).Trim();
-        string[] formats = ["HH:mm", "H:mm", "HH:mm:ss", "h:mm tt", "hh:mm tt"];
-        return TimeOnly.TryParseExact(trimmed, formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out time)
+        return TimeOnly.TryParseExact(trimmed, TimeFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out time)
             || TimeOnly.TryParse(trimmed, CultureInfo.CurrentCulture, DateTimeStyles.None, out time);
     }
 }

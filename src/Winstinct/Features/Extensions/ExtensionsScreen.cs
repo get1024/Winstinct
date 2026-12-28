@@ -19,9 +19,6 @@ namespace Winstinct.Features.Extensions;
 /// </summary>
 public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPaletteScreen
 {
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
-
     private static readonly ExtensionPermission[] AllPermissions =
     [
         ExtensionPermission.Notifications,
@@ -35,20 +32,15 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
     private sealed record ExtensionCommandItem(RegisteredExtension Extension, ExtensionCommandManifest Command);
     private sealed record CreateSampleItem;
 
-    private string _query = string.Empty;
-
     public string Placeholder => L.SearchExtensionsPlaceholder;
-    public bool IsRoot { get; init; }
     public bool UsesSplitPane => true;
-    public bool ClickSelects => true;
     public string? EmptyMessage => L.T("No matching extensions found", "未找到匹配的插件扩展");
     public IReadOnlyList<Row> Rows { get; private set; } = [];
     public event Action? RowsChanged { add { } remove { } }
 
     public void Update(string query)
     {
-        _query = query ?? string.Empty;
-        Rows = BuildRows(_query);
+        Rows = BuildRows(query ?? string.Empty);
     }
 
     public string PrimaryTitle(Row row) => row switch
@@ -117,15 +109,7 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
         if (row is CustomRow { Tag: ExtensionCommandItem item })
         {
             var ext = item.Extension;
-            items.Add(new MenuItem(L.RunCommand, "\uE768", () =>
-            {
-                if (!ext.IsEnabled)
-                {
-                    host.ShowNotice(L.T("Enable this extension before running it.", "请先启用此插件再运行。"), isError: true);
-                    return;
-                }
-                ExtensionsFeature.RunCommand(core, host, ext, item.Command);
-            })
+            items.Add(new MenuItem(L.RunCommand, "\uE768", () => TryRunCommand(ext, item.Command))
             {
                 Shortcut = new Chord(VirtualKey.Enter),
             });
@@ -207,10 +191,13 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
         {
             Shortcut = new Chord(VirtualKey.O, Control: true),
         });
-        items.Add(new MenuItem(L.T("Create Sample Extension", "创建示例插件"), "\uE710", CreateSampleExtensionAndRefresh)
+        if (row is not CustomRow { Tag: CreateSampleItem })
         {
-            Shortcut = new Chord(VirtualKey.N, Control: true, Shift: true),
-        });
+            items.Add(new MenuItem(L.T("Create Sample Extension", "创建示例插件"), "\uE710", CreateSampleExtensionAndRefresh)
+            {
+                Shortcut = new Chord(VirtualKey.N, Control: true, Shift: true),
+            });
+        }
 
         return items;
     }
@@ -222,7 +209,9 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
             CustomRow { Tag: ExtensionCommandItem item } => BuildExtensionPreview(item, theme),
             CustomRow { Tag: ExtensionDiagnostic diag } => BuildDiagnosticPreview(diag, theme),
             CustomRow { Tag: CreateSampleItem } => BuildCreateSamplePreview(theme),
-            _ => BuildEmptyPreview(theme),
+            _ => PreviewUi.BuildEmptyPreview(
+                L.T("Select an extension command to inspect permissions or run it", "选择一个插件命令查看权限或立即运行"),
+                theme),
         };
     }
 
@@ -415,15 +404,7 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
             "\uE768",
             isPrimary: ext.IsEnabled,
             theme,
-            () =>
-            {
-                if (!ext.IsEnabled)
-                {
-                    host.ShowNotice(L.T("Enable this extension before running it.", "请先启用此插件再运行。"), isError: true);
-                    return;
-                }
-                ExtensionsFeature.RunCommand(core, host, ext, cmd);
-            }));
+            () => TryRunCommand(ext, cmd)));
         btnRow.Children.Add(MakeSmallButton(
             ext.IsEnabled ? L.T("Disable", "禁用") : L.T("Enable", "启用"),
             ext.IsEnabled ? "\uE711" : "\uE73E",
@@ -451,23 +432,15 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
             Foreground = theme.TextSecondary,
             Margin = new Thickness(0, 0, 0, 4),
         });
-        info.Children.Add(MakeInfoRow("ID", manifest.Id, theme));
-        info.Children.Add(MakeInfoRow(L.T("Author", "作者"), string.IsNullOrWhiteSpace(manifest.Author) ? "—" : manifest.Author, theme));
-        info.Children.Add(MakeInfoRow(L.T("Entry Point", "入口文件"), manifest.EntryPoint, theme));
+        info.Children.Add(PreviewUi.MakeInfoRow("ID", manifest.Id, theme));
+        info.Children.Add(PreviewUi.MakeInfoRow(L.T("Author", "作者"), string.IsNullOrWhiteSpace(manifest.Author) ? "—" : manifest.Author, theme));
+        info.Children.Add(PreviewUi.MakeInfoRow(L.T("Entry Point", "入口文件"), manifest.EntryPoint, theme));
         if (!string.IsNullOrWhiteSpace(manifest.DirectoryPath))
         {
-            info.Children.Add(MakeInfoRow(L.Where, manifest.DirectoryPath!, theme));
+            info.Children.Add(PreviewUi.MakeInfoRow(L.Where, manifest.DirectoryPath!, theme));
         }
         stack.Children.Add(info);
-
-        return new ScrollViewer
-        {
-            Focusable = false,
-            Padding = new Thickness(16, 10, 16, 14),
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            Content = stack,
-        };
+        return WrapPreview(stack);
     }
 
     private Control BuildDiagnosticPreview(ExtensionDiagnostic diag, PaletteTheme theme)
@@ -494,7 +467,7 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
             errList.Children.Add(new SelectableTextBlock
             {
                 Text = "• " + err,
-                FontFamily = MonoFont,
+                FontFamily = PaletteTheme.MonoFont,
                 FontSize = 12,
                 LineHeight = 17.5,
                 Foreground = theme.TextPrimary,
@@ -518,21 +491,13 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
         stack.Children.Add(actions);
 
         var info = new StackPanel { Spacing = 0 };
-        info.Children.Add(MakeInfoRow(L.Folder, diag.DirectoryPath, theme));
+        info.Children.Add(PreviewUi.MakeInfoRow(L.Folder, diag.DirectoryPath, theme));
         if (!string.IsNullOrWhiteSpace(diag.ManifestPath))
         {
-            info.Children.Add(MakeInfoRow("Manifest", diag.ManifestPath!, theme));
+            info.Children.Add(PreviewUi.MakeInfoRow("Manifest", diag.ManifestPath!, theme));
         }
         stack.Children.Add(info);
-
-        return new ScrollViewer
-        {
-            Focusable = false,
-            Padding = new Thickness(16, 10, 16, 14),
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            Content = stack,
-        };
+        return WrapPreview(stack);
     }
 
     private Control BuildCreateSamplePreview(PaletteTheme theme)
@@ -596,164 +561,90 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
         stack.Children.Add(btnRow);
 
         var info = new StackPanel { Spacing = 0 };
-        info.Children.Add(MakeInfoRow(L.T("Target Folder", "目标路径"), Path.Combine(AppPaths.ExtensionsDir, ExtensionsFeature.SampleExtensionId), theme));
-        info.Children.Add(MakeInfoRow(L.T("Files", "生成文件"), "manifest.json, index.ps1", theme));
+        info.Children.Add(PreviewUi.MakeInfoRow(L.T("Target Folder", "目标路径"), Path.Combine(AppPaths.ExtensionsDir, ExtensionsFeature.SampleExtensionId), theme));
+        info.Children.Add(PreviewUi.MakeInfoRow(L.T("Files", "生成文件"), "manifest.json, index.ps1", theme));
         stack.Children.Add(info);
-
-        return new ScrollViewer
-        {
-            Focusable = false,
-            Padding = new Thickness(16, 10, 16, 14),
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            Content = stack,
-        };
+        return WrapPreview(stack);
     }
-
-    private Control BuildEmptyPreview(PaletteTheme theme) => new StackPanel
-    {
-        Spacing = 8,
-        HorizontalAlignment = HorizontalAlignment.Center,
-        VerticalAlignment = VerticalAlignment.Center,
-        Margin = new Thickness(24),
-        Children =
-        {
-            new TextBlock
-            {
-                Text = "\uEA86",
-                FontFamily = GlyphFont,
-                FontSize = 28,
-                Foreground = theme.TextTertiary,
-                HorizontalAlignment = HorizontalAlignment.Center,
-            },
-            new TextBlock
-            {
-                Text = L.T("Select an extension command to inspect permissions or run it", "选择一个插件命令查看权限或立即运行"),
-                FontSize = 13,
-                Foreground = theme.TextSecondary,
-                TextAlignment = TextAlignment.Center,
-                TextWrapping = TextWrapping.Wrap,
-            },
-        },
-    };
 
     // MARK: - Actions
 
-    private void ToggleEnable(RegisteredExtension ext)
+    private void TryRunCommand(RegisteredExtension ext, ExtensionCommandManifest cmd)
     {
-        try
+        if (!ext.IsEnabled)
         {
-            var next = !ext.IsEnabled;
-            core.Extensions.SetEnabled(ext.Manifest.Id, next);
-            host.Rerender();
-            host.ShowNotice(next
-                ? L.T($"Enabled \"{ext.Manifest.Name}\"", $"已启用“{ext.Manifest.Name}”")
-                : L.T($"Disabled \"{ext.Manifest.Name}\"", $"已禁用“{ext.Manifest.Name}”"));
+            host.ShowNotice(L.T("Enable this extension before running it.", "请先启用此插件再运行。"), isError: true);
+            return;
         }
-        catch (Exception ex)
-        {
-            host.ShowNotice(ex.Message, isError: true);
-        }
+        ExtensionsFeature.RunCommand(core, host, ext, cmd);
     }
 
-    private void TogglePermission(RegisteredExtension ext, ExtensionPermission perm)
+    private void ToggleEnable(RegisteredExtension ext) => host.Guard(() =>
     {
-        try
-        {
-            var currentlyGranted = core.Extensions.GetState(ext.Manifest.Id).GrantedPermissions.HasFlag(perm);
-            if (currentlyGranted)
-            {
-                core.Extensions.RevokePermission(ext.Manifest.Id, perm);
-                host.ShowNotice(L.T($"Revoked {PermissionLabel(perm)} from {ext.Manifest.Name}", $"已撤销 {ext.Manifest.Name} 的{PermissionLabel(perm)}权限"));
-            }
-            else
-            {
-                core.Extensions.GrantPermission(ext.Manifest.Id, perm);
-                host.ShowNotice(L.T($"Granted {PermissionLabel(perm)} to {ext.Manifest.Name}", $"已向 {ext.Manifest.Name} 授予{PermissionLabel(perm)}权限"));
-            }
-            host.Rerender();
-        }
-        catch (Exception ex)
-        {
-            host.ShowNotice(ex.Message, isError: true);
-        }
-    }
+        var next = !ext.IsEnabled;
+        core.Extensions.SetEnabled(ext.Manifest.Id, next);
+        host.Rerender();
+        host.ShowNotice(next
+            ? L.T($"Enabled \"{ext.Manifest.Name}\"", $"已启用“{ext.Manifest.Name}”")
+            : L.T($"Disabled \"{ext.Manifest.Name}\"", $"已禁用“{ext.Manifest.Name}”"));
+    });
 
-    private void GrantAllPermissions(RegisteredExtension ext)
+    private void TogglePermission(RegisteredExtension ext, ExtensionPermission perm) => host.Guard(() =>
     {
-        try
+        var currentlyGranted = core.Extensions.GetState(ext.Manifest.Id).GrantedPermissions.HasFlag(perm);
+        if (currentlyGranted)
         {
-            var declared = ext.Manifest.Permissions & ExtensionPermissionPolicy.AllKnown;
-            core.Extensions.GrantPermission(ext.Manifest.Id, declared);
-            host.Rerender();
-            host.ShowNotice(L.T($"Granted all declared permissions to {ext.Manifest.Name}", $"已授予 {ext.Manifest.Name} 全部声明权限"));
+            core.Extensions.RevokePermission(ext.Manifest.Id, perm);
+            host.ShowNotice(L.T($"Revoked {PermissionLabel(perm)} from {ext.Manifest.Name}", $"已撤销 {ext.Manifest.Name} 的{PermissionLabel(perm)}权限"));
         }
-        catch (Exception ex)
+        else
         {
-            host.ShowNotice(ex.Message, isError: true);
+            core.Extensions.GrantPermission(ext.Manifest.Id, perm);
+            host.ShowNotice(L.T($"Granted {PermissionLabel(perm)} to {ext.Manifest.Name}", $"已向 {ext.Manifest.Name} 授予{PermissionLabel(perm)}权限"));
         }
-    }
+        host.Rerender();
+    });
 
-    private void RevokeAllPermissions(RegisteredExtension ext)
+    private void GrantAllPermissions(RegisteredExtension ext) => host.Guard(() =>
     {
-        try
-        {
-            core.Extensions.SetGrantedPermissions(ext.Manifest.Id, ExtensionPermission.None);
-            host.Rerender();
-            host.ShowNotice(L.T($"Revoked all permissions from {ext.Manifest.Name}", $"已撤销 {ext.Manifest.Name} 全部权限"));
-        }
-        catch (Exception ex)
-        {
-            host.ShowNotice(ex.Message, isError: true);
-        }
-    }
+        var declared = ext.Manifest.Permissions & ExtensionPermissionPolicy.AllKnown;
+        core.Extensions.GrantPermission(ext.Manifest.Id, declared);
+        host.Rerender();
+        host.ShowNotice(L.T($"Granted all declared permissions to {ext.Manifest.Name}", $"已授予 {ext.Manifest.Name} 全部声明权限"));
+    });
 
-    private void RescanExtensions()
+    private void RevokeAllPermissions(RegisteredExtension ext) => host.Guard(() =>
     {
-        try
-        {
-            var found = core.Extensions.Scan();
-            var diags = core.Extensions.Diagnostics.Count;
-            host.Rerender();
-            host.ShowNotice(L.T(
-                $"Scanned {found.Count} extension{(found.Count == 1 ? "" : "s")}" + (diags > 0 ? $" ({diags} diagnostic{(diags == 1 ? "" : "s")})" : ""),
-                $"已扫描到 {found.Count} 个插件" + (diags > 0 ? $"（{diags} 条诊断）" : "")));
-        }
-        catch (Exception ex)
-        {
-            host.ShowNotice(ex.Message, isError: true);
-        }
-    }
+        core.Extensions.SetGrantedPermissions(ext.Manifest.Id, ExtensionPermission.None);
+        host.Rerender();
+        host.ShowNotice(L.T($"Revoked all permissions from {ext.Manifest.Name}", $"已撤销 {ext.Manifest.Name} 全部权限"));
+    });
 
-    private void CreateSampleExtensionAndRefresh()
+    private void RescanExtensions() => host.Guard(() =>
     {
-        try
-        {
-            var dir = ExtensionsFeature.CreateSampleExtension(core);
-            host.Rerender();
-            host.ShowNotice(L.T(
-                $"Created sample extension at {Path.GetFileName(dir)} — press Enter to run!",
-                $"已创建示例插件 {Path.GetFileName(dir)} — 按回车即可体验！"));
-        }
-        catch (Exception ex)
-        {
-            host.ShowNotice(ex.Message, isError: true);
-        }
-    }
+        var found = core.Extensions.Scan();
+        var diags = core.Extensions.Diagnostics.Count;
+        host.Rerender();
+        host.ShowNotice(L.T(
+            $"Scanned {found.Count} extension{(found.Count == 1 ? "" : "s")}" + (diags > 0 ? $" ({diags} diagnostic{(diags == 1 ? "" : "s")})" : ""),
+            $"已扫描到 {found.Count} 个插件" + (diags > 0 ? $"（{diags} 条诊断）" : "")));
+    });
 
-    private void OpenFolder(string path)
+    private void CreateSampleExtensionAndRefresh() => host.Guard(() =>
     {
-        try
-        {
-            Directory.CreateDirectory(path);
-            AppLauncher.Open(path);
-            host.Dismiss();
-        }
-        catch (Exception ex)
-        {
-            host.ShowNotice(ex.Message, isError: true);
-        }
-    }
+        var dir = ExtensionsFeature.CreateSampleExtension(core);
+        host.Rerender();
+        host.ShowNotice(L.T(
+            $"Created sample extension at {Path.GetFileName(dir)} — press Enter to run!",
+            $"已创建示例插件 {Path.GetFileName(dir)} — 按回车即可体验！"));
+    });
+
+    private void OpenFolder(string path) => host.Guard(() =>
+    {
+        Directory.CreateDirectory(path);
+        AppLauncher.Open(path);
+        host.Dismiss();
+    });
 
     // MARK: - Formatting & Small UI Helpers
 
@@ -801,6 +692,19 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
         _ => perm.ToString(),
     };
 
+    private static ScrollViewer WrapPreview(Control content) => new()
+    {
+        Focusable = false,
+        Padding = new Thickness(16, 10, 16, 14),
+        HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+        VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+        Content = content,
+    };
+
+    private static Color StatusAccent(bool active, PaletteTheme theme) => active
+        ? (theme.IsDark ? Color.FromRgb(74, 222, 128) : Color.FromRgb(22, 163, 74))
+        : (theme.IsDark ? Color.FromRgb(148, 163, 184) : Color.FromRgb(100, 116, 139));
+
     private static Border MakePill(string text, PaletteTheme theme) => new()
     {
         Background = theme.ControlSurface,
@@ -820,9 +724,7 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
 
     private static Border MakeStatusPill(string text, bool active, PaletteTheme theme)
     {
-        var accent = active
-            ? (theme.IsDark ? Color.FromRgb(74, 222, 128) : Color.FromRgb(22, 163, 74))
-            : (theme.IsDark ? Color.FromRgb(148, 163, 184) : Color.FromRgb(100, 116, 139));
+        var accent = StatusAccent(active, theme);
         return new Border
         {
             Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)42 : (byte)28, accent.R, accent.G, accent.B)),
@@ -847,15 +749,13 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
         PaletteTheme theme,
         Action onClick)
     {
-        var accent = granted
-            ? (theme.IsDark ? Color.FromRgb(74, 222, 128) : Color.FromRgb(22, 163, 74))
-            : (theme.IsDark ? Color.FromRgb(148, 163, 184) : Color.FromRgb(100, 116, 139));
+        var accent = StatusAccent(granted, theme);
 
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
         content.Children.Add(new TextBlock
         {
             Text = granted ? "\uE73E" : "\uE72E",
-            FontFamily = GlyphFont,
+            FontFamily = PaletteTheme.GlyphFont,
             FontSize = 11,
             Foreground = granted ? new SolidColorBrush(accent) : theme.TextTertiary,
             VerticalAlignment = VerticalAlignment.Center,
@@ -895,7 +795,7 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
         row.Children.Add(new TextBlock
         {
             Text = glyph,
-            FontFamily = GlyphFont,
+            FontFamily = PaletteTheme.GlyphFont,
             FontSize = 11.5,
             Foreground = isPrimary ? Brushes.White : theme.TextSecondary,
             VerticalAlignment = VerticalAlignment.Center,
@@ -909,74 +809,19 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
             VerticalAlignment = VerticalAlignment.Center,
         });
 
-        IBrush bg;
-        IBrush border;
-        if (isPrimary)
-        {
-            var (top, bottom) = PaletteTheme.TileFill(IconTint.Blue);
-            bg = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-                GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-            };
-            border = theme.SelectionStroke;
-        }
-        else
-        {
-            bg = theme.ControlSurface;
-            border = theme.CardStroke;
-        }
-
         var btn = new Button
         {
             Height = 28,
             Padding = new Thickness(10, 0),
             Margin = new Thickness(0, 0, 6, 4),
             CornerRadius = new CornerRadius(8),
-            Background = bg,
-            BorderBrush = border,
+            Background = isPrimary ? PaletteTheme.TileBrush(IconTint.Blue) : theme.ControlSurface,
+            BorderBrush = isPrimary ? theme.SelectionStroke : theme.CardStroke,
             BorderThickness = new Thickness(1),
             Cursor = new Cursor(StandardCursorType.Hand),
             Content = row,
         };
         btn.Click += (_, _) => onClick();
         return btn;
-    }
-
-    private static Border MakeInfoRow(string label, string value, PaletteTheme theme)
-    {
-        var grid = new Grid { ColumnSpacing = 12 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-        grid.Children.Add(new TextBlock
-        {
-            Text = label,
-            FontSize = 12.5,
-            Foreground = theme.TextSecondary,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-
-        var val = new SelectableTextBlock
-        {
-            Text = value,
-            FontSize = 12.5,
-            Foreground = theme.TextPrimary,
-            TextAlignment = TextAlignment.Right,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        ToolTip.SetTip(val, value);
-        Grid.SetColumn(val, 1);
-        grid.Children.Add(val);
-
-        return new Border
-        {
-            Padding = new Thickness(0, 6),
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            BorderBrush = theme.Separator,
-            Child = grid,
-        };
     }
 }

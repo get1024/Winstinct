@@ -21,7 +21,11 @@ public sealed record CalendarEvent(
     string ColorHex,
     bool IsAllDay,
     bool IsCancelled,
-    IReadOnlyList<string> Attendees);
+    IReadOnlyList<string> Attendees)
+{
+    internal const string DefaultTitle = "Untitled Event";
+    internal const string DefaultColorHex = "#3B82F6";
+}
 
 /// <summary>Editable draft used to create a new local calendar event in Winstinct.</summary>
 public sealed record EventDraft(
@@ -32,7 +36,7 @@ public sealed record EventDraft(
     string? Notes = null,
     string? MeetingUrl = null,
     string CalendarName = "Local",
-    string ColorHex = "#3B82F6",
+    string ColorHex = CalendarEvent.DefaultColorHex,
     bool IsAllDay = false,
     IReadOnlyList<string>? Attendees = null)
 {
@@ -47,11 +51,11 @@ public sealed record EventDraft(
             endUtc = startUtc;
         }
 
-        var normalizedTitle = string.IsNullOrWhiteSpace(Title) ? "Untitled Event" : Title.Trim();
+        var normalizedTitle = string.IsNullOrWhiteSpace(Title) ? CalendarEvent.DefaultTitle : Title.Trim();
         var normalizedLocation = string.IsNullOrWhiteSpace(Location) ? null : Location.Trim();
         var normalizedNotes = string.IsNullOrWhiteSpace(Notes) ? null : Notes.Trim();
         var normalizedCalendar = string.IsNullOrWhiteSpace(CalendarName) ? "Local" : CalendarName.Trim();
-        var normalizedColor = string.IsNullOrWhiteSpace(ColorHex) ? "#3B82F6" : ColorHex.Trim();
+        var normalizedColor = string.IsNullOrWhiteSpace(ColorHex) ? CalendarEvent.DefaultColorHex : ColorHex.Trim();
         var meetingLink = MeetingLinkExtractor.Extract(MeetingUrl, normalizedLocation, normalizedNotes);
         var attendees = Attendees is null
             ? Array.Empty<string>()
@@ -83,7 +87,7 @@ public sealed record CalendarFeedSubscription(
     string Id,
     string Name,
     string Source,
-    string ColorHex = "#3B82F6",
+    string ColorHex = CalendarEvent.DefaultColorHex,
     bool IsEnabled = true)
 {
     /// <summary>Returns <see langword="true"/> when <see cref="Source"/> points to a remote HTTP(S)/webcal feed rather than a local file.</summary>

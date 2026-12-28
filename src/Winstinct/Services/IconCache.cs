@@ -138,35 +138,37 @@ public sealed class IconCache
             var bits = ReadPixels(hbitmap, out var srcWidth, out var srcHeight);
             if (bits is null) return null;
 
+            bool TryRefetchLegacyIcon(ref IntPtr currentBitmap, ref byte[]? currentBits, ref int w, ref int h)
+            {
+                if (factory.GetImage(new Shell.SIZE(LegacyIconFallback, LegacyIconFallback), Shell.SIIGBF.IconOnly, out var next) != 0
+                    || next == IntPtr.Zero)
+                {
+                    return false;
+                }
+                Win32.DeleteObject(currentBitmap);
+                currentBitmap = next;
+                currentBits = ReadPixels(currentBitmap, out w, out h);
+                return true;
+            }
+
             // Legacy apps whose largest embedded icon is <= 48 px get placed tiny inside a 256 px shell card.
             // Re-fetch at 48 px without BiggerSizeOk so the icon fills its full canvas cleanly.
-            if (!thumbnail && !isPackagedApp && IconPixels.IsSmallIconInFrame(bits, srcWidth, srcHeight))
+            if (!thumbnail && !isPackagedApp && IconPixels.IsSmallIconInFrame(bits, srcWidth, srcHeight)
+                && TryRefetchLegacyIcon(ref hbitmap, ref bits, ref srcWidth, ref srcHeight)
+                && bits is null)
             {
-                if (factory.GetImage(new Shell.SIZE(LegacyIconFallback, LegacyIconFallback), Shell.SIIGBF.IconOnly, out var fallbackBitmap) == 0
-                    && fallbackBitmap != IntPtr.Zero)
-                {
-                    Win32.DeleteObject(hbitmap);
-                    hbitmap = fallbackBitmap;
-                    bits = ReadPixels(hbitmap, out srcWidth, out srcHeight);
-                    if (bits is null) return null;
-                }
+                return null;
             }
 
             IconPixels.NormalizePremultipliedBgra(bits);
 
             // Unplated packaged-app glyphs that are pure white or pure black vanish on light or dark glass;
             // fall back to their full-fill 48 px plated Square44x44Logo so they stay legible in both themes.
-            if (isPackagedApp && IconPixels.IsLowContrastMonochrome(bits))
+            if (isPackagedApp && IconPixels.IsLowContrastMonochrome(bits)
+                && TryRefetchLegacyIcon(ref hbitmap, ref bits, ref srcWidth, ref srcHeight))
             {
-                if (factory.GetImage(new Shell.SIZE(LegacyIconFallback, LegacyIconFallback), Shell.SIIGBF.IconOnly, out var platedBitmap) == 0
-                    && platedBitmap != IntPtr.Zero)
-                {
-                    Win32.DeleteObject(hbitmap);
-                    hbitmap = platedBitmap;
-                    bits = ReadPixels(hbitmap, out srcWidth, out srcHeight);
-                    if (bits is null) return null;
-                    IconPixels.NormalizePremultipliedBgra(bits);
-                }
+                if (bits is null) return null;
+                IconPixels.NormalizePremultipliedBgra(bits);
             }
 
             var (dstWidth, dstHeight) = IconPixels.FitDimensions(srcWidth, srcHeight, targetPixels, allowUpscale: !thumbnail);

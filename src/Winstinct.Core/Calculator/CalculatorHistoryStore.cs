@@ -50,13 +50,11 @@ public sealed class CalculatorHistoryStore
         Func<DateTimeOffset> clock,
         int maxCapacity = DefaultMaxCapacity)
     {
-        if (maxCapacity <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(maxCapacity), "Capacity must be positive.");
-        }
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCapacity);
+        ArgumentNullException.ThrowIfNull(clock);
 
         _filePath = string.IsNullOrWhiteSpace(filePath) ? null : Path.GetFullPath(filePath);
-        _clock = clock ?? throw new ArgumentNullException(nameof(clock));
+        _clock = clock;
         _maxCapacity = maxCapacity;
         _entries = NormalizeAndCap(LoadFromDisk(_filePath));
     }
@@ -117,21 +115,24 @@ public sealed class CalculatorHistoryStore
     public bool SetPinned(string id, bool pinned)
     {
         var idx = _entries.FindIndex(e => string.Equals(e.Id, id, StringComparison.Ordinal));
-        if (idx < 0) return false;
-        if (_entries[idx].Pinned == pinned) return true;
-
-        _entries[idx] = _entries[idx] with { Pinned = pinned };
-        _entries = NormalizeAndCap(_entries);
-        Persist();
-        return true;
+        return idx >= 0 && SetPinnedAt(idx, pinned);
     }
 
     /// <summary>Toggles the pin flag on the entry matching <paramref name="id"/>.</summary>
     public bool TogglePin(string id)
     {
         var idx = _entries.FindIndex(e => string.Equals(e.Id, id, StringComparison.Ordinal));
-        if (idx < 0) return false;
-        return SetPinned(id, !_entries[idx].Pinned);
+        return idx >= 0 && SetPinnedAt(idx, !_entries[idx].Pinned);
+    }
+
+    private bool SetPinnedAt(int idx, bool pinned)
+    {
+        if (_entries[idx].Pinned == pinned) return true;
+
+        _entries[idx] = _entries[idx] with { Pinned = pinned };
+        _entries = NormalizeAndCap(_entries);
+        Persist();
+        return true;
     }
 
     /// <summary>Deletes a single entry by ID.</summary>
@@ -240,20 +241,10 @@ public sealed class CalculatorHistoryStore
             .ThenByDescending(e => e.Timestamp)
             .ToList();
 
-        if (ordered.Count <= _maxCapacity) return ordered;
-
-        // Evict oldest unpinned entries first; only trim pinned if pinned entries alone exceed capacity.
-        while (ordered.Count > _maxCapacity)
+        if (ordered.Count > _maxCapacity)
         {
-            var unpinnedIdx = ordered.FindLastIndex(e => !e.Pinned);
-            if (unpinnedIdx >= 0)
-            {
-                ordered.RemoveAt(unpinnedIdx);
-            }
-            else
-            {
-                ordered.RemoveAt(ordered.Count - 1);
-            }
+            // Pinned entries precede unpinned entries (both newest-first), so trimming the tail evicts oldest unpinned first.
+            ordered.RemoveRange(_maxCapacity, ordered.Count - _maxCapacity);
         }
 
         return ordered;

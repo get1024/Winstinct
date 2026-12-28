@@ -6,7 +6,6 @@ namespace Winstinct.Native;
 internal static class Shell
 {
     public static readonly Guid IID_IShellItem = new("43826d1e-e718-42ee-bc55-a1e261c37bfe");
-    public static readonly Guid IID_IShellItem2 = new("7e9fb0d3-919f-4307-ab2e-9b1860310c93");
     public static readonly Guid IID_IShellItemImageFactory = new("bcc18b79-ba16-442f-80c4-8a59c30c463b");
     public static readonly Guid BHID_EnumItems = new("94f60519-2850-4924-aa5a-d15e84868039");
     public static readonly Guid IID_IEnumShellItems = new("70629033-e363-4a28-a567-0db78006e6d7");
@@ -42,8 +41,6 @@ internal static class Shell
 
     /// <summary>System.Link.TargetParsingPath: what a Start menu shortcut points at.</summary>
     public static readonly PROPERTYKEY PKEY_Link_TargetParsingPath = new(new Guid("B9B4B3FC-2B51-4A42-B5D8-324146AFCF25"), 2);
-    /// <summary>System.AppUserModel.ID.</summary>
-    public static readonly PROPERTYKEY PKEY_AppUserModel_ID = new(new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), 5);
     /// <summary>System.AppUserModel.PackageFullName, present only on packaged apps.</summary>
     public static readonly PROPERTYKEY PKEY_AppUserModel_PackageFullName = new(new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), 21);
 

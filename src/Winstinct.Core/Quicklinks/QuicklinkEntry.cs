@@ -1,4 +1,4 @@
-using System.Globalization;
+using Winstinct.Core.Search;
 
 namespace Winstinct.Core.Quicklinks;
 
@@ -15,8 +15,6 @@ public enum QuicklinkDestinationKind
 /// <summary>A user-authored quicklink: a URL template, deeplink, or local path exposed as a launcher command.</summary>
 public sealed record QuicklinkEntry
 {
-    private static readonly CompareInfo Collation = CultureInfo.InvariantCulture.CompareInfo;
-
     public string Id { get; init; } = string.Empty;
     public string Name { get; init; } = string.Empty;
     public string Link { get; init; } = string.Empty;
@@ -56,10 +54,9 @@ public sealed record QuicklinkEntry
             if (pinOrder != 0) return pinOrder;
         }
 
-        var nameOrder = Collation.Compare(
-            left.Name, right.Name, CompareOptions.IgnoreCase | CompareOptions.NumericOrdering);
+        var nameOrder = SearchNormalization.CompareNatural(left.Name, right.Name);
         return nameOrder != 0
-            ? Math.Sign(nameOrder)
+            ? nameOrder
             : string.Compare(left.Id, right.Id, StringComparison.Ordinal);
     }
 }

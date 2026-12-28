@@ -1,6 +1,4 @@
-using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Winstinct.Core.Launcher;
 using Winstinct.Core.Search;
 
@@ -42,17 +40,6 @@ public sealed class QuickActionStore
         public int Version { get; set; } = 1;
         public List<QuickActionEntry> Actions { get; set; } = [];
     }
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
 
     private static readonly Dictionary<string, int> BuiltInOrder = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -151,7 +138,7 @@ public sealed class QuickActionStore
         try
         {
             var raw = File.ReadAllText(_filePath);
-            var doc = JsonSerializer.Deserialize<PersistedDocument>(raw, JsonOptions);
+            var doc = JsonSerializer.Deserialize<PersistedDocument>(raw, CoreJsonOptions.IndentedWithCamelEnums);
             var loadedById = new Dictionary<string, QuickActionEntry>(StringComparer.OrdinalIgnoreCase);
 
             if (doc?.Actions is not null)
@@ -429,6 +416,6 @@ public sealed class QuickActionStore
             Version = 1,
             Actions = _entries.ToList(),
         };
-        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, JsonOptions));
+        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, CoreJsonOptions.IndentedWithCamelEnums));
     }
 }

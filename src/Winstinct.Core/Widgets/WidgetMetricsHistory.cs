@@ -95,11 +95,7 @@ public sealed class RollingMetricBuffer
 
     public RollingMetricBuffer(int capacity = DefaultCapacity)
     {
-        if (capacity < 1)
-        {
-            throw new ArgumentOutOfRangeException(nameof(capacity), "Capacity must be at least 1.");
-        }
-
+        ArgumentOutOfRangeException.ThrowIfLessThan(capacity, 1);
         _ring = new double[capacity];
     }
 

@@ -12,14 +12,25 @@ using Winstinct.UI;
 namespace Winstinct.Features.Notes;
 
 /// <summary>
-/// Renders plain Markdown notes into crisp Avalonia 12 Liquid Glass blocks (H1–H3, interactive
-/// task checkboxes wired to <see cref="Winstinct.Core.Notes.NoteMarkdown.ToggleCheckboxAtLine"/>,
-/// unordered/ordered lists, blockquotes, horizontal rules, fenced code blocks, and inline styles).
+/// Renders plain Markdown notes into Avalonia blocks (H1–H3, interactive task checkboxes wired to
+/// <see cref="Winstinct.Core.Notes.NoteMarkdown.ToggleCheckboxAtLine"/>, unordered/ordered lists,
+/// blockquotes, horizontal rules, fenced code blocks, and inline styles).
 /// </summary>
 internal static partial class NoteMarkdownRenderer
 {
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+    private static readonly (Color Top, Color Bottom) BlueAccent = PaletteTheme.TileFill(IconTint.Blue);
+    private static readonly IBrush DarkLinkBrush = new SolidColorBrush(BlueAccent.Top);
+    private static readonly IBrush LightLinkBrush = new SolidColorBrush(BlueAccent.Bottom);
+    private static readonly IBrush DarkInlineCodeBrush = new SolidColorBrush(Color.FromArgb(255, 165, 214, 255));
+    private static readonly IBrush LightInlineCodeBrush = new SolidColorBrush(Color.FromArgb(255, 18, 92, 206));
+    private static readonly IBrush DarkCodeBlockBg = new SolidColorBrush(Color.FromArgb(135, 10, 14, 22));
+    private static readonly IBrush LightCodeBlockBg = new SolidColorBrush(Color.FromArgb(175, 240, 245, 253));
+    private static readonly IBrush DarkBulletBrush = new SolidColorBrush(Color.FromArgb(200, BlueAccent.Top.R, BlueAccent.Top.G, BlueAccent.Top.B));
+    private static readonly IBrush LightBulletBrush = new SolidColorBrush(Color.FromArgb(185, BlueAccent.Top.R, BlueAccent.Top.G, BlueAccent.Top.B));
+    private static readonly IBrush DarkQuoteBarBrush = new SolidColorBrush(Color.FromArgb(210, BlueAccent.Top.R, BlueAccent.Top.G, BlueAccent.Top.B));
+    private static readonly IBrush LightQuoteBarBrush = new SolidColorBrush(Color.FromArgb(190, BlueAccent.Top.R, BlueAccent.Top.G, BlueAccent.Top.B));
+    private static readonly IBrush DarkQuoteBg = new SolidColorBrush(Color.FromArgb(24, BlueAccent.Top.R, BlueAccent.Top.G, BlueAccent.Top.B));
+    private static readonly IBrush LightQuoteBg = new SolidColorBrush(Color.FromArgb(20, BlueAccent.Top.R, BlueAccent.Top.G, BlueAccent.Top.B));
 
     /// <summary>Builds a vertical stack of styled Markdown blocks for <paramref name="markdown"/>.</summary>
     public static Control Build(
@@ -50,7 +61,7 @@ internal static partial class NoteMarkdownRenderer
             }
 
             // 1. Fenced code block (``` or ~~~)
-            if (trimmed.StartsWith("```", StringComparison.Ordinal) || trimmed.StartsWith("~~~", StringComparison.Ordinal))
+            if (IsCodeFence(trimmed))
             {
                 var fence = trimmed[..3];
                 var language = trimmed[3..].Trim();
@@ -166,7 +177,7 @@ internal static partial class NoteMarkdownRenderer
             new TextBlock
             {
                 Text = "\uE70B",
-                FontFamily = GlyphFont,
+                FontFamily = PaletteTheme.GlyphFont,
                 FontSize = 24,
                 Foreground = theme.TextTertiary,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -228,14 +239,6 @@ internal static partial class NoteMarkdownRenderer
         Action<int>? onToggle,
         bool compact)
     {
-        var row = new Grid
-        {
-            ColumnSpacing = 8,
-            Margin = new Thickness(indent * 16, 1, 0, 1),
-        };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
         var check = new CheckBox
         {
             IsChecked = isChecked,
@@ -276,28 +279,16 @@ internal static partial class NoteMarkdownRenderer
             };
         }
 
-        Grid.SetColumn(label, 1);
-        row.Children.Add(check);
-        row.Children.Add(label);
-        return row;
+        return CreateListRowGrid(check, label, new Thickness(indent * 16, 1, 0, 1), columnSpacing: 8);
     }
 
     private static Control BuildBulletRow(string body, int indent, PaletteTheme theme, bool compact)
     {
-        var row = new Grid
-        {
-            ColumnSpacing = 8,
-            Margin = new Thickness(indent * 16 + 2, 0, 0, 0),
-        };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-        var (accentTop, _) = PaletteTheme.TileFill(IconTint.Blue);
         var bullet = new Ellipse
         {
             Width = 5,
             Height = 5,
-            Fill = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)200 : (byte)185, accentTop.R, accentTop.G, accentTop.B)),
+            Fill = theme.IsDark ? DarkBulletBrush : LightBulletBrush,
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(2, compact ? 7 : 8, 0, 0),
         };
@@ -309,23 +300,12 @@ internal static partial class NoteMarkdownRenderer
             baseWeight: FontWeight.Normal,
             baseForeground: theme.TextPrimary,
             lineHeight: compact ? 18.5 : 20);
-        Grid.SetColumn(label, 1);
 
-        row.Children.Add(bullet);
-        row.Children.Add(label);
-        return row;
+        return CreateListRowGrid(bullet, label, new Thickness(indent * 16 + 2, 0, 0, 0), columnSpacing: 8);
     }
 
     private static Control BuildOrderedRow(string marker, string body, int indent, PaletteTheme theme, bool compact)
     {
-        var row = new Grid
-        {
-            ColumnSpacing = 7,
-            Margin = new Thickness(indent * 16, 0, 0, 0),
-        };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
         var numBlock = new TextBlock
         {
             Text = marker,
@@ -345,28 +325,33 @@ internal static partial class NoteMarkdownRenderer
             baseWeight: FontWeight.Normal,
             baseForeground: theme.TextPrimary,
             lineHeight: compact ? 18.5 : 20);
-        Grid.SetColumn(label, 1);
 
-        row.Children.Add(numBlock);
+        return CreateListRowGrid(numBlock, label, new Thickness(indent * 16, 0, 0, 0), columnSpacing: 7);
+    }
+
+    private static Grid CreateListRowGrid(Control marker, Control label, Thickness margin, double columnSpacing)
+    {
+        var row = new Grid
+        {
+            ColumnSpacing = columnSpacing,
+            Margin = margin,
+        };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(label, 1);
+        row.Children.Add(marker);
         row.Children.Add(label);
         return row;
     }
 
     private static Control BuildBlockquote(string body, PaletteTheme theme, bool compact)
     {
-        var (accentTop, _) = PaletteTheme.TileFill(IconTint.Blue);
-        var accentColor = Color.FromArgb(theme.IsDark ? (byte)210 : (byte)190, accentTop.R, accentTop.G, accentTop.B);
-
-        var grid = new Grid { ColumnSpacing = 10 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-        grid.Children.Add(new Border
+        var bar = new Border
         {
             Width = 3,
             CornerRadius = new CornerRadius(1.5),
-            Background = new SolidColorBrush(accentColor),
-        });
+            Background = theme.IsDark ? DarkQuoteBarBrush : LightQuoteBarBrush,
+        };
 
         var textBlock = CreateInlineTextBlock(
             body,
@@ -376,19 +361,15 @@ internal static partial class NoteMarkdownRenderer
             baseForeground: theme.TextSecondary,
             lineHeight: compact ? 18 : 19.5,
             italic: true);
-        Grid.SetColumn(textBlock, 1);
-        grid.Children.Add(textBlock);
 
         return new Border
         {
             CornerRadius = new CornerRadius(8),
-            Background = new SolidColorBrush(theme.IsDark
-                ? Color.FromArgb(24, accentTop.R, accentTop.G, accentTop.B)
-                : Color.FromArgb(20, accentTop.R, accentTop.G, accentTop.B)),
+            Background = theme.IsDark ? DarkQuoteBg : LightQuoteBg,
             BorderBrush = theme.CardStroke,
             BorderThickness = new Thickness(1),
             Padding = new Thickness(10, 8),
-            Child = grid,
+            Child = CreateListRowGrid(bar, textBlock, default, columnSpacing: 10),
         };
     }
 
@@ -400,7 +381,7 @@ internal static partial class NoteMarkdownRenderer
             body.Children.Add(new TextBlock
             {
                 Text = language.ToLowerInvariant(),
-                FontFamily = MonoFont,
+                FontFamily = PaletteTheme.MonoFont,
                 FontSize = 10.5,
                 FontWeight = FontWeight.SemiBold,
                 Foreground = theme.TextTertiary,
@@ -415,7 +396,7 @@ internal static partial class NoteMarkdownRenderer
             Content = new SelectableTextBlock
             {
                 Text = code,
-                FontFamily = MonoFont,
+                FontFamily = PaletteTheme.MonoFont,
                 FontSize = compact ? 11.5 : 12,
                 LineHeight = compact ? 16.5 : 17.5,
                 Foreground = theme.TextPrimary,
@@ -426,9 +407,7 @@ internal static partial class NoteMarkdownRenderer
         return new Border
         {
             CornerRadius = new CornerRadius(9),
-            Background = theme.IsDark
-                ? new SolidColorBrush(Color.FromArgb(135, 10, 14, 22))
-                : new SolidColorBrush(Color.FromArgb(175, 240, 245, 253)),
+            Background = theme.IsDark ? DarkCodeBlockBg : LightCodeBlockBg,
             BorderBrush = theme.CardStroke,
             BorderThickness = new Thickness(1),
             Padding = new Thickness(11, 8),
@@ -477,11 +456,8 @@ internal static partial class NoteMarkdownRenderer
             return tb;
         }
 
-        var (accentTop, accentBottom) = PaletteTheme.TileFill(IconTint.Blue);
-        var linkBrush = new SolidColorBrush(theme.IsDark ? accentTop : accentBottom);
-        var codeBrush = new SolidColorBrush(theme.IsDark
-            ? Color.FromArgb(255, 165, 214, 255)
-            : Color.FromArgb(255, 18, 92, 206));
+        var linkBrush = theme.IsDark ? DarkLinkBrush : LightLinkBrush;
+        var codeBrush = theme.IsDark ? DarkInlineCodeBrush : LightInlineCodeBrush;
 
         var pos = 0;
         foreach (Match m in InlineTokenRegex().Matches(text))
@@ -495,7 +471,7 @@ internal static partial class NoteMarkdownRenderer
             {
                 inlines.Add(new Run(" " + m.Groups["code"].Value + " ")
                 {
-                    FontFamily = MonoFont,
+                    FontFamily = PaletteTheme.MonoFont,
                     FontSize = Math.Max(11, fontSize - 1),
                     Foreground = codeBrush,
                 });
@@ -542,11 +518,14 @@ internal static partial class NoteMarkdownRenderer
         return tb;
     }
 
+    private static bool IsCodeFence(string trimmed) =>
+        trimmed.StartsWith("```", StringComparison.Ordinal) || trimmed.StartsWith("~~~", StringComparison.Ordinal);
+
     private static bool IsPlainParagraphContinuation(string rawLine)
     {
         var trimmed = rawLine.Trim();
         if (trimmed.Length == 0) return false;
-        if (trimmed.StartsWith("```", StringComparison.Ordinal) || trimmed.StartsWith("~~~", StringComparison.Ordinal)) return false;
+        if (IsCodeFence(trimmed)) return false;
         if (trimmed.StartsWith('>')) return false;
         if (HorizontalRuleRegex().IsMatch(trimmed)) return false;
         if (HeadingRegex().IsMatch(rawLine)) return false;

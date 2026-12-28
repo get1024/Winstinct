@@ -1,7 +1,7 @@
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using System.Text;
 using Winstinct.Core.CustomCommands;
+using Winstinct.Native;
 
 namespace Winstinct.Features.CustomCommands;
 
@@ -20,9 +20,6 @@ public sealed record CommandRunResult(
 /// </summary>
 public sealed class JobProcessRunner : IDisposable
 {
-    private const uint JobObjectExtendedLimitInformation = 9;
-    private const uint JobObjectLimitKillOnJobClose = 0x00002000;
-
     private readonly Lock _gate = new();
     private readonly AnsiInterpreter _interpreter = new();
 
@@ -73,8 +70,9 @@ public sealed class JobProcessRunner : IDisposable
         Stop();
 
         Process process;
-        IntPtr jobHandle;
+        IntPtr jobHandle = IntPtr.Zero;
         CancellationTokenSource linkedCts;
+        string? launchError = null;
         var sw = Stopwatch.StartNew();
 
         lock (_gate)
@@ -92,58 +90,44 @@ public sealed class JobProcessRunner : IDisposable
             var startInfo = BuildStartInfo(invocation);
             process = new Process { StartInfo = startInfo, EnableRaisingEvents = false };
 
+            string? formattedAnsiError = null;
             try
             {
                 if (!process.Start())
                 {
-                    _isRunning = false;
-                    sw.Stop();
-                    process.Dispose();
-                    linkedCts.Dispose();
-                    _runCts = null;
-                    const string err = "Process failed to start.";
-                    _interpreter.Write($"\x1B[31m{err}\x1B[0m\n");
-                    _exitCode = -1;
-                    OutputUpdated?.Invoke();
-                    Exited?.Invoke(-1, false);
-                    return new CommandRunResult(-1, false, sw.Elapsed, err, err);
+                    launchError = "Process failed to start.";
+                    formattedAnsiError = launchError;
                 }
             }
             catch (Exception ex)
+            {
+                launchError = ex.Message;
+                formattedAnsiError = $"Failed to start '{invocation.FileName}': {launchError}";
+            }
+
+            if (launchError is not null)
             {
                 _isRunning = false;
                 sw.Stop();
                 process.Dispose();
                 linkedCts.Dispose();
                 _runCts = null;
-                var err = ex.Message;
-                _interpreter.Write($"\x1B[31mFailed to start '{invocation.FileName}': {err}\x1B[0m\n");
+                _interpreter.Write($"\x1B[31m{formattedAnsiError}\x1B[0m\n");
                 _exitCode = -1;
-                OutputUpdated?.Invoke();
-                Exited?.Invoke(-1, false);
-                return new CommandRunResult(-1, false, sw.Elapsed, err, err);
             }
-
-            jobHandle = CreateKillOnCloseJob();
-            if (jobHandle != IntPtr.Zero)
+            else
             {
-                try
-                {
-                    if (!AssignProcessToJobObject(jobHandle, process.Handle))
-                    {
-                        CloseHandle(jobHandle);
-                        jobHandle = IntPtr.Zero;
-                    }
-                }
-                catch
-                {
-                    CloseHandle(jobHandle);
-                    jobHandle = IntPtr.Zero;
-                }
+                jobHandle = Win32.AttachKillOnCloseJob(process);
+                _process = process;
+                _jobHandle = jobHandle;
             }
+        }
 
-            _process = process;
-            _jobHandle = jobHandle;
+        if (launchError is not null)
+        {
+            OutputUpdated?.Invoke();
+            Exited?.Invoke(-1, false);
+            return new CommandRunResult(-1, false, sw.Elapsed, launchError, launchError);
         }
 
         using var reg = linkedCts.Token.Register(Stop);
@@ -201,7 +185,7 @@ public sealed class JobProcessRunner : IDisposable
             }
             if (_jobHandle != IntPtr.Zero && _jobHandle == jobHandle)
             {
-                CloseHandle(_jobHandle);
+                Win32.CloseJobHandle(_jobHandle);
                 _jobHandle = IntPtr.Zero;
             }
             if (ReferenceEquals(_runCts, linkedCts))
@@ -237,10 +221,7 @@ public sealed class JobProcessRunner : IDisposable
 
         // Closing a Job Object configured with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE immediately
         // terminates the root process and every child process it spawned.
-        if (jobToClose != IntPtr.Zero)
-        {
-            CloseHandle(jobToClose);
-        }
+        Win32.CloseJobHandle(jobToClose);
 
         if (procToKill is not null)
         {
@@ -379,90 +360,4 @@ public sealed class JobProcessRunner : IDisposable
 
         return psi;
     }
-
-    private static IntPtr CreateKillOnCloseJob()
-    {
-        var job = CreateJobObjectW(IntPtr.Zero, null);
-        if (job == IntPtr.Zero) return IntPtr.Zero;
-
-        var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-        {
-            BasicLimitInformation = new JOBOBJECT_BASIC_LIMIT_INFORMATION
-            {
-                LimitFlags = JobObjectLimitKillOnJobClose,
-            },
-        };
-
-        var size = (uint)Marshal.SizeOf<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>();
-        var ptr = Marshal.AllocHGlobal((int)size);
-        try
-        {
-            Marshal.StructureToPtr(info, ptr, fDeleteOld: false);
-            if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, ptr, size))
-            {
-                CloseHandle(job);
-                return IntPtr.Zero;
-            }
-            return job;
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(ptr);
-        }
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct JOBOBJECT_BASIC_LIMIT_INFORMATION
-    {
-        public long PerProcessUserTimeLimit;
-        public long PerJobUserTimeLimit;
-        public uint LimitFlags;
-        public UIntPtr MinimumWorkingSetSize;
-        public UIntPtr MaximumWorkingSetSize;
-        public uint ActiveProcessLimit;
-        public UIntPtr Affinity;
-        public uint PriorityClass;
-        public uint SchedulingClass;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct IO_COUNTERS
-    {
-        public ulong ReadOperationCount;
-        public ulong WriteOperationCount;
-        public ulong OtherOperationCount;
-        public ulong ReadTransferCount;
-        public ulong WriteTransferCount;
-        public ulong OtherTransferCount;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-    {
-        public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
-        public IO_COUNTERS IoInfo;
-        public UIntPtr ProcessMemoryLimit;
-        public UIntPtr JobMemoryLimit;
-        public UIntPtr PeakProcessMemoryUsed;
-        public UIntPtr PeakJobMemoryUsed;
-    }
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern IntPtr CreateJobObjectW(IntPtr lpJobAttributes, string? lpName);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetInformationJobObject(
-        IntPtr hJob,
-        uint jobObjectInfoClass,
-        IntPtr lpJobObjectInfo,
-        uint cbJobObjectInfoLength);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CloseHandle(IntPtr hObject);
 }

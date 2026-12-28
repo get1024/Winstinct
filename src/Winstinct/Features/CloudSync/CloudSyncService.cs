@@ -2,12 +2,10 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Avalonia.Threading;
+using Winstinct.Core;
 using Winstinct.Core.CloudSync;
-using Winstinct.Core.Launcher;
 using Winstinct.Core.Quicklinks;
 using Winstinct.Core.Settings;
 using Winstinct.Core.Widgets;
@@ -46,27 +44,6 @@ public sealed class CloudSyncService : IDisposable
     private const SyncCategory SupportedCategories = SyncCategory.DefaultSafe;
 
     private static readonly TimeSpan StartupDelay = TimeSpan.FromSeconds(25);
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-
-    private static readonly JsonSerializerOptions WireJsonOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
-    };
-
-    private static readonly JsonSerializerOptions StoreJsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
-    };
 
     private sealed class EncryptedRecordEnvelope
     {
@@ -114,7 +91,7 @@ public sealed class CloudSyncService : IDisposable
     private readonly HttpClient _http;
 
     private CancellationTokenSource? _backgroundCts;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public CloudSyncService(AppCore core)
     {
@@ -134,7 +111,17 @@ public sealed class CloudSyncService : IDisposable
             return new CloudSyncResult(false, 0, 0, 0, "Cloud Sync service is disposed.");
         }
 
-        if (!await _syncGate.WaitAsync(manual ? TimeSpan.FromSeconds(2) : TimeSpan.Zero, ct).ConfigureAwait(false))
+        bool entered;
+        try
+        {
+            entered = await _syncGate.WaitAsync(manual ? TimeSpan.FromSeconds(2) : TimeSpan.Zero, ct).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            return new CloudSyncResult(false, 0, 0, 0, "Cloud Sync service is disposed.");
+        }
+
+        if (!entered)
         {
             if (manual)
             {
@@ -143,69 +130,47 @@ public sealed class CloudSyncService : IDisposable
             return new CloudSyncResult(false, 0, 0, 0, "Sync already in progress.");
         }
 
+        CloudSyncResult Fail(string error, string glyph, string notice, bool isError = true)
+        {
+            if (manual) Notify(glyph, L.SyncNow, notice, isError);
+            return new CloudSyncResult(false, 0, 0, 0, error);
+        }
+
         try
         {
             var cfg = _core.Settings.CloudSync.Clone();
             if (!cfg.Enabled || cfg.Transport == SyncTransportKind.Disabled)
             {
-                const string msg = "Cloud Sync is disabled.";
-                if (manual)
-                {
-                    Notify("\uE753", L.SyncNow,
-                        L.T("Enable Cloud Sync in Settings → Cloud Sync.", "请在“设置 → 云同步”中启用并配置同步。"),
-                        isError: false);
-                }
-                return new CloudSyncResult(false, 0, 0, 0, msg);
+                return Fail("Cloud Sync is disabled.", "\uE753",
+                    L.T("Enable Cloud Sync in Settings → Cloud Sync.", "请在“设置 → 云同步”中启用并配置同步。"),
+                    isError: false);
             }
 
             var passphrase = SecretVault.Get(PassphraseVaultKey);
             if (string.IsNullOrWhiteSpace(passphrase))
             {
-                const string msg = "Missing E2EE sync passphrase.";
-                if (manual)
-                {
-                    Notify("\uE72E", L.SyncNow,
-                        L.T("Set your E2EE encryption passphrase in Settings → Cloud Sync.", "请先在“设置 → 云同步”中设置端到端加密口令。"),
-                        isError: true);
-                }
-                return new CloudSyncResult(false, 0, 0, 0, msg);
+                return Fail("Missing E2EE sync passphrase.", "\uE72E",
+                    L.T("Set your E2EE encryption passphrase in Settings → Cloud Sync.", "请先在“设置 → 云同步”中设置端到端加密口令。"));
             }
 
             if (cfg.Transport == SyncTransportKind.Folder && string.IsNullOrWhiteSpace(cfg.SyncFolderPath))
             {
-                const string msg = "Sync folder path is not configured.";
-                if (manual)
-                {
-                    Notify("\uE7BA", L.SyncNow,
-                        L.T("Choose a sync folder in Settings → Cloud Sync.", "请先在“设置 → 云同步”中选择同步文件夹。"),
-                        isError: true);
-                }
-                return new CloudSyncResult(false, 0, 0, 0, msg);
+                return Fail("Sync folder path is not configured.", "\uE7BA",
+                    L.T("Choose a sync folder in Settings → Cloud Sync.", "请先在“设置 → 云同步”中选择同步文件夹。"));
             }
 
             if (cfg.Transport == SyncTransportKind.WebDav && !TryNormalizeWebDavBaseUri(cfg.WebDavUrl, out _))
             {
-                const string msg = "WebDAV URL is missing or invalid.";
-                if (manual)
-                {
-                    Notify("\uE7BA", L.SyncNow,
-                        L.T("Enter a valid http(s) WebDAV URL in Settings → Cloud Sync.", "请先在“设置 → 云同步”中填写有效的 WebDAV 地址。"),
-                        isError: true);
-                }
-                return new CloudSyncResult(false, 0, 0, 0, msg);
+                return Fail("WebDAV URL is missing or invalid.", "\uE7BA",
+                    L.T("Enter a valid http(s) WebDAV URL in Settings → Cloud Sync.", "请先在“设置 → 云同步”中填写有效的 WebDAV 地址。"));
             }
 
             var enabledCategories = cfg.Categories & SupportedCategories;
             if (enabledCategories == SyncCategory.None)
             {
-                const string msg = "No sync categories selected.";
-                if (manual)
-                {
-                    Notify("\uE7BA", L.SyncNow,
-                        L.T("Select at least one data category in Settings → Cloud Sync.", "请至少选择一个要同步的数据类别。"),
-                        isError: false);
-                }
-                return new CloudSyncResult(false, 0, 0, 0, msg);
+                return Fail("No sync categories selected.", "\uE7BA",
+                    L.T("Select at least one data category in Settings → Cloud Sync.", "请至少选择一个要同步的数据类别。"),
+                    isError: false);
             }
 
             if (manual)
@@ -313,31 +278,15 @@ public sealed class CloudSyncService : IDisposable
                 };
 
                 var fileName = BuildRecordFileName(pushRec.Category, pushRec.Key);
-                var serialized = JsonSerializer.Serialize(envelope, WireJsonOptions);
-
-                if (cfg.Transport == SyncTransportKind.Folder)
-                {
-                    WriteFolderFileAtomically(cfg.SyncFolderPath!, fileName, serialized);
-                }
-                else
-                {
-                    await PutWebDavTextAsync(cfg, fileName, serialized, ct).ConfigureAwait(false);
-                }
-
+                var serialized = JsonSerializer.Serialize(envelope, CoreJsonOptions.IndentedWithCamelEnums);
+                await WriteRemoteTextAsync(cfg, fileName, serialized, ct).ConfigureAwait(false);
                 pushedFileNames.Add(fileName);
             }
 
             // 7. Update vault-index.json (file manifest + peer device presence) and SyncStateStore.
             var nextIndex = BuildMergedVaultIndex(remoteIndex, remoteEnvelopes, pushedFileNames, localDevice, nowUtc);
-            var indexJson = JsonSerializer.Serialize(nextIndex, WireJsonOptions);
-            if (cfg.Transport == SyncTransportKind.Folder)
-            {
-                WriteFolderFileAtomically(cfg.SyncFolderPath!, VaultIndexFileName, indexJson);
-            }
-            else
-            {
-                await PutWebDavTextAsync(cfg, VaultIndexFileName, indexJson, ct).ConfigureAwait(false);
-            }
+            var indexJson = JsonSerializer.Serialize(nextIndex, CoreJsonOptions.IndentedWithCamelEnums);
+            await WriteRemoteTextAsync(cfg, VaultIndexFileName, indexJson, ct).ConfigureAwait(false);
 
             foreach (var peer in nextIndex.Devices)
             {
@@ -353,7 +302,7 @@ public sealed class CloudSyncService : IDisposable
             syncedRecords.AddRange(appliedPulls);
             _core.SyncState.RecordSyncCompleted(nowUtc, syncedRecords, localDevice);
 
-            // 8. Surface crisp Liquid Glass HUD feedback.
+            // 8. Surface HUD feedback.
             if (manual || appliedPulls.Count > 0)
             {
                 if (plan.ToPush.Count > 0 || appliedPulls.Count > 0)
@@ -396,7 +345,7 @@ public sealed class CloudSyncService : IDisposable
         }
         finally
         {
-            _syncGate.Release();
+            try { _syncGate.Release(); } catch (ObjectDisposedException) { }
         }
     }
 
@@ -423,7 +372,6 @@ public sealed class CloudSyncService : IDisposable
     {
         CancellationToken token;
         int intervalMinutes;
-        bool enabled;
 
         lock (_timerGate)
         {
@@ -431,10 +379,9 @@ public sealed class CloudSyncService : IDisposable
             StopBackgroundTimerLocked();
 
             var cfg = _core.Settings.CloudSync;
-            enabled = cfg.Enabled && cfg.Transport != SyncTransportKind.Disabled;
-            intervalMinutes = Math.Clamp(cfg.AutoSyncIntervalMinutes, 1, 1440);
-            if (!enabled) return;
+            if (!cfg.Enabled || cfg.Transport == SyncTransportKind.Disabled) return;
 
+            intervalMinutes = Math.Clamp(cfg.AutoSyncIntervalMinutes, 1, 1440);
             var cts = new CancellationTokenSource();
             _backgroundCts = cts;
             token = cts.Token;
@@ -504,12 +451,13 @@ public sealed class CloudSyncService : IDisposable
 
         if (enabled.HasFlag(SyncCategory.Settings))
         {
-            var rawJson = File.Exists(AppPaths.Settings)
+            var settingsExist = File.Exists(AppPaths.Settings);
+            var rawJson = settingsExist
                 ? File.ReadAllText(AppPaths.Settings, Encoding.UTF8)
                 : SettingsSerializer.Serialize(_core.Settings);
             var strippedJson = SyncSettingScope.StripDeviceLocalKeys(rawJson);
-            var bytes = Utf8NoBom.GetBytes(strippedJson);
-            var mtime = File.Exists(AppPaths.Settings)
+            var bytes = FileSystemSafety.Utf8NoBom.GetBytes(strippedJson);
+            var mtime = settingsExist
                 ? new DateTimeOffset(File.GetLastWriteTimeUtc(AppPaths.Settings), TimeSpan.Zero)
                 : nowUtc;
             records.Add(BuildLocalRecord("settings.json", SyncCategory.Settings, bytes, mtime, deviceId, nowUtc));
@@ -522,35 +470,17 @@ public sealed class CloudSyncService : IDisposable
 
         if (enabled.HasFlag(SyncCategory.Quicklinks))
         {
-            var bytes = File.Exists(AppPaths.Quicklinks)
-                ? File.ReadAllBytes(AppPaths.Quicklinks)
-                : Utf8NoBom.GetBytes(_core.Quicklinks.ExportJson());
-            var mtime = File.Exists(AppPaths.Quicklinks)
-                ? new DateTimeOffset(File.GetLastWriteTimeUtc(AppPaths.Quicklinks), TimeSpan.Zero)
-                : nowUtc;
-            records.Add(BuildLocalRecord("quicklinks.json", SyncCategory.Quicklinks, bytes, mtime, deviceId, nowUtc));
+            AddFileOrExportedJsonRecord(records, "quicklinks.json", SyncCategory.Quicklinks, AppPaths.Quicklinks, _core.Quicklinks.ExportJson, deviceId, nowUtc);
         }
 
         if (enabled.HasFlag(SyncCategory.WindowLayouts))
         {
-            var bytes = File.Exists(AppPaths.WindowLayouts)
-                ? File.ReadAllBytes(AppPaths.WindowLayouts)
-                : Utf8NoBom.GetBytes(_core.WindowLayouts.ExportJson());
-            var mtime = File.Exists(AppPaths.WindowLayouts)
-                ? new DateTimeOffset(File.GetLastWriteTimeUtc(AppPaths.WindowLayouts), TimeSpan.Zero)
-                : nowUtc;
-            records.Add(BuildLocalRecord("window-layouts.json", SyncCategory.WindowLayouts, bytes, mtime, deviceId, nowUtc));
+            AddFileOrExportedJsonRecord(records, "window-layouts.json", SyncCategory.WindowLayouts, AppPaths.WindowLayouts, _core.WindowLayouts.ExportJson, deviceId, nowUtc);
         }
 
         if (enabled.HasFlag(SyncCategory.CustomCommands))
         {
-            var bytes = File.Exists(AppPaths.CustomCommands)
-                ? File.ReadAllBytes(AppPaths.CustomCommands)
-                : Utf8NoBom.GetBytes(_core.CustomCommands.ExportJson());
-            var mtime = File.Exists(AppPaths.CustomCommands)
-                ? new DateTimeOffset(File.GetLastWriteTimeUtc(AppPaths.CustomCommands), TimeSpan.Zero)
-                : nowUtc;
-            records.Add(BuildLocalRecord("custom-commands.json", SyncCategory.CustomCommands, bytes, mtime, deviceId, nowUtc));
+            AddFileOrExportedJsonRecord(records, "custom-commands.json", SyncCategory.CustomCommands, AppPaths.CustomCommands, _core.CustomCommands.ExportJson, deviceId, nowUtc);
         }
 
         if (enabled.HasFlag(SyncCategory.Widgets))
@@ -585,6 +515,23 @@ public sealed class CloudSyncService : IDisposable
         records.Add(BuildLocalRecord(key, category, bytes, mtime, deviceId, nowUtc));
     }
 
+    private void AddFileOrExportedJsonRecord(
+        List<SyncRecord> records,
+        string key,
+        SyncCategory category,
+        string filePath,
+        Func<string> exportFallback,
+        string deviceId,
+        DateTimeOffset nowUtc)
+    {
+        var exists = File.Exists(filePath);
+        var bytes = exists ? File.ReadAllBytes(filePath) : FileSystemSafety.Utf8NoBom.GetBytes(exportFallback());
+        var mtime = exists
+            ? new DateTimeOffset(File.GetLastWriteTimeUtc(filePath), TimeSpan.Zero)
+            : nowUtc;
+        records.Add(BuildLocalRecord(key, category, bytes, mtime, deviceId, nowUtc));
+    }
+
     private void GatherMarkdownDirectoryRecords(
         List<SyncRecord> records,
         string directoryPath,
@@ -616,30 +563,19 @@ public sealed class CloudSyncService : IDisposable
             if (prev.Category != category) continue;
             if (liveKeys.Contains(prev.Key)) continue;
 
-            if (prev.IsDeleted)
-            {
-                records.Add(new SyncRecord(
-                    Key: prev.Key,
-                    Category: category,
-                    Revision: prev.LastSyncedRevision,
-                    ModifiedUtc: prev.ModifiedUtc,
-                    DeviceId: deviceId,
-                    IsDeleted: true,
-                    ContentSha256: string.Empty,
-                    Payload: null));
-            }
-            else
-            {
-                records.Add(new SyncRecord(
-                    Key: prev.Key,
-                    Category: category,
-                    Revision: prev.LastSyncedRevision + 1,
-                    ModifiedUtc: nowUtc > prev.ModifiedUtc ? nowUtc : prev.ModifiedUtc.AddTicks(1),
-                    DeviceId: deviceId,
-                    IsDeleted: true,
-                    ContentSha256: string.Empty,
-                    Payload: null));
-            }
+            var revision = prev.IsDeleted ? prev.LastSyncedRevision : prev.LastSyncedRevision + 1;
+            var modifiedUtc = prev.IsDeleted
+                ? prev.ModifiedUtc
+                : (nowUtc > prev.ModifiedUtc ? nowUtc : prev.ModifiedUtc.AddTicks(1));
+            records.Add(new SyncRecord(
+                Key: prev.Key,
+                Category: category,
+                Revision: revision,
+                ModifiedUtc: modifiedUtc,
+                DeviceId: deviceId,
+                IsDeleted: true,
+                ContentSha256: string.Empty,
+                Payload: null));
         }
     }
 
@@ -701,7 +637,7 @@ public sealed class CloudSyncService : IDisposable
                     ? File.ReadAllText(AppPaths.Settings, Encoding.UTF8)
                     : SettingsSerializer.Serialize(_core.Settings);
                 var merged = SyncSettingScope.MergeSyncedSettings(localJson, remoteSyncedJson);
-                AtomicFile.WriteAllText(AppPaths.Settings, merged);
+                FileSystemSafety.WriteTextAtomically(AppPaths.Settings, merged);
                 break;
             }
 
@@ -709,7 +645,7 @@ public sealed class CloudSyncService : IDisposable
             {
                 if (record.IsDeleted) return;
                 var json = Encoding.UTF8.GetString(plaintext);
-                var parsed = JsonSerializer.Deserialize<CustomizationDocument>(json, StoreJsonOptions);
+                var parsed = JsonSerializer.Deserialize<CustomizationDocument>(json, CoreJsonOptions.IndentedWithCamelEnums);
                 if (parsed is null) return;
                 ApplyCustomizationInPlace(parsed);
                 break;
@@ -719,7 +655,7 @@ public sealed class CloudSyncService : IDisposable
             {
                 if (record.IsDeleted) return;
                 var json = Encoding.UTF8.GetString(plaintext);
-                var parsed = JsonSerializer.Deserialize<QuicklinksDocument>(json, StoreJsonOptions);
+                var parsed = JsonSerializer.Deserialize<QuicklinksDocument>(json, CoreJsonOptions.IndentedWithCamelEnums);
                 if (parsed?.Quicklinks is null) return;
                 ApplyQuicklinksInPlace(parsed.Quicklinks);
                 break;
@@ -729,7 +665,7 @@ public sealed class CloudSyncService : IDisposable
             {
                 if (record.IsDeleted) return;
                 var json = Encoding.UTF8.GetString(plaintext);
-                var parsed = JsonSerializer.Deserialize<WindowLayoutStoreDocument>(json, StoreJsonOptions);
+                var parsed = JsonSerializer.Deserialize<WindowLayoutStoreDocument>(json, CoreJsonOptions.IndentedWithCamelEnums);
                 if (parsed is null) return;
                 ApplyWindowLayoutsInPlace(parsed);
                 break;
@@ -739,7 +675,7 @@ public sealed class CloudSyncService : IDisposable
             {
                 if (record.IsDeleted) return;
                 var json = Encoding.UTF8.GetString(plaintext);
-                AtomicFile.WriteAllText(AppPaths.CustomCommands, json);
+                FileSystemSafety.WriteTextAtomically(AppPaths.CustomCommands, json);
                 break;
             }
 
@@ -747,7 +683,7 @@ public sealed class CloudSyncService : IDisposable
             {
                 if (record.IsDeleted) return;
                 var json = Encoding.UTF8.GetString(plaintext);
-                var parsed = JsonSerializer.Deserialize<WidgetsDocument>(json, StoreJsonOptions);
+                var parsed = JsonSerializer.Deserialize<WidgetsDocument>(json, CoreJsonOptions.IndentedWithCamelEnums);
                 if (parsed?.Slots is { Count: > 0 } slots)
                 {
                     var valid = WidgetLayoutEngine.Validate(slots) ? slots : WidgetLayoutEngine.Rebalance(slots);
@@ -823,29 +759,29 @@ public sealed class CloudSyncService : IDisposable
     {
         if (!_core.WindowLayouts.IsAvailable) return;
 
-        var incomingSizes = (doc.CustomSizes ?? []).Where(s => s is not null && !string.IsNullOrWhiteSpace(s.Name)).ToList();
-        var incomingSizeIds = new HashSet<string>(incomingSizes.Select(s => s.Id), StringComparer.OrdinalIgnoreCase);
-        foreach (var existing in _core.WindowLayouts.CustomSizes.ToList())
+        static void SyncNamedItems<T>(
+            IEnumerable<T>? incoming,
+            IEnumerable<T> existing,
+            Func<T, string> getId,
+            Func<T, string?> getName,
+            Action<string> delete,
+            Action<T> save) where T : class
         {
-            if (!incomingSizeIds.Contains(existing.Id)) _core.WindowLayouts.DeleteCustomSize(existing.Id);
+            var valid = (incoming ?? []).Where(x => x is not null && !string.IsNullOrWhiteSpace(getName(x))).ToList();
+            var incomingIds = new HashSet<string>(valid.Select(getId), StringComparer.OrdinalIgnoreCase);
+            foreach (var item in existing.ToList())
+            {
+                if (!incomingIds.Contains(getId(item))) delete(getId(item));
+            }
+            foreach (var item in valid) save(item);
         }
-        foreach (var size in incomingSizes) _core.WindowLayouts.SaveCustomSize(size);
 
-        var incomingLayouts = (doc.Layouts ?? []).Where(l => l is not null && !string.IsNullOrWhiteSpace(l.Name)).ToList();
-        var incomingLayoutIds = new HashSet<string>(incomingLayouts.Select(l => l.Id), StringComparer.OrdinalIgnoreCase);
-        foreach (var existing in _core.WindowLayouts.Layouts.ToList())
-        {
-            if (!incomingLayoutIds.Contains(existing.Id)) _core.WindowLayouts.DeleteLayout(existing.Id);
-        }
-        foreach (var layout in incomingLayouts) _core.WindowLayouts.SaveLayout(layout);
-
-        var incomingRooms = (doc.Rooms ?? []).Where(r => r is not null && !string.IsNullOrWhiteSpace(r.Name)).ToList();
-        var incomingRoomIds = new HashSet<string>(incomingRooms.Select(r => r.Id), StringComparer.OrdinalIgnoreCase);
-        foreach (var existing in _core.WindowLayouts.Rooms.ToList())
-        {
-            if (!incomingRoomIds.Contains(existing.Id)) _core.WindowLayouts.DeleteRoom(existing.Id);
-        }
-        foreach (var room in incomingRooms) _core.WindowLayouts.SaveRoom(room);
+        SyncNamedItems(doc.CustomSizes, _core.WindowLayouts.CustomSizes,
+            s => s.Id, s => s.Name, id => _core.WindowLayouts.DeleteCustomSize(id), s => _core.WindowLayouts.SaveCustomSize(s));
+        SyncNamedItems(doc.Layouts, _core.WindowLayouts.Layouts,
+            l => l.Id, l => l.Name, id => _core.WindowLayouts.DeleteLayout(id), l => _core.WindowLayouts.SaveLayout(l));
+        SyncNamedItems(doc.Rooms, _core.WindowLayouts.Rooms,
+            r => r.Id, r => r.Name, id => _core.WindowLayouts.DeleteRoom(id), r => _core.WindowLayouts.SaveRoom(r));
     }
 
     private static void ApplyMarkdownDirectoryRecord(string directoryPath, string prefix, SyncRecord record, byte[] plaintext)
@@ -870,7 +806,7 @@ public sealed class CloudSyncService : IDisposable
         }
 
         Directory.CreateDirectory(directoryPath);
-        WriteBytesAtomically(fullPath, plaintext);
+        FileSystemSafety.WriteBytesAtomically(fullPath, plaintext);
         try
         {
             File.SetLastWriteTimeUtc(fullPath, record.ModifiedUtc.UtcDateTime);
@@ -914,6 +850,24 @@ public sealed class CloudSyncService : IDisposable
 
     // MARK: - Folder Transport
 
+    private Task WriteRemoteTextAsync(CloudSyncSettings cfg, string fileName, string content, CancellationToken ct)
+    {
+        if (cfg.Transport == SyncTransportKind.Folder)
+        {
+            WriteFolderFileAtomically(cfg.SyncFolderPath!, fileName, content);
+            return Task.CompletedTask;
+        }
+        return PutWebDavTextAsync(cfg, fileName, content, ct);
+    }
+
+    private static EncryptedRecordEnvelope? TryDeserializeEnvelope(string raw)
+    {
+        var env = JsonSerializer.Deserialize<EncryptedRecordEnvelope>(raw, CoreJsonOptions.IndentedWithCamelEnums);
+        return env is not null && !string.IsNullOrWhiteSpace(env.Key) && env.Category != SyncCategory.None
+            ? env
+            : null;
+    }
+
     private static (List<EncryptedRecordEnvelope> Envelopes, VaultIndexDocument? Index) ReadRemoteFromFolder(string folderPath)
     {
         var fullDir = Path.GetFullPath(folderPath);
@@ -928,8 +882,7 @@ public sealed class CloudSyncService : IDisposable
             try
             {
                 var raw = File.ReadAllText(file, Encoding.UTF8);
-                var env = JsonSerializer.Deserialize<EncryptedRecordEnvelope>(raw, WireJsonOptions);
-                if (env is not null && !string.IsNullOrWhiteSpace(env.Key) && env.Category != SyncCategory.None)
+                if (TryDeserializeEnvelope(raw) is { } env)
                 {
                     envelopes.Add(env);
                 }
@@ -946,7 +899,7 @@ public sealed class CloudSyncService : IDisposable
         {
             try
             {
-                index = JsonSerializer.Deserialize<VaultIndexDocument>(File.ReadAllText(indexPath, Encoding.UTF8), WireJsonOptions);
+                index = JsonSerializer.Deserialize<VaultIndexDocument>(File.ReadAllText(indexPath, Encoding.UTF8), CoreJsonOptions.IndentedWithCamelEnums);
             }
             catch
             {
@@ -960,9 +913,8 @@ public sealed class CloudSyncService : IDisposable
     private static void WriteFolderFileAtomically(string folderPath, string fileName, string content)
     {
         var fullDir = Path.GetFullPath(folderPath);
-        Directory.CreateDirectory(fullDir);
         var target = Path.Combine(fullDir, fileName);
-        AtomicFile.WriteAllText(target, content);
+        FileSystemSafety.WriteTextAtomically(target, content);
     }
 
     // MARK: - WebDAV Transport (GET / PUT + Basic Auth)
@@ -980,7 +932,7 @@ public sealed class CloudSyncService : IDisposable
         VaultIndexDocument? index;
         try
         {
-            index = JsonSerializer.Deserialize<VaultIndexDocument>(indexRaw, WireJsonOptions);
+            index = JsonSerializer.Deserialize<VaultIndexDocument>(indexRaw, CoreJsonOptions.IndentedWithCamelEnums);
         }
         catch (JsonException)
         {
@@ -1007,8 +959,7 @@ public sealed class CloudSyncService : IDisposable
 
             try
             {
-                var env = JsonSerializer.Deserialize<EncryptedRecordEnvelope>(raw, WireJsonOptions);
-                if (env is not null && !string.IsNullOrWhiteSpace(env.Key) && env.Category != SyncCategory.None)
+                if (TryDeserializeEnvelope(raw) is { } env)
                 {
                     envelopes.Add(env);
                 }
@@ -1047,7 +998,7 @@ public sealed class CloudSyncService : IDisposable
         var targetUri = BuildWebDavFileUri(cfg.WebDavUrl!, fileName);
         using var request = new HttpRequestMessage(HttpMethod.Put, targetUri)
         {
-            Content = new StringContent(jsonContent, Utf8NoBom, "application/json"),
+            Content = new StringContent(jsonContent, FileSystemSafety.Utf8NoBom, "application/json"),
         };
         ApplyWebDavAuth(request, cfg.WebDavUsername);
 
@@ -1146,7 +1097,7 @@ public sealed class CloudSyncService : IDisposable
     private static string BuildRecordFileName(SyncCategory category, string key)
     {
         var canonical = SyncRecord.BuildAssociatedData(key, category);
-        var hash = Convert.ToHexStringLower(SHA256.HashData(Utf8NoBom.GetBytes(canonical)));
+        var hash = CoreFormatting.ComputeSha256Hex(canonical);
         return $"{category.ToString().ToLowerInvariant()}-{hash[..16]}{RecordFileExtension}";
     }
 
@@ -1185,23 +1136,6 @@ public sealed class CloudSyncService : IDisposable
         catch
         {
             return false;
-        }
-    }
-
-    private static void WriteBytesAtomically(string targetPath, byte[] data)
-    {
-        var dir = Path.GetDirectoryName(targetPath)!;
-        Directory.CreateDirectory(dir);
-        var tmp = Path.Combine(dir, $".{Path.GetFileName(targetPath)}.{Guid.NewGuid():N}.tmp");
-        try
-        {
-            File.WriteAllBytes(tmp, data);
-            File.Move(tmp, targetPath, overwrite: true);
-        }
-        catch
-        {
-            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
-            throw;
         }
     }
 

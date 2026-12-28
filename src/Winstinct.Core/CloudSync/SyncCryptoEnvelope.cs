@@ -87,17 +87,10 @@ public static class SyncCryptoEnvelope
         RandomNumberGenerator.Fill(nonce);
 
         var effectiveAad = BuildEffectiveAad(outputSpan[..AuthenticatedHeaderLength], associatedData);
-        var passphraseBytes = Encoding.UTF8.GetBytes(passphrase);
-        var key = new byte[KeySizeBytes];
+        Span<byte> key = stackalloc byte[KeySizeBytes];
         try
         {
-            Rfc2898DeriveBytes.Pbkdf2(
-                passphraseBytes,
-                salt,
-                key,
-                pbkdf2Iterations,
-                HashAlgorithmName.SHA256);
-
+            DeriveKey(passphrase, salt, pbkdf2Iterations, key);
             using var aes = new AesGcm(key, TagSizeBytes);
             aes.Encrypt(nonce, plaintext, ciphertext, tag, effectiveAad);
             return output;
@@ -105,7 +98,6 @@ public static class SyncCryptoEnvelope
         finally
         {
             CryptographicOperations.ZeroMemory(key);
-            CryptographicOperations.ZeroMemory(passphraseBytes);
         }
     }
 
@@ -134,18 +126,11 @@ public static class SyncCryptoEnvelope
         var ciphertext = envelope[CiphertextOffset..];
 
         var effectiveAad = BuildEffectiveAad(envelope[..AuthenticatedHeaderLength], associatedData);
-        var passphraseBytes = Encoding.UTF8.GetBytes(passphrase);
-        var key = new byte[KeySizeBytes];
+        Span<byte> key = stackalloc byte[KeySizeBytes];
         var plaintext = new byte[header.CiphertextLength];
         try
         {
-            Rfc2898DeriveBytes.Pbkdf2(
-                passphraseBytes,
-                salt,
-                key,
-                header.Pbkdf2Iterations,
-                HashAlgorithmName.SHA256);
-
+            DeriveKey(passphrase, salt, header.Pbkdf2Iterations, key);
             using var aes = new AesGcm(key, TagSizeBytes);
             aes.Decrypt(nonce, ciphertext, tag, plaintext, effectiveAad);
             return plaintext;
@@ -158,7 +143,6 @@ public static class SyncCryptoEnvelope
         finally
         {
             CryptographicOperations.ZeroMemory(key);
-            CryptographicOperations.ZeroMemory(passphraseBytes);
         }
     }
 
@@ -214,6 +198,19 @@ public static class SyncCryptoEnvelope
             NonceLength: NonceSizeBytes,
             TagLength: TagSizeBytes,
             CiphertextLength: envelope.Length - HeaderOverheadBytes);
+    }
+
+    private static void DeriveKey(string passphrase, ReadOnlySpan<byte> salt, int iterations, Span<byte> key)
+    {
+        var passphraseBytes = Encoding.UTF8.GetBytes(passphrase);
+        try
+        {
+            Rfc2898DeriveBytes.Pbkdf2(passphraseBytes, salt, key, iterations, HashAlgorithmName.SHA256);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(passphraseBytes);
+        }
     }
 
     private static byte[] BuildEffectiveAad(ReadOnlySpan<byte> headerBytes, string associatedData)

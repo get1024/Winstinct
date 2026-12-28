@@ -9,7 +9,6 @@ namespace Winstinct.Launcher;
 
 /// <summary>What the launcher shows for one query, in visible order.</summary>
 public sealed record LauncherResults(
-    IReadOnlyList<AppEntry> Favorites,
     IReadOnlyList<AppEntry> Suggestions,
     IReadOnlyList<AppEntry> Matches,
     IReadOnlyList<(string Title, IReadOnlyList<AppEntry> Entries)> Sections);
@@ -28,12 +27,12 @@ public sealed class AppIndex
     private WinstinctSettings _settings;
 
     private IReadOnlyList<AppEntry> _apps = [];
-    private IReadOnlyList<AppEntry> _commands;
-    private IReadOnlyList<AppEntry> _winSettings;
-    private IReadOnlyList<AppEntry> _windowCommands;
-    private IReadOnlyList<AppEntry> _systemActions;
-    private IReadOnlyList<AppEntry> _allUnfiltered;
-    private IReadOnlyList<AppEntry> _all;
+    private IReadOnlyList<AppEntry> _commands = [];
+    private IReadOnlyList<AppEntry> _winSettings = [];
+    private IReadOnlyList<AppEntry> _windowCommands = [];
+    private IReadOnlyList<AppEntry> _systemActions = [];
+    private Dictionary<string, AppEntry> _byId = new(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyList<AppEntry> _all = [];
     private int _scanGeneration;
 
     public AppIndex(
@@ -46,12 +45,8 @@ public sealed class AppIndex
         _favorites = favorites;
         _settings = settings;
         _customization = customization;
-        _commands = CommandCatalog.BuildAll();
-        _winSettings = WindowsSettingsCatalog.All.Select(CommandCatalog.FromWindowsSetting).ToList();
-        _windowCommands = WindowCommandCatalog.All.Select(CommandCatalog.FromWindowCommand).ToList();
-        _systemActions = SystemActionCatalog.All.Select(CommandCatalog.FromSystemAction).ToList();
-        _allUnfiltered = [.. _commands, .. _windowCommands, .. _systemActions, .. _winSettings];
-        _all = RebuildVisibleList();
+        LoadLocalizedCatalogs();
+        RebuildCore();
     }
 
     public IReadOnlyList<AppEntry> Applications => _apps;
@@ -59,7 +54,6 @@ public sealed class AppIndex
     public IReadOnlyList<AppEntry> WindowsSettings => _winSettings;
     public IReadOnlyList<AppEntry> WindowCommands => _windowCommands;
     public IReadOnlyList<AppEntry> SystemActions => _systemActions;
-    public IReadOnlyList<AppEntry> AllUnfiltered => _allUnfiltered;
     public IReadOnlyList<AppEntry> All => _all;
     public bool IsLoaded { get; private set; }
     public event Action? Changed;
@@ -67,14 +61,16 @@ public sealed class AppIndex
     public void UpdateSettings(WinstinctSettings settings, bool rebuildLocale = false)
     {
         _settings = settings;
-        if (rebuildLocale)
-        {
-            _commands = CommandCatalog.BuildAll();
-            _winSettings = WindowsSettingsCatalog.All.Select(CommandCatalog.FromWindowsSetting).ToList();
-            _windowCommands = WindowCommandCatalog.All.Select(CommandCatalog.FromWindowCommand).ToList();
-            _systemActions = SystemActionCatalog.All.Select(CommandCatalog.FromSystemAction).ToList();
-        }
+        if (rebuildLocale) LoadLocalizedCatalogs();
         Rebuild();
+    }
+
+    private void LoadLocalizedCatalogs()
+    {
+        _commands = CommandCatalog.BuildAll();
+        _winSettings = WindowsSettingsCatalog.All.Select(CommandCatalog.FromWindowsSetting).ToList();
+        _windowCommands = WindowCommandCatalog.All.Select(CommandCatalog.FromWindowCommand).ToList();
+        _systemActions = SystemActionCatalog.All.Select(CommandCatalog.FromSystemAction).ToList();
     }
 
     public void InvalidateCustomization() => Rebuild();
@@ -94,43 +90,45 @@ public sealed class AppIndex
 
     private void Rebuild()
     {
-        _allUnfiltered = [.. _apps, .. _commands, .. _windowCommands, .. _systemActions, .. _winSettings];
-        _all = RebuildVisibleList();
+        RebuildCore();
         Changed?.Invoke();
+    }
+
+    private void RebuildCore()
+    {
+        var byId = new Dictionary<string, AppEntry>(_apps.Count + _commands.Count + _windowCommands.Count + _systemActions.Count + _winSettings.Count, StringComparer.OrdinalIgnoreCase);
+        void Index(IReadOnlyList<AppEntry> entries)
+        {
+            foreach (var e in entries) byId.TryAdd(e.Id, e);
+        }
+        Index(_apps);
+        Index(_commands);
+        Index(_windowCommands);
+        Index(_systemActions);
+        Index(_winSettings);
+        _byId = byId;
+        _all = RebuildVisibleList();
     }
 
     private List<AppEntry> RebuildVisibleList()
     {
         var list = new List<AppEntry>(_apps.Count + _commands.Count + _windowCommands.Count + _systemActions.Count + _winSettings.Count);
-        foreach (var e in _apps)
+        void AddVisible(IReadOnlyList<AppEntry> entries)
         {
-            if (!_customization.IsHidden(e.PreferenceKey)) list.Add(e);
+            foreach (var e in entries)
+            {
+                if (!_customization.IsHidden(e.PreferenceKey)) list.Add(e);
+            }
         }
+
+        AddVisible(_apps);
         foreach (var e in _commands)
         {
             if (!_customization.IsHidden(e.PreferenceKey) && IsCommandEnabled(e.Command)) list.Add(e);
         }
-        if (_settings.WindowManagement.Enabled && _settings.WindowManagement.ShowInLauncher)
-        {
-            foreach (var e in _windowCommands)
-            {
-                if (!_customization.IsHidden(e.PreferenceKey)) list.Add(e);
-            }
-        }
-        if (_settings.SystemActions.Enabled && _settings.SystemActions.ShowInLauncher && _settings.ShowSystemActions)
-        {
-            foreach (var e in _systemActions)
-            {
-                if (!_customization.IsHidden(e.PreferenceKey)) list.Add(e);
-            }
-        }
-        if (_settings.ShowWindowsSettings)
-        {
-            foreach (var e in _winSettings)
-            {
-                if (!_customization.IsHidden(e.PreferenceKey)) list.Add(e);
-            }
-        }
+        if (_settings.WindowManagement.Enabled && _settings.WindowManagement.ShowInLauncher) AddVisible(_windowCommands);
+        if (_settings.SystemActions.Enabled && _settings.SystemActions.ShowInLauncher && _settings.ShowSystemActions) AddVisible(_systemActions);
+        if (_settings.ShowWindowsSettings) AddVisible(_winSettings);
         return list;
     }
 
@@ -157,8 +155,7 @@ public sealed class AppIndex
         _ => true,
     };
 
-    public AppEntry? Find(string id) =>
-        _allUnfiltered.FirstOrDefault(e => string.Equals(e.Id, id, StringComparison.OrdinalIgnoreCase));
+    public AppEntry? Find(string id) => _byId.GetValueOrDefault(id);
 
     public LauncherResults Results(string rawQuery)
     {
@@ -183,12 +180,13 @@ public sealed class AppIndex
             }
 
             var matches = LauncherOrder.Ranked(_all, query, _settings.SearchSensitivity, ResultLimit, ProfileFor, Signals);
-            return new LauncherResults([], [], matches, []);
+            return new LauncherResults([], matches, []);
         }
 
-        var favoriteEntries = _favorites.Keys.Select(Find).OfType<AppEntry>()
-            .Where(e => !customSnap.IsHidden(e.PreferenceKey)).ToList();
-        var favoriteIds = favoriteEntries.Select(e => e.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var favoriteIds = _favorites.Keys.Select(Find).OfType<AppEntry>()
+            .Where(e => !customSnap.IsHidden(e.PreferenceKey))
+            .Select(e => e.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var candidates = _all.Where(e =>
             !favoriteIds.Contains(e.Id)
             && e.Command != CommandId.Quit
@@ -203,6 +201,6 @@ public sealed class AppIndex
         if (apps.Count > 0) sections.Add((L.Applications, apps));
         var commands = LauncherOrder.ByUsage(_commands.Where(e => !shown.Contains(e.Id) && !customSnap.IsHidden(e.PreferenceKey) && IsCommandEnabled(e.Command)).ToList(), Signals);
         if (commands.Count > 0) sections.Add((L.Commands, commands));
-        return new LauncherResults(favoriteEntries, suggestions, [], sections);
+        return new LauncherResults(suggestions, [], sections);
     }
 }

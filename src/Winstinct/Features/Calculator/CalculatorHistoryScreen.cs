@@ -1,8 +1,8 @@
-using System.Globalization;
 using Winstinct.Core.Calculator;
 using Winstinct.Launcher;
 using Winstinct.Palette;
 using Winstinct.Services;
+using Winstinct.UI;
 using Windows.System;
 
 namespace Winstinct.Features.Calculator;
@@ -14,7 +14,6 @@ namespace Winstinct.Features.Calculator;
 public sealed class CalculatorHistoryScreen(AppCore core, IPaletteHost host) : IPaletteScreen
 {
     public string Placeholder => L.SearchCalculatorHistoryPlaceholder;
-    public bool IsRoot { get; init; }
     public string? EmptyMessage => L.NoResults;
     public IReadOnlyList<Row> Rows { get; private set; } = [];
     public event Action? RowsChanged { add { } remove { } }
@@ -66,7 +65,7 @@ public sealed class CalculatorHistoryScreen(AppCore core, IPaletteHost host) : I
                 () =>
                 {
                     core.CalculatorHistory.TogglePin(entry.Id);
-                    Refresh();
+                    host.Rerender();
                 })
             {
                 Shortcut = new Chord(VirtualKey.P, Control: true, Shift: true),
@@ -78,7 +77,7 @@ public sealed class CalculatorHistoryScreen(AppCore core, IPaletteHost host) : I
                 () =>
                 {
                     core.CalculatorHistory.Delete(entry.Id);
-                    Refresh();
+                    host.Rerender();
                 })
             {
                 Shortcut = new Chord(VirtualKey.Delete, Control: true),
@@ -91,7 +90,7 @@ public sealed class CalculatorHistoryScreen(AppCore core, IPaletteHost host) : I
                 () =>
                 {
                     core.CalculatorHistory.ClearUnpinned();
-                    Refresh();
+                    host.Rerender();
                     host.ShowNotice(L.T("Cleared unpinned history", "已清空未固定历史"));
                 })
             {
@@ -110,23 +109,12 @@ public sealed class CalculatorHistoryScreen(AppCore core, IPaletteHost host) : I
         host.FocusSearchInput();
     }
 
-    private void Refresh()
-    {
-        host.Rerender();
-    }
-
-    private void CopyTextWithNotice(string textToCopy, string displayLabel)
-    {
-        try
+    private void CopyTextWithNotice(string textToCopy, string displayLabel) =>
+        host.Guard(() =>
         {
             FileEffects.CopyText(textToCopy);
             host.ShowNotice(L.Copied + ": " + displayLabel);
-        }
-        catch (Exception ex)
-        {
-            host.ShowNotice(ex.Message, isError: true);
-        }
-    }
+        });
 
     private List<Row> BuildRows(string query)
     {
@@ -176,7 +164,7 @@ public sealed class CalculatorHistoryScreen(AppCore core, IPaletteHost host) : I
         var (glyph, tint) = IconForKind(entry.Kind);
         uint? swatchArgb = entry.Kind == CalculatorResultKind.Color ? TryParseColorArgb(entry) : null;
         var kindLabel = CalculatorBannerView.FormatKindLabel(entry.Kind);
-        var relative = FormatRelativeTime(entry.Timestamp);
+        var relative = PreviewUi.FormatRelativeTime(entry.Timestamp);
 
         return new CustomRow(
             Id: "calc:" + entry.Id,
@@ -201,47 +189,14 @@ public sealed class CalculatorHistoryScreen(AppCore core, IPaletteHost host) : I
     private static uint? TryParseColorArgb(CalculatorHistoryEntry entry)
     {
         var ctx = CalculatorContext.Utc(DateTimeOffset.UtcNow);
+        uint? EvalColor(string text) =>
+            CalculatorEngine.Evaluate(text, ctx) is { Kind: CalculatorResultKind.Color, Color: { } color }
+                ? color.Argb
+                : null;
 
-        if (CalculatorEngine.Evaluate(entry.Expression, ctx) is { Kind: CalculatorResultKind.Color, Color: { } fromExpr })
-        {
-            return fromExpr.Argb;
-        }
-
-        if (CalculatorEngine.Evaluate(entry.EffectiveCopyText, ctx) is { Kind: CalculatorResultKind.Color, Color: { } fromCopy })
-        {
-            return fromCopy.Argb;
-        }
-
-        // Fallback for multi-format answer strings such as "#3B82F6 · rgb(59, 130, 246) · hsl(...)".
-        var firstPart = entry.FormattedAnswer.Split('·', 2, StringSplitOptions.TrimEntries)[0];
-        if (CalculatorEngine.Evaluate(firstPart, ctx) is { Kind: CalculatorResultKind.Color, Color: { } fromAnswer })
-        {
-            return fromAnswer.Argb;
-        }
-
-        return null;
-    }
-
-    private static string FormatRelativeTime(DateTimeOffset timestamp)
-    {
-        var elapsed = DateTimeOffset.UtcNow - timestamp.ToUniversalTime();
-        if (elapsed.TotalSeconds < 60) return L.T("Just now", "刚刚");
-        if (elapsed.TotalMinutes < 60)
-        {
-            var mins = (int)elapsed.TotalMinutes;
-            return L.T($"{mins}m ago", $"{mins} 分钟前");
-        }
-        if (elapsed.TotalHours < 24)
-        {
-            var hours = (int)elapsed.TotalHours;
-            return L.T($"{hours}h ago", $"{hours} 小时前");
-        }
-        if (elapsed.TotalDays < 7)
-        {
-            var days = (int)elapsed.TotalDays;
-            return L.T($"{days}d ago", $"{days} 天前");
-        }
-
-        return timestamp.ToLocalTime().ToString("MMM d", CultureInfo.CurrentCulture);
+        // Fallback to first segment for multi-format answers like "#3B82F6 · rgb(59, 130, 246) · hsl(...)".
+        return EvalColor(entry.Expression)
+            ?? EvalColor(entry.EffectiveCopyText)
+            ?? EvalColor(entry.FormattedAnswer.Split('·', 2, StringSplitOptions.TrimEntries)[0]);
     }
 }

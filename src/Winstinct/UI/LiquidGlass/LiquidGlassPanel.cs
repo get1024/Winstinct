@@ -116,11 +116,7 @@ public sealed class LiquidGlassPanel : Control
             var h = panelSize.Height;
             var r = Math.Min(radius, Math.Min(w, h) * 0.5f);
 
-            // 1. Clean silhouette with zero downward shadow slab (the SkSL Fresnel rim frames the glass
-            // cleanly over any wallpaper without casting a clipped shadow band inside the transparent gutter).
-            using var squirclePath = BuildSquirclePath(w, h, r);
-
-            // 2. Real SkSL optical Liquid Glass (G2 squircle SDF + Snell rim refraction + chromatic dispersion + Fresnel rim).
+            // Real SkSL optical Liquid Glass (G2 squircle SDF + Snell rim refraction + chromatic dispersion + Fresnel rim).
             var snap = Volatile.Read(ref _snapshot);
             var effect = LiquidGlassShaders.Backdrop;
             if (effect is not null && snap is not null)
@@ -156,6 +152,7 @@ public sealed class LiquidGlassPanel : Control
             }
 
             // Graceful fallback when backdrop image hasn't populated yet.
+            using var squirclePath = BuildSquirclePath(w, h, r);
             using var fallbackFill = new SKPaint
             {
                 IsAntialias = true,

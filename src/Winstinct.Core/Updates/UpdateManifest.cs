@@ -35,6 +35,12 @@ public static class GitHubReleaseParser
 {
     public const string ChecksumsFileName = "SHA256SUMS.txt";
 
+    private static readonly JsonDocumentOptions ParseOptions = new()
+    {
+        CommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+    };
+
     /// <summary>Parses a GitHub release JSON payload for <paramref name="architectureRid"/> (e.g. <c>win-x64</c>, <c>win-arm64</c>).</summary>
     public static UpdateReleaseManifest Parse(string releaseJson, string architectureRid)
     {
@@ -70,11 +76,7 @@ public static class GitHubReleaseParser
         JsonDocument doc;
         try
         {
-            doc = JsonDocument.Parse(releaseJson, new JsonDocumentOptions
-            {
-                CommentHandling = JsonCommentHandling.Skip,
-                AllowTrailingCommas = true,
-            });
+            doc = JsonDocument.Parse(releaseJson, ParseOptions);
         }
         catch (JsonException ex)
         {
@@ -264,15 +266,7 @@ public static class Sha256SumsParser
             if (line.Length == 0 || line.StartsWith('#')) continue;
 
             // Standard GNU sha256sum format: "<64-hex>  <filename>" or "<64-hex> *<filename>" or "<64-hex>\t<filename>".
-            var splitIdx = -1;
-            for (var i = 0; i < line.Length; i++)
-            {
-                if (line[i] is ' ' or '\t')
-                {
-                    splitIdx = i;
-                    break;
-                }
-            }
+            var splitIdx = line.IndexOfAny([' ', '\t']);
             if (splitIdx != Sha256HexLength) continue;
 
             var hashPart = line[..Sha256HexLength];
@@ -332,7 +326,7 @@ public static class Sha256SumsParser
         if (value.Length != Sha256HexLength) return false;
         foreach (var c in value)
         {
-            if (!Uri.IsHexDigit(c)) return false;
+            if (!char.IsAsciiHexDigit(c)) return false;
         }
         return true;
     }

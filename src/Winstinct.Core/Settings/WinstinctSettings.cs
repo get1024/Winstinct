@@ -133,13 +133,7 @@ public sealed class SnippetsSettings
     public string? FolderPath { get; set; }
     public SnippetDefaultAction DefaultAction { get; set; } = SnippetDefaultAction.Paste;
 
-    public SnippetsSettings Clone() => new()
-    {
-        Enabled = Enabled,
-        AutoExpandEnabled = AutoExpandEnabled,
-        FolderPath = FolderPath,
-        DefaultAction = DefaultAction,
-    };
+    public SnippetsSettings Clone() => (SnippetsSettings)MemberwiseClone();
 }
 
 public sealed class QuicklinksSettings
@@ -149,13 +143,7 @@ public sealed class QuicklinksSettings
     public bool OpenInNewWindow { get; set; }
     public bool PassSelectedTextAsArgument { get; set; }
 
-    public QuicklinksSettings Clone() => new()
-    {
-        Enabled = Enabled,
-        ConfirmDelete = ConfirmDelete,
-        OpenInNewWindow = OpenInNewWindow,
-        PassSelectedTextAsArgument = PassSelectedTextAsArgument,
-    };
+    public QuicklinksSettings Clone() => (QuicklinksSettings)MemberwiseClone();
 }
 
 public sealed class CalculatorSettings
@@ -164,12 +152,7 @@ public sealed class CalculatorSettings
     public CalculatorNumberFormat NumberFormat { get; set; } = CalculatorNumberFormat.Grouped;
     public bool CurrencyEnabled { get; set; } = true;
 
-    public CalculatorSettings Clone() => new()
-    {
-        Enabled = Enabled,
-        NumberFormat = NumberFormat,
-        CurrencyEnabled = CurrencyEnabled,
-    };
+    public CalculatorSettings Clone() => (CalculatorSettings)MemberwiseClone();
 }
 
 public sealed class EmojiSettings
@@ -181,12 +164,7 @@ public sealed class EmojiSettings
     public EmojiSkinTone SkinTone { get; set; } = EmojiSkinTone.Default;
     public int GridColumns { get; set; } = 8;
 
-    public EmojiSettings Clone() => new()
-    {
-        Enabled = Enabled,
-        SkinTone = SkinTone,
-        GridColumns = GridColumns,
-    };
+    public EmojiSettings Clone() => (EmojiSettings)MemberwiseClone();
 }
 
 public sealed class FileSearchSettings
@@ -213,16 +191,7 @@ public sealed class WindowManagementSettings
     public bool KeepAspectRatio { get; set; }
     public string ActivePreset { get; set; } = string.Empty;
 
-    public WindowManagementSettings Clone() => new()
-    {
-        Enabled = Enabled,
-        ShowInLauncher = ShowInLauncher,
-        GapPx = GapPx,
-        Cycling = Cycling,
-        WrapDisplays = WrapDisplays,
-        KeepAspectRatio = KeepAspectRatio,
-        ActivePreset = ActivePreset,
-    };
+    public WindowManagementSettings Clone() => (WindowManagementSettings)MemberwiseClone();
 }
 
 public sealed class SystemActionsSettings
@@ -232,13 +201,7 @@ public sealed class SystemActionsSettings
     public bool ShowHud { get; set; } = true;
     public bool ConfirmDestructive { get; set; } = true;
 
-    public SystemActionsSettings Clone() => new()
-    {
-        Enabled = Enabled,
-        ShowInLauncher = ShowInLauncher,
-        ShowHud = ShowHud,
-        ConfirmDestructive = ConfirmDestructive,
-    };
+    public SystemActionsSettings Clone() => (SystemActionsSettings)MemberwiseClone();
 }
 
 public sealed class NotesSettings
@@ -249,14 +212,7 @@ public sealed class NotesSettings
     public bool AlwaysOnTop { get; set; } = true;
     public string? FolderPath { get; set; }
 
-    public NotesSettings Clone() => new()
-    {
-        Enabled = Enabled,
-        RenderMarkdown = RenderMarkdown,
-        ShowFormattingBar = ShowFormattingBar,
-        AlwaysOnTop = AlwaysOnTop,
-        FolderPath = FolderPath,
-    };
+    public NotesSettings Clone() => (NotesSettings)MemberwiseClone();
 }
 
 public sealed class DictionarySettings
@@ -265,12 +221,7 @@ public sealed class DictionarySettings
     public bool ShowFallback { get; set; } = true;
     public DictionaryScope DefaultScope { get; set; } = DictionaryScope.All;
 
-    public DictionarySettings Clone() => new()
-    {
-        Enabled = Enabled,
-        ShowFallback = ShowFallback,
-        DefaultScope = DefaultScope,
-    };
+    public DictionarySettings Clone() => (DictionarySettings)MemberwiseClone();
 }
 
 public sealed class CustomCommandsSettings
@@ -280,13 +231,7 @@ public sealed class CustomCommandsSettings
     public bool ShowShellFallback { get; set; } = true;
     public string? AutomationsFolderPath { get; set; }
 
-    public CustomCommandsSettings Clone() => new()
-    {
-        Enabled = Enabled,
-        ShowInLauncher = ShowInLauncher,
-        ShowShellFallback = ShowShellFallback,
-        AutomationsFolderPath = AutomationsFolderPath,
-    };
+    public CustomCommandsSettings Clone() => (CustomCommandsSettings)MemberwiseClone();
 }
 
 public sealed class MenuSearchSettings
@@ -342,17 +287,7 @@ public sealed class CalendarSettings
     public bool KnownServicesOnly { get; set; } = true;
     public bool PreMeetingCameraPreview { get; set; }
 
-    public CalendarSettings Clone() => new()
-    {
-        Enabled = Enabled,
-        ShowInLauncher = ShowInLauncher,
-        Span = Span,
-        JoinWindowMinutes = JoinWindowMinutes,
-        AutoJoinEnabled = AutoJoinEnabled,
-        AutoJoinConfirm = AutoJoinConfirm,
-        KnownServicesOnly = KnownServicesOnly,
-        PreMeetingCameraPreview = PreMeetingCameraPreview,
-    };
+    public CalendarSettings Clone() => (CalendarSettings)MemberwiseClone();
 }
 
 public sealed class WidgetsSettings
@@ -390,17 +325,7 @@ public sealed class DictationSettings
     public bool AdaptCapitalization { get; set; } = true;
     public bool PlaySounds { get; set; } = true;
 
-    public DictationSettings Clone() => new()
-    {
-        Enabled = Enabled,
-        TriggerMode = TriggerMode,
-        ModelId = ModelId,
-        Language = Language,
-        Destination = Destination,
-        DuckAudio = DuckAudio,
-        AdaptCapitalization = AdaptCapitalization,
-        PlaySounds = PlaySounds,
-    };
+    public DictationSettings Clone() => (DictationSettings)MemberwiseClone();
 }
 
 public sealed class ExtensionsSettings
@@ -408,11 +333,7 @@ public sealed class ExtensionsSettings
     public bool Enabled { get; set; } = true;
     public string? DevModeFolder { get; set; }
 
-    public ExtensionsSettings Clone() => new()
-    {
-        Enabled = Enabled,
-        DevModeFolder = DevModeFolder,
-    };
+    public ExtensionsSettings Clone() => (ExtensionsSettings)MemberwiseClone();
 }
 
 public sealed class CloudSyncSettings
@@ -425,16 +346,7 @@ public sealed class CloudSyncSettings
     public SyncCategory Categories { get; set; } = SyncCategory.DefaultSafe;
     public int AutoSyncIntervalMinutes { get; set; } = 15;
 
-    public CloudSyncSettings Clone() => new()
-    {
-        Enabled = Enabled,
-        Transport = Transport,
-        SyncFolderPath = SyncFolderPath,
-        WebDavUrl = WebDavUrl,
-        WebDavUsername = WebDavUsername,
-        Categories = Categories,
-        AutoSyncIntervalMinutes = AutoSyncIntervalMinutes,
-    };
+    public CloudSyncSettings Clone() => (CloudSyncSettings)MemberwiseClone();
 }
 
 /// <summary>
@@ -509,28 +421,13 @@ public sealed class WinstinctSettings
     /// <summary>Clamps numeric ranges, trims strings, and enforces collection bounds cleanly.</summary>
     public WinstinctSettings Normalize()
     {
-        Hotkey = string.IsNullOrWhiteSpace(Hotkey) ? "Alt+Space" : Hotkey.Trim();
+        Hotkey = TrimOrDefault(Hotkey, "Alt+Space");
         Language = NormalizeLanguage(Language);
         PopToRootSeconds = Math.Clamp(PopToRootSeconds, 0, 86_400);
 
-        CompactBarCommands = CompactBarCommands
-            .Where(s => !string.IsNullOrWhiteSpace(s))
-            .Select(s => s.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Take(MaxCompactBarCommands)
-            .ToList();
-
-        FallbackCommandIds = FallbackCommandIds
-            .Where(s => !string.IsNullOrWhiteSpace(s))
-            .Select(s => s.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        AppSearchScopes = AppSearchScopes
-            .Where(s => !string.IsNullOrWhiteSpace(s))
-            .Select(s => s.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        CompactBarCommands = NormalizeStringList(CompactBarCommands, MaxCompactBarCommands);
+        FallbackCommandIds = NormalizeStringList(FallbackCommandIds);
+        AppSearchScopes = NormalizeStringList(AppSearchScopes);
 
         var cleanHotkeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (k, v) in CommandHotkeys)
@@ -543,14 +440,10 @@ public sealed class WinstinctSettings
         CommandHotkeys = cleanHotkeys;
 
         Clipboard ??= new ClipboardSettings();
-        Clipboard.ExcludedApps = Clipboard.ExcludedApps
-            .Where(s => !string.IsNullOrWhiteSpace(s))
-            .Select(s => s.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        Clipboard.ExcludedApps = NormalizeStringList(Clipboard.ExcludedApps);
 
         Snippets ??= new SnippetsSettings();
-        Snippets.FolderPath = string.IsNullOrWhiteSpace(Snippets.FolderPath) ? null : Snippets.FolderPath.Trim();
+        Snippets.FolderPath = TrimOrNull(Snippets.FolderPath);
 
         Quicklinks ??= new QuicklinksSettings();
         Calculator ??= new CalculatorSettings();
@@ -559,11 +452,7 @@ public sealed class WinstinctSettings
         Emoji.GridColumns = Math.Clamp(Emoji.GridColumns, EmojiSettings.MinGridColumns, EmojiSettings.MaxGridColumns);
 
         FileSearch ??= new FileSearchSettings();
-        FileSearch.IgnorePatterns = FileSearch.IgnorePatterns
-            .Where(s => !string.IsNullOrWhiteSpace(s))
-            .Select(s => s.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        FileSearch.IgnorePatterns = NormalizeStringList(FileSearch.IgnorePatterns);
 
         WindowManagement ??= new WindowManagementSettings();
         WindowManagement.GapPx = Math.Clamp(WindowManagement.GapPx, 0, 64);
@@ -572,26 +461,20 @@ public sealed class WinstinctSettings
         SystemActions ??= new SystemActionsSettings();
 
         Notes ??= new NotesSettings();
-        Notes.FolderPath = string.IsNullOrWhiteSpace(Notes.FolderPath) ? null : Notes.FolderPath.Trim();
+        Notes.FolderPath = TrimOrNull(Notes.FolderPath);
 
         Dictionary ??= new DictionarySettings();
 
         CustomCommands ??= new CustomCommandsSettings();
-        CustomCommands.AutomationsFolderPath = string.IsNullOrWhiteSpace(CustomCommands.AutomationsFolderPath)
-            ? null
-            : CustomCommands.AutomationsFolderPath.Trim();
+        CustomCommands.AutomationsFolderPath = TrimOrNull(CustomCommands.AutomationsFolderPath);
 
         MenuSearch ??= new MenuSearchSettings();
-        MenuSearch.ExcludedApps = MenuSearch.ExcludedApps
-            .Where(s => !string.IsNullOrWhiteSpace(s))
-            .Select(s => s.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        MenuSearch.ExcludedApps = NormalizeStringList(MenuSearch.ExcludedApps);
 
         AI ??= new AISettings();
-        AI.DefaultProviderId = string.IsNullOrWhiteSpace(AI.DefaultProviderId) ? "openai" : AI.DefaultProviderId.Trim();
-        AI.DefaultModel = string.IsNullOrWhiteSpace(AI.DefaultModel) ? "gpt-4o-mini" : AI.DefaultModel.Trim();
-        AI.TranslateTargetLanguage = string.IsNullOrWhiteSpace(AI.TranslateTargetLanguage) ? "English" : AI.TranslateTargetLanguage.Trim();
+        AI.DefaultProviderId = TrimOrDefault(AI.DefaultProviderId, "openai");
+        AI.DefaultModel = TrimOrDefault(AI.DefaultModel, "gpt-4o-mini");
+        AI.TranslateTargetLanguage = TrimOrDefault(AI.TranslateTargetLanguage, "English");
         AI.MonthlyTokenAlertThreshold = Math.Clamp(AI.MonthlyTokenAlertThreshold, 10_000, 100_000_000);
         if (AI.Providers is null || AI.Providers.Count == 0) AI.Providers = [.. AIProviderConfig.BuiltInDefaults()];
         AI.McpServers ??= [];
@@ -600,28 +483,23 @@ public sealed class WinstinctSettings
         Calendar.JoinWindowMinutes = Math.Clamp(Calendar.JoinWindowMinutes, 1, 30);
 
         Widgets ??= new WidgetsSettings();
-        Widgets.WeatherCity = string.IsNullOrWhiteSpace(Widgets.WeatherCity) ? "Shanghai" : Widgets.WeatherCity.Trim();
+        Widgets.WeatherCity = TrimOrDefault(Widgets.WeatherCity, "Shanghai");
         Widgets.WeatherLatitude = Math.Clamp(Widgets.WeatherLatitude, -90.0, 90.0);
         Widgets.WeatherLongitude = Math.Clamp(Widgets.WeatherLongitude, -180.0, 180.0);
         Widgets.FlightNumber = (Widgets.FlightNumber ?? string.Empty).Trim().ToUpperInvariant();
-        Widgets.WorldClockZones = (Widgets.WorldClockZones ?? [])
-            .Where(s => !string.IsNullOrWhiteSpace(s))
-            .Select(s => s.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Take(12)
-            .ToList();
+        Widgets.WorldClockZones = NormalizeStringList(Widgets.WorldClockZones, maxCount: 12);
 
         Dictation ??= new DictationSettings();
-        Dictation.ModelId = string.IsNullOrWhiteSpace(Dictation.ModelId) ? "windows-speech" : Dictation.ModelId.Trim();
-        Dictation.Language = string.IsNullOrWhiteSpace(Dictation.Language) ? "auto" : Dictation.Language.Trim();
+        Dictation.ModelId = TrimOrDefault(Dictation.ModelId, "windows-speech");
+        Dictation.Language = TrimOrDefault(Dictation.Language, "auto");
 
         Extensions ??= new ExtensionsSettings();
-        Extensions.DevModeFolder = string.IsNullOrWhiteSpace(Extensions.DevModeFolder) ? null : Extensions.DevModeFolder.Trim();
+        Extensions.DevModeFolder = TrimOrNull(Extensions.DevModeFolder);
 
         CloudSync ??= new CloudSyncSettings();
-        CloudSync.SyncFolderPath = string.IsNullOrWhiteSpace(CloudSync.SyncFolderPath) ? null : CloudSync.SyncFolderPath.Trim();
-        CloudSync.WebDavUrl = string.IsNullOrWhiteSpace(CloudSync.WebDavUrl) ? null : CloudSync.WebDavUrl.Trim();
-        CloudSync.WebDavUsername = string.IsNullOrWhiteSpace(CloudSync.WebDavUsername) ? null : CloudSync.WebDavUsername.Trim();
+        CloudSync.SyncFolderPath = TrimOrNull(CloudSync.SyncFolderPath);
+        CloudSync.WebDavUrl = TrimOrNull(CloudSync.WebDavUrl);
+        CloudSync.WebDavUsername = TrimOrNull(CloudSync.WebDavUsername);
         CloudSync.AutoSyncIntervalMinutes = Math.Clamp(CloudSync.AutoSyncIntervalMinutes, 1, 1440);
 
         return this;
@@ -677,6 +555,22 @@ public sealed class WinstinctSettings
         Extensions = Extensions.Clone(),
         CloudSync = CloudSync.Clone(),
     };
+
+    private static List<string> NormalizeStringList(IEnumerable<string>? source, int? maxCount = null)
+    {
+        var query = (source ?? [])
+            .Where(static s => !string.IsNullOrWhiteSpace(s))
+            .Select(static s => s.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+        if (maxCount.HasValue) query = query.Take(maxCount.Value);
+        return query.ToList();
+    }
+
+    private static string? TrimOrNull(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string TrimOrDefault(string? value, string fallback) =>
+        string.IsNullOrWhiteSpace(value) ? fallback : value.Trim();
 
     private static string NormalizeLanguage(string? language)
     {

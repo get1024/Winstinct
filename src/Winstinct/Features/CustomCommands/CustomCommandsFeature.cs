@@ -1,6 +1,6 @@
-using System.Runtime.InteropServices;
 using Avalonia.Threading;
 using Winstinct.Core.CustomCommands;
+using Winstinct.Features.TextInjection;
 using Winstinct.Launcher;
 using Winstinct.Palette;
 using Winstinct.Services;
@@ -21,7 +21,23 @@ public static class CustomCommandsFeature
         ArgumentNullException.ThrowIfNull(core);
         core.RunCustomCommandById = (id, host) => RunById(core, id, host);
         core.RunShellCommandHandler = (commandText, host) => RunAdHocShell(core, commandText, host);
-        core.RegisterDisposable(new OutputWindowsCleanup());
+        core.RegisterDisposable(() =>
+        {
+            List<CommandOutputWindow> snapshot;
+            lock (WindowGate)
+            {
+                snapshot = [.. OpenWindows];
+                OpenWindows.Clear();
+            }
+
+            foreach (var win in snapshot)
+            {
+                if (win.IsOpen)
+                {
+                    Dispatcher.UIThread.Post(() => win.Close());
+                }
+            }
+        });
     }
 
     public static IPaletteScreen CreateSearchScreen(AppCore core, IPaletteHost host)
@@ -38,27 +54,13 @@ public static class CustomCommandsFeature
         return new CustomCommandEditorScreen(core, host, existing);
     }
 
-    public static IPaletteScreen CreateArgScreen(
-        AppCore core,
-        IPaletteHost host,
-        CustomCommandEntry entry,
-        IReadOnlyList<string?>? initialArgs = null)
-    {
-        ArgumentNullException.ThrowIfNull(core);
-        ArgumentNullException.ThrowIfNull(host);
-        ArgumentNullException.ThrowIfNull(entry);
-        return new CustomCommandArgScreen(core, host, entry, initialArgs);
-    }
-
     public static void RunById(AppCore core, string id, IPaletteHost? host = null, IReadOnlyList<string?>? suppliedArgs = null)
     {
         ArgumentNullException.ThrowIfNull(core);
         var entry = core.CustomCommands.Find(id) ?? core.CustomCommands.FindByAlias(id);
         if (entry is null)
         {
-            var msg = L.T($"Custom command \"{id}\" was not found.", $"未找到自定义命令“{id}”。");
-            if (host is not null) host.ShowNotice(msg, isError: true);
-            else core.ShowHud?.Invoke("\uE7BA", L.SearchCustomCommands, msg);
+            NotifyError(core, host, L.SearchCustomCommands, L.T($"Custom command \"{id}\" was not found.", $"未找到自定义命令“{id}”。"));
             return;
         }
 
@@ -130,8 +132,7 @@ public static class CustomCommandsFeature
         }
         catch (Exception ex)
         {
-            if (host is not null) host.ShowNotice(ex.Message, isError: true);
-            else core.ShowHud?.Invoke("\uE7BA", entry.Name, ex.Message);
+            NotifyError(core, host, entry.Name, ex.Message);
             return;
         }
 
@@ -231,13 +232,17 @@ public static class CustomCommandsFeature
         return false;
     }
 
+    private static void NotifyError(AppCore core, IPaletteHost? host, string hudTitle, string message)
+    {
+        if (host is not null) host.ShowNotice(message, isError: true);
+        else core.ShowHud?.Invoke("\uE7BA", hudTitle, message);
+    }
+
     internal static string ResolveGlyph(CustomCommandEntry entry)
     {
         if (!string.IsNullOrWhiteSpace(entry.IconGlyph)) return entry.IconGlyph;
         return entry.Shell switch
         {
-            CustomCommandShell.PowerShell => "\uE756",
-            CustomCommandShell.Cmd => "\uE756",
             CustomCommandShell.Wsl => "\uE977",
             CustomCommandShell.Executable => "\uE768",
             _ => "\uE756",
@@ -300,83 +305,4 @@ public static class CustomCommandsFeature
         CustomCommandOutputMode.Silent => L.T("Silent", "静默执行"),
         _ => mode.ToString(),
     };
-
-    /// <summary>Reads plain Unicode text from the Windows clipboard synchronously without blocking STA WinRT.</summary>
-    internal static string? TryReadClipboardText()
-    {
-        const uint cfUnicodeText = 13;
-        if (!IsClipboardFormatAvailable(cfUnicodeText)) return null;
-
-        for (var attempt = 0; attempt < 3; attempt++)
-        {
-            if (OpenClipboard(IntPtr.Zero))
-            {
-                try
-                {
-                    var handle = GetClipboardData(cfUnicodeText);
-                    if (handle == IntPtr.Zero) return null;
-                    var ptr = GlobalLock(handle);
-                    if (ptr == IntPtr.Zero) return null;
-                    try
-                    {
-                        return Marshal.PtrToStringUni(ptr);
-                    }
-                    finally
-                    {
-                        GlobalUnlock(handle);
-                    }
-                }
-                finally
-                {
-                    CloseClipboard();
-                }
-            }
-            Thread.Sleep(15);
-        }
-
-        return null;
-    }
-
-    private sealed class OutputWindowsCleanup : IDisposable
-    {
-        public void Dispose()
-        {
-            List<CommandOutputWindow> snapshot;
-            lock (WindowGate)
-            {
-                snapshot = [.. OpenWindows];
-                OpenWindows.Clear();
-            }
-
-            foreach (var win in snapshot)
-            {
-                if (win.IsOpen)
-                {
-                    Dispatcher.UIThread.Post(() => win.Close());
-                }
-            }
-        }
-    }
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool IsClipboardFormatAvailable(uint format);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool OpenClipboard(IntPtr hWndNewOwner);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CloseClipboard();
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr GetClipboardData(uint uFormat);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr GlobalLock(IntPtr hMem);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GlobalUnlock(IntPtr hMem);
 }

@@ -51,10 +51,6 @@ public static class DeepLinkConsentPolicy
         _ => DeepLinkRiskLevel.RequiresConsent,
     };
 
-    /// <summary>True when <paramref name="request"/> is classified as <see cref="DeepLinkRiskLevel.SafeNavigation"/>.</summary>
-    public static bool IsSafeNavigation(DeepLinkRequest request) =>
-        Classify(request) == DeepLinkRiskLevel.SafeNavigation;
-
     /// <summary>
     /// Returns true when Winstinct must prompt the user for confirmation before executing <paramref name="request"/>.
     /// Safe navigation links always return false; risky links return false only if already granted in <paramref name="store"/>.

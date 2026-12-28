@@ -123,7 +123,7 @@
                             CornerRadius="10"
                             Classes="palette-bar"
                             IsVisible="False">
-                            <TextBlock Text="×" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <TextBlock x:Name="SidebarSearchClearGlyph" Text="×" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Button>
                     </Grid>
                 </Border>
@@ -153,18 +153,19 @@
             <Grid x:Name="HeaderBar" Grid.Row="1" Margin="24,0,24,14" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Background="Transparent">
                 <ContentControl x:Name="HeaderIconHost" VerticalAlignment="Center" />
                 <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                    <TextBlock x:Name="HeaderTitle" FontSize="20" FontWeight="SemiBold" />
+                    <TextBlock x:Name="HeaderTitle" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                     <TextBlock x:Name="HeaderSubtitle" FontSize="12.5" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <Border
                     x:Name="ToastBanner"
                     Grid.Column="2"
+                    MaxWidth="320"
                     CornerRadius="10"
                     Padding="10,5"
                     BorderThickness="1"
                     VerticalAlignment="Center"
                     IsVisible="False">
-                    <TextBlock x:Name="ToastText" FontSize="12" FontWeight="Medium" />
+                    <TextBlock x:Name="ToastText" FontSize="12" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
                 </Border>
             </Grid>
 

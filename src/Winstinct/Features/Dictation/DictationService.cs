@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using Avalonia.Threading;
 using Winstinct.Core.Dictation;
 using Winstinct.Core.Settings;
-using Winstinct.Core.SystemActions;
+using Winstinct.Features.SystemActions;
 using Winstinct.Features.TextInjection;
 using Winstinct.Native;
 using Winstinct.Services;
@@ -66,7 +66,8 @@ public sealed partial class DictationService : IDisposable
 
     public DictationService(AppCore core)
     {
-        _core = core ?? throw new ArgumentNullException(nameof(core));
+        ArgumentNullException.ThrowIfNull(core);
+        _core = core;
     }
 
     /// <summary>
@@ -80,7 +81,7 @@ public sealed partial class DictationService : IDisposable
             return false;
         }
 
-        var restored = MasterAudioController.TrySetMasterVolumeAndMute(level, wasMuted);
+        var restored = CoreAudioInterop.TrySetMasterVolumeAndMute(level, wasMuted);
         _core.DictationVolume.Clear();
         Log.Write($"dictation startup audio recovery: level={level:P0} muted={wasMuted} ok={restored}");
         return restored;
@@ -98,11 +99,11 @@ public sealed partial class DictationService : IDisposable
 
         if (current == SessionState.Idle)
         {
-            _ = RunSafelyAsync(() => StartAsync());
+            _ = RunSafelyAsync(StartAsync);
         }
         else if (current == SessionState.Recording)
         {
-            _ = RunSafelyAsync(() => StopAndCommitAsync());
+            _ = RunSafelyAsync(StopAndCommitAsync);
         }
     }
 
@@ -123,17 +124,7 @@ public sealed partial class DictationService : IDisposable
         var settings = _core.Settings.Dictation.Clone();
         var ct = cts.Token;
 
-        lock (_transcriptGate)
-        {
-            _mergedTranscript = string.Empty;
-            _latestPartial = null;
-        }
-
-        lock (_chunkerGate)
-        {
-            _silenceSplit.Reset();
-            _completedSpeechChunks = 0;
-        }
+        ResetTranscriptAndChunker();
 
         // Capture foreground window before showing HUD so Paste can target the active editor reliably.
         _targetHwnd = CaptureTargetWindowHandle();
@@ -150,7 +141,7 @@ public sealed partial class DictationService : IDisposable
             {
                 var micError = capture.LastError ?? L.T("Connect a microphone and try again.", "请连接麦克风后重试。");
                 capture.Dispose();
-                RestoreDuckedAudioIfNeeded(smooth: false);
+                RestoreDuckedAudioImmediately();
                 ResetToIdle();
                 _core.ShowHud?.Invoke("\uE720", L.T("Microphone Unavailable", "麦克风不可用"), micError);
                 return;
@@ -170,12 +161,9 @@ public sealed partial class DictationService : IDisposable
             var startResult = await speech.StartAsync(ct).ConfigureAwait(false);
             if (!startResult.Success)
             {
-                speech.PartialTranscript -= OnPartialTranscript;
-                speech.FinalSegment -= OnFinalSegment;
-                speech.SessionError -= OnSpeechError;
-                speech.Dispose();
+                UnsubscribeAndDisposeSpeech(speech);
                 capture.Dispose();
-                RestoreDuckedAudioIfNeeded(smooth: false);
+                RestoreDuckedAudioImmediately();
                 ResetToIdle();
 
                 var title = startResult.IsPrivacyDisabled
@@ -185,20 +173,28 @@ public sealed partial class DictationService : IDisposable
                 return;
             }
 
+            var aborted = false;
             lock (_stateGate)
             {
                 if (_disposed || ct.IsCancellationRequested)
                 {
-                    speech.Dispose();
-                    capture.Dispose();
-                    RestoreDuckedAudioIfNeeded(smooth: false);
                     ResetToIdleLocked();
-                    return;
+                    aborted = true;
                 }
+                else
+                {
+                    _capture = capture;
+                    _speech = speech;
+                    _state = SessionState.Recording;
+                }
+            }
 
-                _capture = capture;
-                _speech = speech;
-                _state = SessionState.Recording;
+            if (aborted)
+            {
+                UnsubscribeAndDisposeSpeech(speech);
+                capture.Dispose();
+                RestoreDuckedAudioImmediately();
+                return;
             }
 
             capture.SamplesAvailable += OnAudioSamples;
@@ -217,16 +213,12 @@ public sealed partial class DictationService : IDisposable
         }
         catch (OperationCanceledException)
         {
-            await CleanupSessionResourcesAsync(cancelSpeech: true).ConfigureAwait(false);
-            RestoreDuckedAudioIfNeeded(smooth: false);
-            ResetToIdle();
+            await AbortSessionAsync(hideHud: false).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             Log.Write($"dictation StartAsync error: {ex.Message}");
-            await CleanupSessionResourcesAsync(cancelSpeech: true).ConfigureAwait(false);
-            RestoreDuckedAudioIfNeeded(smooth: false);
-            ResetToIdle();
+            await AbortSessionAsync(hideHud: false).ConfigureAwait(false);
             _core.ShowHud?.Invoke("\uE720", L.T("Dictation Failed", "听写启动失败"), ex.Message);
         }
     }
@@ -282,8 +274,8 @@ public sealed partial class DictationService : IDisposable
                 precedingChar: null,
                 adaptCapitalization: settings.AdaptCapitalization);
 
-            HideHud();
-            await RestoreDuckedAudioAsync(smooth: true).ConfigureAwait(false);
+            _hud?.HideHud();
+            await RestoreDuckedAudioAsync().ConfigureAwait(false);
             ResetToIdle();
 
             if (settings.PlaySounds)
@@ -303,10 +295,7 @@ public sealed partial class DictationService : IDisposable
         catch (Exception ex)
         {
             Log.Write($"dictation StopAndCommitAsync error: {ex.Message}");
-            await CleanupSessionResourcesAsync(cancelSpeech: true).ConfigureAwait(false);
-            HideHud();
-            RestoreDuckedAudioIfNeeded(smooth: false);
-            ResetToIdle();
+            await AbortSessionAsync(hideHud: true).ConfigureAwait(false);
         }
     }
 
@@ -323,24 +312,13 @@ public sealed partial class DictationService : IDisposable
 
         try
         {
-            lock (_transcriptGate)
-            {
-                _mergedTranscript = string.Empty;
-                _latestPartial = null;
-            }
-
-            lock (_chunkerGate)
-            {
-                _silenceSplit.Reset();
-                _completedSpeechChunks = 0;
-            }
-
+            ResetTranscriptAndChunker();
             await CleanupSessionResourcesAsync(cancelSpeech: true).ConfigureAwait(false);
-            HideHud();
+            _hud?.HideHud();
         }
         finally
         {
-            RestoreDuckedAudioIfNeeded(smooth: false);
+            RestoreDuckedAudioImmediately();
             ResetToIdle();
         }
     }
@@ -388,7 +366,7 @@ public sealed partial class DictationService : IDisposable
         }
 
         // Always restore master volume synchronously on Dispose so audio is never left ducked.
-        RestoreDuckedAudioIfNeeded(smooth: false);
+        RestoreDuckedAudioImmediately();
 
         if (hud is not null)
         {
@@ -459,7 +437,7 @@ public sealed partial class DictationService : IDisposable
 
     private async Task TryDuckMasterAudioAsync(CancellationToken ct)
     {
-        if (!MasterAudioController.TryGetMasterVolume(out var currentLevel, out var wasMuted))
+        if (!CoreAudioInterop.TryGetMasterVolume(out var currentLevel, out var wasMuted))
         {
             return;
         }
@@ -479,107 +457,82 @@ public sealed partial class DictationService : IDisposable
             _savedWasMuted = wasMuted;
         }
 
+        await RampMasterVolumeAsync(currentLevel, DuckTargetLevel, ct).ConfigureAwait(false);
+    }
+
+    private async Task RestoreDuckedAudioAsync()
+    {
+        if (!TryConsumePendingRestore(out var targetLevel, out var wasMuted)) return;
+
+        try
+        {
+            if (!wasMuted && CoreAudioInterop.TryGetMasterVolume(out var currentLevel, out _))
+            {
+                await RampMasterVolumeAsync(currentLevel, targetLevel, CancellationToken.None).ConfigureAwait(false);
+            }
+            else
+            {
+                CoreAudioInterop.TrySetMasterVolumeAndMute(targetLevel, wasMuted);
+            }
+        }
+        finally
+        {
+            _core.DictationVolume.Clear();
+        }
+    }
+
+    private void RestoreDuckedAudioImmediately()
+    {
+        if (!TryConsumePendingRestore(out var targetLevel, out var wasMuted)) return;
+
+        try
+        {
+            CoreAudioInterop.TrySetMasterVolumeAndMute(targetLevel, wasMuted);
+        }
+        finally
+        {
+            _core.DictationVolume.Clear();
+        }
+    }
+
+    private bool TryConsumePendingRestore(out double targetLevel, out bool wasMuted)
+    {
+        bool shouldRestore;
+        lock (_stateGate)
+        {
+            shouldRestore = _audioDuckedInSession;
+            targetLevel = _savedVolumeLevel;
+            wasMuted = _savedWasMuted;
+            _audioDuckedInSession = false;
+        }
+
+        if (!shouldRestore && _core.DictationVolume.TryGetPendingRestore(out var ledgerLevel, out var ledgerMuted))
+        {
+            shouldRestore = true;
+            targetLevel = ledgerLevel;
+            wasMuted = ledgerMuted;
+        }
+
+        if (!shouldRestore)
+        {
+            _core.DictationVolume.Clear();
+        }
+
+        return shouldRestore;
+    }
+
+    private static async Task RampMasterVolumeAsync(double fromLevel, double toLevel, CancellationToken ct)
+    {
         for (var step = 1; step <= DuckRampSteps; step++)
         {
             if (ct.IsCancellationRequested) break;
             var t = step / (double)DuckRampSteps;
-            var target = currentLevel + (DuckTargetLevel - currentLevel) * t;
-            MasterAudioController.TrySetMasterVolumeAndMute(target, muted: false);
+            var level = fromLevel + (toLevel - fromLevel) * t;
+            CoreAudioInterop.TrySetMasterVolumeAndMute(level, muted: false);
             if (step < DuckRampSteps)
             {
                 await Task.Delay(DuckRampStepDelayMs, ct).ConfigureAwait(false);
             }
-        }
-    }
-
-    private async Task RestoreDuckedAudioAsync(bool smooth)
-    {
-        double targetLevel;
-        bool wasMuted;
-        bool shouldRestore;
-
-        lock (_stateGate)
-        {
-            shouldRestore = _audioDuckedInSession;
-            targetLevel = _savedVolumeLevel;
-            wasMuted = _savedWasMuted;
-            _audioDuckedInSession = false;
-        }
-
-        if (!shouldRestore && _core.DictationVolume.TryGetPendingRestore(out var ledgerLevel, out var ledgerMuted))
-        {
-            shouldRestore = true;
-            targetLevel = ledgerLevel;
-            wasMuted = ledgerMuted;
-        }
-
-        if (!shouldRestore)
-        {
-            _core.DictationVolume.Clear();
-            return;
-        }
-
-        try
-        {
-            if (smooth && !wasMuted && MasterAudioController.TryGetMasterVolume(out var currentLevel, out _))
-            {
-                for (var step = 1; step <= DuckRampSteps; step++)
-                {
-                    var t = step / (double)DuckRampSteps;
-                    var level = currentLevel + (targetLevel - currentLevel) * t;
-                    MasterAudioController.TrySetMasterVolumeAndMute(level, muted: false);
-                    if (step < DuckRampSteps)
-                    {
-                        await Task.Delay(DuckRampStepDelayMs).ConfigureAwait(false);
-                    }
-                }
-            }
-            else
-            {
-                MasterAudioController.TrySetMasterVolumeAndMute(targetLevel, wasMuted);
-            }
-        }
-        finally
-        {
-            _core.DictationVolume.Clear();
-        }
-    }
-
-    private void RestoreDuckedAudioIfNeeded(bool smooth)
-    {
-        _ = smooth;
-        double targetLevel;
-        bool wasMuted;
-        bool shouldRestore;
-
-        lock (_stateGate)
-        {
-            shouldRestore = _audioDuckedInSession;
-            targetLevel = _savedVolumeLevel;
-            wasMuted = _savedWasMuted;
-            _audioDuckedInSession = false;
-        }
-
-        if (!shouldRestore && _core.DictationVolume.TryGetPendingRestore(out var ledgerLevel, out var ledgerMuted))
-        {
-            shouldRestore = true;
-            targetLevel = ledgerLevel;
-            wasMuted = ledgerMuted;
-        }
-
-        if (!shouldRestore)
-        {
-            _core.DictationVolume.Clear();
-            return;
-        }
-
-        try
-        {
-            MasterAudioController.TrySetMasterVolumeAndMute(targetLevel, wasMuted);
-        }
-        finally
-        {
-            _core.DictationVolume.Clear();
         }
     }
 
@@ -654,8 +607,8 @@ public sealed partial class DictationService : IDisposable
         if (_hud is null)
         {
             var hud = new DictationHudWindow();
-            hud.StopRequested += () => _ = RunSafelyAsync(() => StopAndCommitAsync());
-            hud.CancelRequested += () => _ = RunSafelyAsync(() => CancelAsync());
+            hud.StopRequested += () => _ = RunSafelyAsync(StopAndCommitAsync);
+            hud.CancelRequested += () => _ = RunSafelyAsync(CancelAsync);
             hud.Closed += (_, _) =>
             {
                 lock (_stateGate)
@@ -673,13 +626,27 @@ public sealed partial class DictationService : IDisposable
         return _hud;
     }
 
-    private void HideHud()
+    private void ResetTranscriptAndChunker()
     {
-        var hud = _hud;
-        if (hud is not null)
+        lock (_transcriptGate)
         {
-            Dispatcher.UIThread.Post(() => hud.HideHud());
+            _mergedTranscript = string.Empty;
+            _latestPartial = null;
         }
+
+        lock (_chunkerGate)
+        {
+            _silenceSplit.Reset();
+            _completedSpeechChunks = 0;
+        }
+    }
+
+    private async Task AbortSessionAsync(bool hideHud)
+    {
+        await CleanupSessionResourcesAsync(cancelSpeech: true).ConfigureAwait(false);
+        if (hideHud) _hud?.HideHud();
+        RestoreDuckedAudioImmediately();
+        ResetToIdle();
     }
 
     private void StopCapture()
@@ -796,169 +763,4 @@ public sealed partial class DictationService : IDisposable
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool MessageBeep(uint uType);
-
-    // MARK: - Local Core Audio COM Helper (exact level + mute save/restore)
-
-    private static class MasterAudioController
-    {
-        private const uint ClsCtxAll = 23;
-        private static readonly Guid AudioEndpointVolumeIid = new("5CDF2C82-841E-4546-9722-0CF74078229A");
-
-        public static bool TryGetMasterVolume(out double level, out bool muted)
-        {
-            level = 0.0;
-            muted = false;
-
-            try
-            {
-                var outLevel = 0.0;
-                var outMuted = false;
-                var ok = WithRenderEndpointVolume(volume =>
-                {
-                    if (volume.GetMasterVolumeLevelScalar(out var scalar) < 0) return false;
-                    if (volume.GetMute(out var isMuted) < 0) return false;
-                    outLevel = VolumeLevel.Clamp(scalar);
-                    outMuted = isMuted;
-                    return true;
-                });
-
-                if (ok)
-                {
-                    level = outLevel;
-                    muted = outMuted;
-                }
-                return ok;
-            }
-            catch (Exception ex)
-            {
-                Log.Write($"dictation audio TryGetMasterVolume failed: {ex.Message}");
-                return false;
-            }
-        }
-
-        public static bool TrySetMasterVolumeAndMute(double level, bool muted)
-        {
-            var clamped = VolumeLevel.Clamp(level);
-
-            try
-            {
-                return WithRenderEndpointVolume(volume =>
-                {
-                    if (volume.SetMasterVolumeLevelScalar((float)clamped, IntPtr.Zero) < 0) return false;
-                    _ = volume.SetMute(muted, IntPtr.Zero);
-                    return true;
-                });
-            }
-            catch (Exception ex)
-            {
-                Log.Write($"dictation audio TrySetMasterVolumeAndMute failed: {ex.Message}");
-                return false;
-            }
-        }
-
-        private static bool WithRenderEndpointVolume(Func<IAudioEndpointVolume, bool> action)
-        {
-            IMMDeviceEnumerator? enumerator = null;
-            IMMDevice? device = null;
-            IAudioEndpointVolume? volume = null;
-
-            try
-            {
-                enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
-                var hr = enumerator.GetDefaultAudioEndpoint(EDataFlow.Render, ERole.Multimedia, out device);
-                if (hr < 0 || device is null)
-                {
-                    ReleaseCom(device);
-                    device = null;
-                    hr = enumerator.GetDefaultAudioEndpoint(EDataFlow.Render, ERole.Console, out device);
-                    if (hr < 0 || device is null) return false;
-                }
-
-                var iid = AudioEndpointVolumeIid;
-                hr = device.Activate(ref iid, ClsCtxAll, IntPtr.Zero, out var activated);
-                if (hr < 0 || activated is not IAudioEndpointVolume endpointVolume)
-                {
-                    ReleaseCom(activated);
-                    return false;
-                }
-
-                volume = endpointVolume;
-                return action(volume);
-            }
-            finally
-            {
-                ReleaseCom(volume);
-                ReleaseCom(device);
-                ReleaseCom(enumerator);
-            }
-        }
-
-        private static void ReleaseCom(object? instance)
-        {
-            if (instance is not null && Marshal.IsComObject(instance))
-            {
-                Marshal.ReleaseComObject(instance);
-            }
-        }
-
-        private enum EDataFlow { Render = 0 }
-        private enum ERole { Console = 0, Multimedia = 1 }
-
-        [ComImport]
-        [Guid("BCDE0395-E52F-467C-83D3-C4579291692E")]
-        private class MMDeviceEnumeratorComObject { }
-
-        [ComImport]
-        [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6")]
-        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface IMMDeviceEnumerator
-        {
-            [PreserveSig] int EnumAudioEndpoints(EDataFlow dataFlow, uint dwStateMask, out IntPtr ppDevices);
-            [PreserveSig] int GetDefaultAudioEndpoint(EDataFlow dataFlow, ERole role, out IMMDevice? ppEndpoint);
-            [PreserveSig] int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string pwstrId, out IMMDevice? ppDevice);
-            [PreserveSig] int RegisterEndpointNotificationCallback(IntPtr pClient);
-            [PreserveSig] int UnregisterEndpointNotificationCallback(IntPtr pClient);
-        }
-
-        [ComImport]
-        [Guid("D666063F-1587-4E43-81F1-B948E807363F")]
-        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface IMMDevice
-        {
-            [PreserveSig]
-            int Activate(
-                ref Guid iid,
-                uint dwClsCtx,
-                IntPtr pActivationParams,
-                [MarshalAs(UnmanagedType.IUnknown)] out object? ppInterface);
-            [PreserveSig] int OpenPropertyStore(uint stgmAccess, out IntPtr ppProperties);
-            [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string? ppstrId);
-            [PreserveSig] int GetState(out uint pdwState);
-        }
-
-        [ComImport]
-        [Guid("5CDF2C82-841E-4546-9722-0CF74078229A")]
-        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface IAudioEndpointVolume
-        {
-            [PreserveSig] int RegisterControlChangeNotify(IntPtr pNotify);
-            [PreserveSig] int UnregisterControlChangeNotify(IntPtr pNotify);
-            [PreserveSig] int GetChannelCount(out uint pnChannelCount);
-            [PreserveSig] int SetMasterVolumeLevel(float fLevelDB, IntPtr pguidEventContext);
-            [PreserveSig] int SetMasterVolumeLevelScalar(float fLevel, IntPtr pguidEventContext);
-            [PreserveSig] int GetMasterVolumeLevel(out float pfLevelDB);
-            [PreserveSig] int GetMasterVolumeLevelScalar(out float pfLevel);
-            [PreserveSig] int SetChannelVolumeLevel(uint nChannel, float fLevelDB, IntPtr pguidEventContext);
-            [PreserveSig] int SetChannelVolumeLevelScalar(uint nChannel, float fLevel, IntPtr pguidEventContext);
-            [PreserveSig] int GetChannelVolumeLevel(uint nChannel, out float pfLevelDB);
-            [PreserveSig] int GetChannelVolumeLevelScalar(uint nChannel, out float pfLevel);
-            [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, IntPtr pguidEventContext);
-            [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
-            [PreserveSig] int GetVolumeStepInfo(out uint pnStep, out uint pnStepCount);
-            [PreserveSig] int VolumeStepUp(IntPtr pguidEventContext);
-            [PreserveSig] int VolumeStepDown(IntPtr pguidEventContext);
-            [PreserveSig] int QueryHardwareSupport(out uint pdwHardwareSupportMask);
-            [PreserveSig] int GetVolumeRange(out float pflVolumeMindB, out float pflVolumeMaxdB, out float pflVolumeIncrementdB);
-        }
-    }
 }

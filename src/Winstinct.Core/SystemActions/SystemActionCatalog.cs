@@ -96,10 +96,6 @@ public static class SystemActionCatalog
             ? info
             : throw new ArgumentOutOfRangeException(nameof(id), id, "Unknown system action id.");
 
-    /// <summary>Finds a system action by its enum id, or <see langword="null"/> if undefined.</summary>
-    public static SystemActionInfo? Find(SystemActionId id) =>
-        ByIdLazy.Value.TryGetValue(id, out var info) ? info : null;
-
     /// <summary>Finds a system action by kebab-case slug (also accepts an optional <c>sysaction:</c> prefix or enum name).</summary>
     public static SystemActionInfo? FindBySlug(string? slug)
     {
@@ -124,27 +120,17 @@ public static class SystemActionCatalog
     /// <summary>Returns the fixed normalized volume target for preset volume actions (<c>Volume0</c> through <c>Volume100</c>).</summary>
     public static bool TryGetPresetVolume(SystemActionId id, out double level)
     {
-        switch (id)
+        double? preset = id switch
         {
-            case SystemActionId.Volume0:
-                level = 0.0;
-                return true;
-            case SystemActionId.Volume25:
-                level = 0.25;
-                return true;
-            case SystemActionId.Volume50:
-                level = 0.50;
-                return true;
-            case SystemActionId.Volume75:
-                level = 0.75;
-                return true;
-            case SystemActionId.Volume100:
-                level = 1.0;
-                return true;
-            default:
-                level = 0.0;
-                return false;
-        }
+            SystemActionId.Volume0 => 0.0,
+            SystemActionId.Volume25 => 0.25,
+            SystemActionId.Volume50 => 0.50,
+            SystemActionId.Volume75 => 0.75,
+            SystemActionId.Volume100 => 1.0,
+            _ => null,
+        };
+        level = preset ?? 0.0;
+        return preset.HasValue;
     }
 
     /// <summary>Searches system actions across English names, Chinese names, slugs, keywords, and Pinyin via <see cref="LauncherOrder.Ranked"/>.</summary>
@@ -180,19 +166,11 @@ public static class SystemActionCatalog
         var keywords = enKeywords.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var chineseKeywords = zhKeywords.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-        var allKeywords = new List<string>(2 + keywords.Length + chineseKeywords.Length)
-        {
-            chineseName,
-            slug,
-        };
-        allKeywords.AddRange(keywords);
-        allKeywords.AddRange(chineseKeywords);
-
         var profile = EntryNaming.Profile(new EntryNaming.Sources(name)
         {
             AlternateTitles = [chineseName],
             Subtitle = chineseName,
-            Keywords = allKeywords,
+            Keywords = [slug, .. keywords, .. chineseKeywords],
         });
 
         return new SystemActionInfo(

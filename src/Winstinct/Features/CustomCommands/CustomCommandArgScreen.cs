@@ -19,9 +19,6 @@ namespace Winstinct.Features.CustomCommands;
 /// </summary>
 public sealed class CustomCommandArgScreen : IPaletteScreen
 {
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
-
     private sealed record ArgField(
         CustomCommandArgument Spec,
         TextBox Input,
@@ -39,6 +36,7 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
     private readonly TextBlock _titleText;
     private readonly TextBlock _subtitleText;
     private readonly Border _confirmBanner;
+    private readonly TextBlock _confirmGlyph;
     private readonly TextBlock _confirmText;
     private readonly Border _errorBanner;
     private readonly TextBlock _errorText;
@@ -52,7 +50,6 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
     private bool _initialized;
 
     public string Placeholder => "";
-    public bool IsRoot => false;
     public bool ShowSearchBox => false;
     public IReadOnlyList<Row> Rows => [];
     public Control CustomBody => _root;
@@ -103,14 +100,14 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
 
         // Confirmation warning banner when RequiresConfirmation is enabled
         var confirmRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        confirmRow.Children.Add(new TextBlock
+        _confirmGlyph = new TextBlock
         {
             Text = "\uE7BA",
-            FontFamily = GlyphFont,
+            FontFamily = PaletteTheme.GlyphFont,
             FontSize = 14,
-            Foreground = new SolidColorBrush(Color.FromRgb(245, 158, 11)),
             VerticalAlignment = VerticalAlignment.Center,
-        });
+        };
+        confirmRow.Children.Add(_confirmGlyph);
         _confirmText = new TextBlock
         {
             Text = L.T("This command requires explicit confirmation before execution.", "此命令需要确认后才会执行。"),
@@ -233,7 +230,7 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
         };
         _previewText = new SelectableTextBlock
         {
-            FontFamily = MonoFont,
+            FontFamily = PaletteTheme.MonoFont,
             FontSize = 12,
             LineHeight = 18,
             TextWrapping = TextWrapping.Wrap,
@@ -259,33 +256,18 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
         };
 
         _cancelLabel = new TextBlock { Text = L.Cancel, FontSize = 13, FontWeight = FontWeight.SemiBold };
-        _cancelButton = new Button
-        {
-            Height = 32,
-            Padding = new Thickness(14, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = _cancelLabel,
-        };
-        _cancelButton.Click += (_, _) => Cancel();
+        _cancelButton = MakeFooterButton(_cancelLabel, 14, Cancel);
 
-        _runButton = new Button
-        {
-            Height = 32,
-            Padding = new Thickness(16, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = new TextBlock
+        _runButton = MakeFooterButton(
+            new TextBlock
             {
                 Text = entry.RequiresConfirmation ? L.T("Confirm & Run", "确认并运行") : L.RunCommand,
                 FontSize = 13,
                 FontWeight = FontWeight.SemiBold,
                 Foreground = Brushes.White,
             },
-        };
-        _runButton.Click += (_, _) => Submit();
+            16,
+            Submit);
 
         buttonRow.Children.Add(_cancelButton);
         buttonRow.Children.Add(_runButton);
@@ -422,13 +404,30 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
         _fields[next].Input.CaretIndex = _fields[next].Input.Text?.Length ?? 0;
     }
 
+    private static Button MakeFooterButton(Control content, double horizontalPadding, Action onClick)
+    {
+        var button = new Button
+        {
+            Height = 32,
+            Padding = new Thickness(horizontalPadding, 0),
+            CornerRadius = new CornerRadius(9),
+            BorderThickness = new Thickness(1),
+            Cursor = new Cursor(StandardCursorType.Hand),
+            Content = content,
+        };
+        button.Click += (_, _) => onClick();
+        return button;
+    }
+
     private void ApplyTheme(PaletteTheme theme)
     {
         _titleText.Foreground = theme.TextPrimary;
         _subtitleText.Foreground = theme.TextSecondary;
+        var warningAmber = theme.WarningAmber is ISolidColorBrush wb ? wb.Color : Colors.Orange;
+        _confirmGlyph.Foreground = theme.WarningAmber;
         _confirmText.Foreground = theme.TextPrimary;
-        _confirmBanner.Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)36 : (byte)26, 245, 158, 11));
-        _confirmBanner.BorderBrush = new SolidColorBrush(Color.FromArgb(120, 245, 158, 11));
+        _confirmBanner.Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)36 : (byte)26, warningAmber.R, warningAmber.G, warningAmber.B));
+        _confirmBanner.BorderBrush = new SolidColorBrush(Color.FromArgb(120, warningAmber.R, warningAmber.G, warningAmber.B));
 
         _errorText.Foreground = theme.Destructive;
         _errorBanner.Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)36 : (byte)24, 255, 69, 58));
@@ -443,13 +442,7 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
         _cancelButton.Background = theme.ControlSurface;
         _cancelButton.BorderBrush = theme.CardStroke;
 
-        var (top, bottom) = PaletteTheme.TileFill(_entry.RequiresConfirmation ? IconTint.Orange : IconTint.Blue);
-        _runButton.Background = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-            GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-        };
+        _runButton.Background = PaletteTheme.TileBrush(_entry.RequiresConfirmation ? IconTint.Orange : IconTint.Blue);
         _runButton.BorderBrush = theme.SelectionStroke;
 
         foreach (var field in _fields)

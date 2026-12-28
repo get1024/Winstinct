@@ -1,6 +1,4 @@
-using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Winstinct.Core.Launcher;
 
 namespace Winstinct.Core.DeepLinks;
@@ -17,17 +15,6 @@ public sealed class DeepLinkConsentStore
     }
 
     private readonly record struct RuleKey(DeepLinkTargetKind Kind, string NormalizedTargetId);
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
 
     private readonly string? _filePath;
     private readonly Func<DateTimeOffset> _clock;
@@ -58,7 +45,7 @@ public sealed class DeepLinkConsentStore
 
         try
         {
-            var doc = JsonSerializer.Deserialize<PersistedDocument>(File.ReadAllText(filePath), JsonOptions);
+            var doc = JsonSerializer.Deserialize<PersistedDocument>(File.ReadAllText(filePath), CoreJsonOptions.IndentedWithCamelEnums);
             if (doc?.AllowedRules is null) return;
 
             foreach (var rule in doc.AllowedRules)
@@ -174,6 +161,6 @@ public sealed class DeepLinkConsentStore
             Version = 1,
             AllowedRules = BuildSortedRulesUnsafe(),
         };
-        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, JsonOptions));
+        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, CoreJsonOptions.IndentedWithCamelEnums));
     }
 }

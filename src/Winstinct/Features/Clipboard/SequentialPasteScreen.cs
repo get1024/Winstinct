@@ -1,5 +1,4 @@
 using Avalonia.Controls;
-using Avalonia.Threading;
 using Winstinct.Core.Clipboard;
 using Winstinct.Core.Search;
 using Winstinct.Palette;
@@ -21,11 +20,10 @@ public sealed class SequentialPasteScreen : IPaletteScreen
 
     private readonly AppCore _core;
     private readonly IPaletteHost _host;
-    private readonly ClipboardMonitorService? _monitor;
+    private readonly ClipboardHistorySubscription _subscription;
     private readonly PreviewBitmapCache _bitmapCache = new();
 
     private string _query = string.Empty;
-    private bool _subscribed;
 
     public SequentialPasteScreen(AppCore core, IPaletteHost host, ClipboardMonitorService? monitor = null)
     {
@@ -33,13 +31,15 @@ public sealed class SequentialPasteScreen : IPaletteScreen
         ArgumentNullException.ThrowIfNull(host);
         _core = core;
         _host = host;
-        _monitor = monitor;
+        _subscription = new ClipboardHistorySubscription(monitor, () =>
+        {
+            Rows = BuildRows();
+            RowsChanged?.Invoke();
+        });
     }
 
     public string Placeholder => L.T("Search queue or recent clipboard items…", "搜索队列或最近剪贴板内容…");
-    public bool IsRoot => false;
     public bool UsesSplitPane => true;
-    public bool ClickSelects => true;
     public string? EmptyMessage => L.T("No matching items", "未找到匹配内容");
 
     public string? FilterButtonTitle => _core.SequentialPaste.Order == SequentialPasteOrder.Fifo
@@ -59,14 +59,14 @@ public sealed class SequentialPasteScreen : IPaletteScreen
 
     public void Update(string query)
     {
-        EnsureSubscribed();
+        _subscription.Subscribe();
         _query = query ?? string.Empty;
         Rows = BuildRows();
     }
 
     public void Deactivate()
     {
-        Unsubscribe();
+        _subscription.Unsubscribe();
         _bitmapCache.Clear();
     }
 
@@ -107,7 +107,7 @@ public sealed class SequentialPasteScreen : IPaletteScreen
 
         if (row is CustomRow { Tag: QueueEntryTag queued })
         {
-            items.Add(new MenuItem(L.T("Paste Next", "粘贴下一项"), "\uE77F", PasteNext)
+            items.Add(new MenuItem(L.T("Paste Next", "粘贴下一项"), "\uE77F", () => PasteNext())
             {
                 Shortcut = new Chord(VirtualKey.Enter),
             });
@@ -129,7 +129,7 @@ public sealed class SequentialPasteScreen : IPaletteScreen
             {
                 RemoveAtDisplayIndex(queued.DisplayIndex);
                 _host.ShowNotice(L.T("Removed from queue", "已从队列移除"));
-                RefreshNow();
+                _host.Rerender();
             })
             {
                 Shortcut = new Chord(VirtualKey.Delete, Control: true),
@@ -150,7 +150,7 @@ public sealed class SequentialPasteScreen : IPaletteScreen
 
             if (!_core.SequentialPaste.IsEmpty)
             {
-                items.Add(new MenuItem(L.T("Paste Next in Queue", "粘贴队列下一项"), "\uE77F", PasteNext)
+                items.Add(new MenuItem(L.T("Paste Next in Queue", "粘贴队列下一项"), "\uE77F", () => PasteNext())
                 {
                     Shortcut = new Chord(VirtualKey.Enter, Control: true, Shift: true),
                 });
@@ -231,7 +231,7 @@ public sealed class SequentialPasteScreen : IPaletteScreen
             _host.ShowNotice(L.T(
                 $"Enqueued {latest.Count} items ({_core.SequentialPaste.Count} in queue)",
                 $"已入队 {latest.Count} 项（当前共 {_core.SequentialPaste.Count} 项）"));
-            RefreshNow();
+            _host.Rerender();
         });
 
     private MenuItem BuildClearQueueAction() => new(
@@ -241,7 +241,7 @@ public sealed class SequentialPasteScreen : IPaletteScreen
         {
             _core.SequentialPaste.Reset();
             _host.ShowNotice(L.T("Sequential paste queue cleared", "已清空顺序粘贴队列"));
-            RefreshNow();
+            _host.Rerender();
         })
     {
         Shortcut = new Chord(VirtualKey.Delete, Control: true, Shift: true),
@@ -251,18 +251,16 @@ public sealed class SequentialPasteScreen : IPaletteScreen
     private void SetOrder(SequentialPasteOrder order)
     {
         _core.SequentialPaste.Order = order;
-        RefreshNow();
+        _host.Rerender();
     }
 
-    private void PasteNext() => PasteNext(plainText: false);
-
-    private void PasteNext(bool plainText)
+    private void PasteNext(bool plainText = false)
     {
         var next = _core.SequentialPaste.Dequeue();
         if (next is null)
         {
             _host.ShowNotice(L.T("Paste queue is empty", "粘贴队列为空"), isError: true);
-            RefreshNow();
+            _host.Rerender();
             return;
         }
 
@@ -277,7 +275,7 @@ public sealed class SequentialPasteScreen : IPaletteScreen
         _host.ShowNotice(L.T(
             $"Enqueued ({_core.SequentialPaste.Count} in queue)",
             $"已加入队列（共 {_core.SequentialPaste.Count} 项）"));
-        RefreshNow();
+        _host.Rerender();
     }
 
     private void CopyEntry(ClipboardEntry entry)
@@ -298,36 +296,6 @@ public sealed class SequentialPasteScreen : IPaletteScreen
         _core.SequentialPaste.Reset();
         if (order == SequentialPasteOrder.Lifo) snapshot.Reverse();
         _core.SequentialPaste.EnqueueRange(snapshot);
-    }
-
-    private void RefreshNow()
-    {
-        Rows = BuildRows();
-        _host.Rerender();
-    }
-
-    private void EnsureSubscribed()
-    {
-        if (_subscribed || _monitor is null) return;
-        _monitor.HistoryChanged += OnMonitorHistoryChanged;
-        _subscribed = true;
-    }
-
-    private void Unsubscribe()
-    {
-        if (!_subscribed || _monitor is null) return;
-        _monitor.HistoryChanged -= OnMonitorHistoryChanged;
-        _subscribed = false;
-    }
-
-    private void OnMonitorHistoryChanged()
-    {
-        Dispatcher.UIThread.Post(() =>
-        {
-            if (!_subscribed) return;
-            Rows = BuildRows();
-            RowsChanged?.Invoke();
-        });
     }
 
     private List<Row> BuildRows()

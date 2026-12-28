@@ -3,7 +3,6 @@ using System.IO.Compression;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Winstinct.Core.Quicklinks;
@@ -241,14 +240,6 @@ public static partial class RaycastImporter
     private const int MaxPayloadDecompressedBytes = 50 * 1024 * 1024;
 
     private static readonly byte[] Raycfg3Magic = "RAYCFG3\n"u8.ToArray();
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-
-    private static readonly JsonSerializerOptions WriteJsonOptions = new()
-    {
-        WriteIndented = false,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-    };
 
     private static readonly JsonDocumentOptions ParseJsonOptions = new()
     {
@@ -388,7 +379,7 @@ public static partial class RaycastImporter
         var costN = scryptCostN ?? ScryptKdf.DefaultCostN;
         var iterations = pbkdf2Iterations ?? DefaultPbkdf2Iterations;
 
-        var passwordBytes = Utf8NoBom.GetBytes(password);
+        var passwordBytes = FileSystemSafety.Utf8NoBom.GetBytes(password);
         byte[] key;
         try
         {
@@ -432,8 +423,8 @@ public static partial class RaycastImporter
                 ["encryption"] = encryptionHeader,
             };
 
-            var compressedHeader = GzipCompress(Utf8NoBom.GetBytes(JsonSerializer.Serialize(headerObj, WriteJsonOptions)));
-            var compressedPayload = GzipCompress(Utf8NoBom.GetBytes(payloadJson));
+            var compressedHeader = GzipCompress(FileSystemSafety.Utf8NoBom.GetBytes(JsonSerializer.Serialize(headerObj, CoreJsonOptions.Compact)));
+            var compressedPayload = GzipCompress(FileSystemSafety.Utf8NoBom.GetBytes(payloadJson));
 
             var ciphertext = new byte[compressedPayload.Length];
             var tag = new byte[TagBytes];
@@ -512,16 +503,7 @@ public static partial class RaycastImporter
         try
         {
             var encryptedBody = data[payloadStart..];
-            var ciphertext = encryptedBody[..^TagBytes];
-            var tag = encryptedBody[^TagBytes..];
-            var plaintext = new byte[ciphertext.Length];
-
-            Aes256GcmDecrypt(key, iv, ciphertext, tag, plaintext);
-
-            var payloadBytes = IsGzipHeader(plaintext)
-                ? GunzipBounded(plaintext, MaxPayloadDecompressedBytes)
-                : plaintext;
-            return Encoding.UTF8.GetString(payloadBytes);
+            return DecryptWithKeyToUtf8(key, iv, encryptedBody[..^TagBytes], encryptedBody[^TagBytes..]);
         }
         finally
         {
@@ -562,14 +544,7 @@ public static partial class RaycastImporter
         {
             var ciphertext = DecodeBytesFlexible(cipherProp.GetString()!, "ciphertext");
             var tag = DecodeBytesFlexible(tagProp.GetString()!, "tag");
-            var plaintext = new byte[ciphertext.Length];
-
-            Aes256GcmDecrypt(key, iv, ciphertext, tag, plaintext);
-
-            var payloadBytes = IsGzipHeader(plaintext)
-                ? GunzipBounded(plaintext, MaxPayloadDecompressedBytes)
-                : plaintext;
-            decryptedJson = Encoding.UTF8.GetString(payloadBytes);
+            decryptedJson = DecryptWithKeyToUtf8(key, iv, ciphertext, tag);
             return true;
         }
         finally
@@ -578,14 +553,29 @@ public static partial class RaycastImporter
         }
     }
 
+    private static string DecryptWithKeyToUtf8(
+        byte[] key,
+        ReadOnlySpan<byte> iv,
+        ReadOnlySpan<byte> ciphertext,
+        ReadOnlySpan<byte> tag)
+    {
+        var plaintext = new byte[ciphertext.Length];
+        Aes256GcmDecrypt(key, iv, ciphertext, tag, plaintext);
+        var payloadBytes = IsGzipHeader(plaintext)
+            ? GunzipBounded(plaintext, MaxPayloadDecompressedBytes)
+            : plaintext;
+        return Encoding.UTF8.GetString(payloadBytes);
+    }
+
     private static byte[] DecryptRawEncryptedBlob(ReadOnlySpan<byte> data, string password)
     {
         var salt = data[..16];
-        var passwordBytes = Utf8NoBom.GetBytes(password);
+        var passwordBytes = FileSystemSafety.Utf8NoBom.GetBytes(password);
 
         // Try standard salt(16) || iv(16) || ciphertext || tag(16) and salt(16) || iv(12) || ciphertext || tag(16)
         // with both Scrypt (N=16384, r=8, p=1) and PBKDF2-SHA256 (100000 / 600000).
-        int[] ivLengths = [16, 12];
+        ReadOnlySpan<int> ivLengths = [16, 12];
+        ReadOnlySpan<int> pbkdf2Iterations = [DefaultPbkdf2Iterations, 100_000];
         try
         {
             var scryptKey = ScryptKdf.DeriveKey(
@@ -599,7 +589,7 @@ public static partial class RaycastImporter
                 CryptographicOperations.ZeroMemory(scryptKey);
             }
 
-            foreach (var iter in new[] { DefaultPbkdf2Iterations, 100_000 })
+            foreach (var iter in pbkdf2Iterations)
             {
                 var pbkdf2Key = Rfc2898DeriveBytes.Pbkdf2(passwordBytes, salt, iter, HashAlgorithmName.SHA256, KeyBytes);
                 try
@@ -620,7 +610,7 @@ public static partial class RaycastImporter
         throw new CryptographicException("Unable to decrypt .rayconfig archive. The password may be incorrect or the archive is corrupted.");
     }
 
-    private static bool TryDecryptRawWithKey(ReadOnlySpan<byte> data, byte[] key, int[] ivLengths, out byte[] plaintext)
+    private static bool TryDecryptRawWithKey(ReadOnlySpan<byte> data, byte[] key, ReadOnlySpan<int> ivLengths, out byte[] plaintext)
     {
         foreach (var ivLen in ivLengths)
         {
@@ -659,7 +649,7 @@ public static partial class RaycastImporter
         }
 
         var kdfName = (TryGetString(encObj, "kdf") ?? "scrypt").Trim().ToLowerInvariant();
-        var passwordBytes = Utf8NoBom.GetBytes(password);
+        var passwordBytes = FileSystemSafety.Utf8NoBom.GetBytes(password);
         try
         {
             return kdfName switch
@@ -708,40 +698,64 @@ public static partial class RaycastImporter
             ExtractFromObject(dataProp, timestamp, quicklinks, snippets, warnings, seenQuicklinks, seenSnippets);
         }
 
-        if (TryGetPropertyIgnoreCase(obj, "quicklinks", out var qlProp))
+        if (TryUnwrapArrayProperty(obj, "quicklinks", warnings, out var qlArray))
         {
-            if (qlProp.ValueKind == JsonValueKind.Array)
-            {
-                ExtractQuicklinksArray(qlProp, timestamp, quicklinks, warnings, seenQuicklinks);
-            }
-            else if (qlProp.ValueKind == JsonValueKind.Object
-                     && TryGetPropertyIgnoreCase(qlProp, "quicklinks", out var nestedQl)
-                     && nestedQl.ValueKind == JsonValueKind.Array)
-            {
-                ExtractQuicklinksArray(nestedQl, timestamp, quicklinks, warnings, seenQuicklinks);
-            }
-            else
-            {
-                warnings.Add("Skipped 'quicklinks' property with unexpected JSON structure.");
-            }
+            ExtractObjectArray(qlArray, "quicklink", warnings, (item, idx) =>
+                TryParseQuicklink(item, idx, timestamp, quicklinks, warnings, seenQuicklinks));
         }
 
-        if (TryGetPropertyIgnoreCase(obj, "snippets", out var snProp))
+        if (TryUnwrapArrayProperty(obj, "snippets", warnings, out var snArray))
         {
-            if (snProp.ValueKind == JsonValueKind.Array)
+            ExtractObjectArray(snArray, "snippet", warnings, (item, idx) =>
+                TryParseSnippet(item, idx, timestamp, snippets, warnings, seenSnippets));
+        }
+    }
+
+    private static bool TryUnwrapArrayProperty(
+        JsonElement obj,
+        string propertyName,
+        List<string> warnings,
+        out JsonElement array)
+    {
+        array = default;
+        if (!TryGetPropertyIgnoreCase(obj, propertyName, out var prop)) return false;
+
+        if (prop.ValueKind == JsonValueKind.Array)
+        {
+            array = prop;
+            return true;
+        }
+
+        if (prop.ValueKind == JsonValueKind.Object
+            && TryGetPropertyIgnoreCase(prop, propertyName, out var nested)
+            && nested.ValueKind == JsonValueKind.Array)
+        {
+            array = nested;
+            return true;
+        }
+
+        warnings.Add($"Skipped '{propertyName}' property with unexpected JSON structure.");
+        return false;
+    }
+
+    private static void ExtractObjectArray(
+        JsonElement array,
+        string itemLabel,
+        List<string> warnings,
+        Action<JsonElement, int> parseItem)
+    {
+        var index = 0;
+        foreach (var item in array.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
             {
-                ExtractSnippetsArray(snProp, timestamp, snippets, warnings, seenSnippets);
+                warnings.Add($"Skipped non-object {itemLabel} at index {index}.");
+                index++;
+                continue;
             }
-            else if (snProp.ValueKind == JsonValueKind.Object
-                     && TryGetPropertyIgnoreCase(snProp, "snippets", out var nestedSn)
-                     && nestedSn.ValueKind == JsonValueKind.Array)
-            {
-                ExtractSnippetsArray(nestedSn, timestamp, snippets, warnings, seenSnippets);
-            }
-            else
-            {
-                warnings.Add("Skipped 'snippets' property with unexpected JSON structure.");
-            }
+
+            parseItem(item, index);
+            index++;
         }
     }
 
@@ -783,50 +797,6 @@ public static partial class RaycastImporter
         }
     }
 
-    private static void ExtractQuicklinksArray(
-        JsonElement array,
-        DateTimeOffset timestamp,
-        List<QuicklinkEntry> quicklinks,
-        List<string> warnings,
-        HashSet<string> seenQuicklinks)
-    {
-        var index = 0;
-        foreach (var item in array.EnumerateArray())
-        {
-            if (item.ValueKind != JsonValueKind.Object)
-            {
-                warnings.Add($"Skipped non-object quicklink at index {index}.");
-                index++;
-                continue;
-            }
-
-            TryParseQuicklink(item, index, timestamp, quicklinks, warnings, seenQuicklinks);
-            index++;
-        }
-    }
-
-    private static void ExtractSnippetsArray(
-        JsonElement array,
-        DateTimeOffset timestamp,
-        List<SnippetEntry> snippets,
-        List<string> warnings,
-        HashSet<string> seenSnippets)
-    {
-        var index = 0;
-        foreach (var item in array.EnumerateArray())
-        {
-            if (item.ValueKind != JsonValueKind.Object)
-            {
-                warnings.Add($"Skipped non-object snippet at index {index}.");
-                index++;
-                continue;
-            }
-
-            TryParseSnippet(item, index, timestamp, snippets, warnings, seenSnippets);
-            index++;
-        }
-    }
-
     private static void TryParseQuicklink(
         JsonElement item,
         int index,
@@ -852,29 +822,25 @@ public static partial class RaycastImporter
             return;
         }
 
-        var openWith = TryGetString(item, "openWith")?.Trim();
+        var openWith = TryGetTrimmedString(item, "openWith");
         if (IsMacOsOpenWithIdentifier(openWith))
         {
             warnings.Add($"Cleared platform-specific openWith '{openWith}' on quicklink '{name}' to use Windows default handler.");
             openWith = null;
         }
 
-        var keyword = TryGetString(item, "keyword")?.Trim();
-        var alias = TryGetString(item, "alias")?.Trim();
         var enabled = TryGetBool(item, "isEnabled") ?? TryGetBool(item, "enabled") ?? true;
-        var iconGlyph = TryGetString(item, "iconGlyph")?.Trim();
-        var iconTint = TryGetString(item, "iconTint")?.Trim();
 
         quicklinks.Add(new QuicklinkEntry
         {
             Id = Guid.NewGuid().ToString("N"),
             Name = name,
             Link = normalizedLink,
-            OpenWith = string.IsNullOrWhiteSpace(openWith) ? null : openWith,
-            Keyword = string.IsNullOrWhiteSpace(keyword) ? null : keyword,
-            Alias = string.IsNullOrWhiteSpace(alias) ? null : alias,
-            IconGlyph = string.IsNullOrWhiteSpace(iconGlyph) ? null : iconGlyph,
-            IconTint = string.IsNullOrWhiteSpace(iconTint) ? null : iconTint,
+            OpenWith = openWith,
+            Keyword = TryGetTrimmedString(item, "keyword"),
+            Alias = TryGetTrimmedString(item, "alias"),
+            IconGlyph = TryGetTrimmedString(item, "iconGlyph"),
+            IconTint = TryGetTrimmedString(item, "iconTint"),
             IsEnabled = enabled,
             ShowInLauncher = true,
             CreatedAt = timestamp,
@@ -899,7 +865,7 @@ public static partial class RaycastImporter
             return;
         }
 
-        var keyword = TryGetString(item, "keyword")?.Trim();
+        var keyword = TryGetTrimmedString(item, "keyword");
         var dedupKey = $"{name}\0{keyword ?? string.Empty}\0{content}";
         if (!seenSnippets.Add(dedupKey))
         {
@@ -908,8 +874,7 @@ public static partial class RaycastImporter
         }
 
         var enabled = TryGetBool(item, "enabled") ?? TryGetBool(item, "isEnabled") ?? true;
-        var autoExpand = TryGetBool(item, "autoExpand") ?? TryGetBool(item, "auto_expand") ?? !string.IsNullOrWhiteSpace(keyword);
-        var shortcut = TryGetString(item, "shortcut")?.Trim();
+        var autoExpand = TryGetBool(item, "autoExpand") ?? TryGetBool(item, "auto_expand") ?? keyword is not null;
 
         var tags = new List<string>();
         if (TryGetPropertyIgnoreCase(item, "tags", out var tagsProp) && tagsProp.ValueKind == JsonValueKind.Array)
@@ -929,10 +894,10 @@ public static partial class RaycastImporter
             Id = Guid.NewGuid().ToString("N"),
             Name = name,
             Content = content,
-            Keyword = string.IsNullOrWhiteSpace(keyword) ? null : keyword,
+            Keyword = keyword,
             Enabled = enabled,
             AutoExpand = autoExpand,
-            Shortcut = string.IsNullOrWhiteSpace(shortcut) ? null : shortcut,
+            Shortcut = TryGetTrimmedString(item, "shortcut"),
             Tags = tags,
             CreatedAt = timestamp,
             UpdatedAt = timestamp,
@@ -1019,28 +984,16 @@ public static partial class RaycastImporter
         if (nonce.IsEmpty) throw new ArgumentException("Nonce cannot be empty.", nameof(nonce));
 
         using var aes = CreateAesEcb(key);
-        Span<byte> zero = stackalloc byte[16];
         Span<byte> h = stackalloc byte[16];
-        aes.EncryptEcb(zero, h, PaddingMode.None);
-
         Span<byte> j0 = stackalloc byte[16];
-        ComputeJ0(h, nonce, j0);
+        InitGcmState(aes, nonce, h, j0);
 
         Span<byte> icb = stackalloc byte[16];
         j0.CopyTo(icb);
         IncrementCounter32(icb);
-
         Gctr(aes, icb, plaintext, ciphertext);
 
-        Span<byte> s = stackalloc byte[16];
-        Ghash(h, associatedData, ciphertext, s);
-
-        Span<byte> eJ0 = stackalloc byte[16];
-        aes.EncryptEcb(j0, eJ0, PaddingMode.None);
-        for (var i = 0; i < 16; i++)
-        {
-            tag[i] = (byte)(eJ0[i] ^ s[i]);
-        }
+        ComputeGcmTag(aes, h, j0, associatedData, ciphertext, tag);
     }
 
     internal static void Aes256GcmPureDecrypt(
@@ -1054,24 +1007,12 @@ public static partial class RaycastImporter
         if (nonce.IsEmpty) throw new CryptographicException("AES-GCM nonce cannot be empty.");
 
         using var aes = CreateAesEcb(key);
-        Span<byte> zero = stackalloc byte[16];
         Span<byte> h = stackalloc byte[16];
-        aes.EncryptEcb(zero, h, PaddingMode.None);
-
         Span<byte> j0 = stackalloc byte[16];
-        ComputeJ0(h, nonce, j0);
-
-        Span<byte> s = stackalloc byte[16];
-        Ghash(h, associatedData, ciphertext, s);
-
-        Span<byte> eJ0 = stackalloc byte[16];
-        aes.EncryptEcb(j0, eJ0, PaddingMode.None);
+        InitGcmState(aes, nonce, h, j0);
 
         Span<byte> expectedTag = stackalloc byte[16];
-        for (var i = 0; i < 16; i++)
-        {
-            expectedTag[i] = (byte)(eJ0[i] ^ s[i]);
-        }
+        ComputeGcmTag(aes, h, j0, associatedData, ciphertext, expectedTag);
 
         if (!CryptographicOperations.FixedTimeEquals(tag, expectedTag))
         {
@@ -1083,6 +1024,32 @@ public static partial class RaycastImporter
         j0.CopyTo(icb);
         IncrementCounter32(icb);
         Gctr(aes, icb, ciphertext, plaintext);
+    }
+
+    private static void InitGcmState(Aes aes, ReadOnlySpan<byte> nonce, Span<byte> h, Span<byte> j0)
+    {
+        Span<byte> zero = stackalloc byte[16];
+        aes.EncryptEcb(zero, h, PaddingMode.None);
+        ComputeJ0(h, nonce, j0);
+    }
+
+    private static void ComputeGcmTag(
+        Aes aes,
+        ReadOnlySpan<byte> h,
+        ReadOnlySpan<byte> j0,
+        ReadOnlySpan<byte> associatedData,
+        ReadOnlySpan<byte> ciphertext,
+        Span<byte> tag)
+    {
+        Span<byte> s = stackalloc byte[16];
+        Ghash(h, associatedData, ciphertext, s);
+
+        Span<byte> eJ0 = stackalloc byte[16];
+        aes.EncryptEcb(j0, eJ0, PaddingMode.None);
+        for (var i = 0; i < 16; i++)
+        {
+            tag[i] = (byte)(eJ0[i] ^ s[i]);
+        }
     }
 
     private static Aes CreateAesEcb(ReadOnlySpan<byte> key)
@@ -1184,34 +1151,27 @@ public static partial class RaycastImporter
         var vHi = yHi;
         var vLo = yLo;
 
-        for (var i = 0; i < 64; i++)
-        {
-            if ((xHi & (1UL << (63 - i))) != 0)
-            {
-                zHi ^= vHi;
-                zLo ^= vLo;
-            }
-            var lsb = (vLo & 1UL) != 0;
-            vLo = (vLo >> 1) | (vHi << 63);
-            vHi >>= 1;
-            if (lsb) vHi ^= 0xE100_0000_0000_0000UL;
-        }
-
-        for (var i = 0; i < 64; i++)
-        {
-            if ((xLo & (1UL << (63 - i))) != 0)
-            {
-                zHi ^= vHi;
-                zLo ^= vLo;
-            }
-            var lsb = (vLo & 1UL) != 0;
-            vLo = (vLo >> 1) | (vHi << 63);
-            vHi >>= 1;
-            if (lsb) vHi ^= 0xE100_0000_0000_0000UL;
-        }
+        Gf128StepWord(xHi, ref zHi, ref zLo, ref vHi, ref vLo);
+        Gf128StepWord(xLo, ref zHi, ref zLo, ref vHi, ref vLo);
 
         xHi = zHi;
         xLo = zLo;
+    }
+
+    private static void Gf128StepWord(ulong word, ref ulong zHi, ref ulong zLo, ref ulong vHi, ref ulong vLo)
+    {
+        for (var i = 0; i < 64; i++)
+        {
+            if ((word & (1UL << (63 - i))) != 0)
+            {
+                zHi ^= vHi;
+                zLo ^= vLo;
+            }
+            var lsb = (vLo & 1UL) != 0;
+            vLo = (vLo >> 1) | (vHi << 63);
+            vHi >>= 1;
+            if (lsb) vHi ^= 0xE100_0000_0000_0000UL;
+        }
     }
 
     // ==================== Helpers ====================
@@ -1248,20 +1208,11 @@ public static partial class RaycastImporter
         using var input = new MemoryStream(compressed.ToArray());
         using var gz = new GZipStream(input, CompressionMode.Decompress);
         using var output = new MemoryStream();
-        var buffer = new byte[16 * 1024];
-        long total = 0;
-        while (true)
-        {
-            var read = gz.Read(buffer, 0, buffer.Length);
-            if (read == 0) break;
-            total += read;
-            if (total > maxOutputBytes)
-            {
-                throw new BackupSecurityException(
-                    $"Decompressed .rayconfig payload exceeds maximum allowed size of {maxOutputBytes} bytes.");
-            }
-            output.Write(buffer, 0, read);
-        }
+        BackupArchiveCodec.CopyStreamBounded(
+            gz,
+            maxOutputBytes,
+            output,
+            $"Decompressed .rayconfig payload exceeds maximum allowed size of {maxOutputBytes} bytes.");
         return output.ToArray();
     }
 
@@ -1316,6 +1267,12 @@ public static partial class RaycastImporter
         TryGetPropertyIgnoreCase(obj, name, out var prop) && prop.ValueKind == JsonValueKind.String
             ? prop.GetString()
             : null;
+
+    private static string? TryGetTrimmedString(JsonElement obj, string name)
+    {
+        var value = TryGetString(obj, name);
+        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
 
     private static int? TryGetInt(JsonElement obj, string name) =>
         TryGetPropertyIgnoreCase(obj, name, out var prop)

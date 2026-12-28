@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
@@ -6,28 +5,24 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Winstinct.Core.Notes;
 using Winstinct.Core.Settings;
+using Winstinct.Features.TextInjection;
 using Winstinct.Launcher;
 using Winstinct.Services;
 using Winstinct.UI;
-using Path = System.IO.Path;
 
 namespace Winstinct.Features.Notes;
 
 /// <summary>
-/// Dedicated Avalonia 12 Liquid Glass floating Quick Notes window backed by plain <c>.md</c> files:
-/// note switcher, Markdown formatting bar, live list continuation + smart URL paste, clickable
-/// Markdown preview checkboxes, debounced 400ms atomic auto-save, and live Dark/Light theme sync.
+/// Floating Quick Notes window backed by plain <c>.md</c> files:
+/// note switcher, Markdown formatting bar, list continuation + smart URL paste, clickable
+/// preview checkboxes, debounced 400ms atomic auto-save, and live Dark/Light theme sync.
 /// </summary>
 public sealed class FloatingNotesWindow : Window
 {
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
-    private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Courier New");
-
     private const string SamplePreviewMarkdown =
         "# Winstinct Quick Notes\n\n" +
         "Capture ideas in plain **Markdown** — zero lock-in, instant search.\n\n" +
@@ -47,7 +42,6 @@ public sealed class FloatingNotesWindow : Window
     private readonly Grid _titleBar;
     private readonly TextBlock _windowTitleText;
     private readonly Border _topHairline;
-    private readonly Border _toolbarHost;
     private readonly ComboBox _noteSwitcher;
     private readonly Button _newNoteButton;
     private readonly TextBlock _newNoteGlyph;
@@ -108,8 +102,7 @@ public sealed class FloatingNotesWindow : Window
         Background = Brushes.Transparent;
         Topmost = _core.Settings.Notes.AlwaysOnTop;
 
-        var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Winstinct.ico");
-        if (File.Exists(icoPath)) Icon = new WindowIcon(icoPath);
+        SubWindowChrome.ApplyWindowIcon(this);
 
         _showFormattingBar = _core.Settings.Notes.ShowFormattingBar;
 
@@ -141,7 +134,7 @@ public sealed class FloatingNotesWindow : Window
             Spacing = 7,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        titleBrand.Children.Add(BuildMiniIconBadge());
+        titleBrand.Children.Add(SubWindowChrome.CreateMiniBadge("\uE70B", IconTint.Yellow, size: 18));
         _windowTitleText = new TextBlock
         {
             Text = L.T("Quick Notes", "悬浮便签"),
@@ -204,13 +197,13 @@ public sealed class FloatingNotesWindow : Window
         Grid.SetColumn(actionButtons, 1);
         toolbarGrid.Children.Add(actionButtons);
 
-        _toolbarHost = new Border
+        var toolbarHost = new Border
         {
             Padding = new Thickness(10, 2, 10, 8),
             Child = toolbarGrid,
         };
-        Grid.SetRow(_toolbarHost, 1);
-        _windowRoot.Children.Add(_toolbarHost);
+        Grid.SetRow(toolbarHost, 1);
+        _windowRoot.Children.Add(toolbarHost);
 
         _toolbarDivider = new Rectangle { Height = 1 };
         Grid.SetRow(_toolbarDivider, 2);
@@ -227,7 +220,7 @@ public sealed class FloatingNotesWindow : Window
         formatStack.Children.Add(CreateFormatButton("I", FontWeight.SemiBold, FontStyle.Italic, L.T("Italic (Ctrl+I)", "斜体 (Ctrl+I)"), () => WrapInline("*", "*", "italic")));
         formatStack.Children.Add(CreateFormatButton("H", FontWeight.Bold, FontStyle.Normal, L.T("Heading (#)", "标题 (#)"), ToggleHeadingPrefix));
         formatStack.Children.Add(CreateFormatButton("•", FontWeight.Bold, FontStyle.Normal, L.T("Bullet List (- )", "无序列表 (- )"), () => ToggleLinePrefix("- ")));
-        formatStack.Children.Add(CreateFormatButton("☑", FontWeight.Normal, FontStyle.Normal, L.T("Task Checkbox (- [ ] )", "待办复选框 (- [ ] )"), () => ToggleLinePrefix("- [ ] ")));
+        formatStack.Children.Add(CreateFormatButton("\uE73A", FontWeight.Normal, FontStyle.Normal, L.T("Task Checkbox (- [ ] )", "待办复选框 (- [ ] )"), () => ToggleLinePrefix("- [ ] "), glyph: true));
         formatStack.Children.Add(CreateFormatButton("</>", FontWeight.Medium, FontStyle.Normal, L.T("Inline / Block Code (`)", "行内/块级代码 (`)"), ApplyCodeFormat, monospace: true));
 
         _formatBarHost = new Border
@@ -332,7 +325,7 @@ public sealed class FloatingNotesWindow : Window
 
         WireEvents();
         SyncRequestedThemeFromSettings();
-        _theme = ResolveTheme();
+        _theme = SubWindowChrome.ResolveWindowTheme(this);
         ApplyTheme();
         ReloadNotes(selectNoteId: null);
     }
@@ -361,55 +354,36 @@ public sealed class FloatingNotesWindow : Window
     }
 
     /// <summary>
-    /// Renders a crisp Liquid Glass preview PNG of the Floating Notes window in Dark or Light mode
+    /// Renders a preview PNG of the Floating Notes window in Dark or Light mode
     /// without stealing activation or mutating the user's real notes folder.
     /// </summary>
-    public static async Task RenderPreviewPngAsync(AppCore core, string path, bool isDark)
+    public static Task RenderPreviewPngAsync(AppCore core, string path, bool isDark)
     {
         ArgumentNullException.ThrowIfNull(core);
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
 
         var win = new FloatingNotesWindow(core)
         {
             ShowActivated = false,
             ShowInTaskbar = false,
             Topmost = false,
-            RequestedThemeVariant = isDark ? ThemeVariant.Dark : ThemeVariant.Light,
         };
 
         win.PrepareForPreviewCapture(isDark);
-
-        try
-        {
-            win.Show();
-            await Task.Delay(300);
-            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
-
-            var scale = win.RenderScaling > 0 ? win.RenderScaling : 1.0;
-            var root = win._windowRoot;
-            var dipW = root.Bounds.Width > 0 ? root.Bounds.Width : win.Width;
-            var dipH = root.Bounds.Height > 0 ? root.Bounds.Height : win.Height;
-            var pxW = Math.Max(1, (int)Math.Round(dipW * scale));
-            var pxH = Math.Max(1, (int)Math.Round(dipH * scale));
-
-            using var rtb = new RenderTargetBitmap(new PixelSize(pxW, pxH), new Vector(96 * scale, 96 * scale));
-            rtb.Render(root);
-
-            using var stream = File.Create(path);
-            rtb.Save(stream, new PngBitmapEncoderOptions());
-        }
-        finally
-        {
-            win.Close();
-        }
+        return SubWindowChrome.CapturePreviewPngAsync(win, win._windowRoot, path, settleDelayMs: 300);
     }
 
     private void PrepareForPreviewCapture(bool isDark)
     {
         _isPreviewOnlySample = true;
         _syncingTheme = true;
-        RequestedThemeVariant = isDark ? ThemeVariant.Dark : ThemeVariant.Light;
-        _syncingTheme = false;
+        try
+        {
+            RequestedThemeVariant = isDark ? ThemeVariant.Dark : ThemeVariant.Light;
+        }
+        finally
+        {
+            _syncingTheme = false;
+        }
         _theme = isDark ? PaletteTheme.Dark : PaletteTheme.Light;
 
         _showFormattingBar = true;
@@ -461,7 +435,7 @@ public sealed class FloatingNotesWindow : Window
         ActualThemeVariantChanged += (_, _) =>
         {
             if (_syncingTheme) return;
-            _theme = ResolveTheme();
+            _theme = SubWindowChrome.ResolveWindowTheme(this);
             ApplyTheme();
             if (_isPreviewMode) RenderPreview();
         };
@@ -526,7 +500,7 @@ public sealed class FloatingNotesWindow : Window
             if (diff.Affects(SettingsSection.Appearance))
             {
                 SyncRequestedThemeFromSettings();
-                _theme = ResolveTheme();
+                _theme = SubWindowChrome.ResolveWindowTheme(this);
                 ApplyTheme();
                 if (_isPreviewMode) RenderPreview();
             }
@@ -654,13 +628,7 @@ public sealed class FloatingNotesWindow : Window
         if (selStart != selEnd) return false;
 
         var caret = Math.Clamp(_editor.CaretIndex, 0, text.Length);
-        var lineStart = caret == 0 ? 0 : text.LastIndexOf('\n', caret - 1) + 1;
-        var lineEndIdx = text.IndexOf('\n', caret);
-        var lineEnd = lineEndIdx < 0 ? text.Length : lineEndIdx;
-        if (lineEnd > lineStart && text[lineEnd - 1] == '\r')
-        {
-            lineEnd--;
-        }
+        var (lineStart, lineEnd) = GetLineBounds(text, caret);
 
         var currentLine = text[lineStart..caret];
         var continuation = NoteMarkdown.ContinueListOnEnter(currentLine);
@@ -684,11 +652,10 @@ public sealed class FloatingNotesWindow : Window
     private bool TryHandleSmartUrlPaste()
     {
         var text = _editor.Text ?? string.Empty;
-        var start = Math.Clamp(Math.Min(_editor.SelectionStart, _editor.SelectionEnd), 0, text.Length);
-        var end = Math.Clamp(Math.Max(_editor.SelectionStart, _editor.SelectionEnd), 0, text.Length);
+        var (start, end) = GetSelectionRange(text);
         if (end <= start) return false;
 
-        var pasted = TryReadClipboardText();
+        var pasted = WindowsTextInjector.TryGetClipboardText();
         if (string.IsNullOrWhiteSpace(pasted)) return false;
 
         var selected = text[start..end];
@@ -847,11 +814,7 @@ public sealed class FloatingNotesWindow : Window
             LoadNoteIntoEditor(created);
             NotesFeature.NotifyNotesChanged(_core);
 
-            if (_isPreviewMode)
-            {
-                _isPreviewMode = false;
-                UpdateModeVisibility();
-            }
+            EnsureEditMode();
             FocusEditor();
         }
         catch (Exception ex)
@@ -952,13 +915,7 @@ public sealed class FloatingNotesWindow : Window
         _formatBarHost.IsVisible = _showFormattingBar;
         _formatDivider.IsVisible = _showFormattingBar;
         ApplyHeaderButtonStates();
-
-        if (!_isPreviewOnlySample)
-        {
-            var copy = _core.Settings.Clone();
-            copy.Notes.ShowFormattingBar = _showFormattingBar;
-            _core.ApplySettings(copy, save: true);
-        }
+        PersistNotesSetting(notes => notes.ShowFormattingBar = _showFormattingBar);
     }
 
     private void ToggleAlwaysOnTop()
@@ -966,13 +923,15 @@ public sealed class FloatingNotesWindow : Window
         var next = !Topmost;
         Topmost = next;
         ApplyHeaderButtonStates();
+        PersistNotesSetting(notes => notes.AlwaysOnTop = next);
+    }
 
-        if (!_isPreviewOnlySample)
-        {
-            var copy = _core.Settings.Clone();
-            copy.Notes.AlwaysOnTop = next;
-            _core.ApplySettings(copy, save: true);
-        }
+    private void PersistNotesSetting(Action<NotesSettings> update)
+    {
+        if (_isPreviewOnlySample) return;
+        var copy = _core.Settings.Clone();
+        update(copy.Notes);
+        _core.ApplySettings(copy, save: true);
     }
 
     private void OpenNotesFolder()
@@ -990,7 +949,7 @@ public sealed class FloatingNotesWindow : Window
 
     // ==================== Markdown Formatting Bar Actions ====================
 
-    private void EnsureEditModeForFormat()
+    private void EnsureEditMode()
     {
         if (_isPreviewMode)
         {
@@ -999,12 +958,27 @@ public sealed class FloatingNotesWindow : Window
         }
     }
 
+    private (int Start, int End) GetSelectionRange(string text) =>
+        (Math.Clamp(Math.Min(_editor.SelectionStart, _editor.SelectionEnd), 0, text.Length),
+         Math.Clamp(Math.Max(_editor.SelectionStart, _editor.SelectionEnd), 0, text.Length));
+
+    private static (int Start, int End) GetLineBounds(string text, int caret)
+    {
+        var lineStart = caret == 0 ? 0 : text.LastIndexOf('\n', caret - 1) + 1;
+        var lineEndIdx = text.IndexOf('\n', caret);
+        var lineEnd = lineEndIdx < 0 ? text.Length : lineEndIdx;
+        if (lineEnd > lineStart && text[lineEnd - 1] == '\r')
+        {
+            lineEnd--;
+        }
+        return (lineStart, lineEnd);
+    }
+
     private void WrapInline(string prefix, string suffix, string placeholder)
     {
-        EnsureEditModeForFormat();
+        EnsureEditMode();
         var text = _editor.Text ?? string.Empty;
-        var start = Math.Clamp(Math.Min(_editor.SelectionStart, _editor.SelectionEnd), 0, text.Length);
-        var end = Math.Clamp(Math.Max(_editor.SelectionStart, _editor.SelectionEnd), 0, text.Length);
+        var (start, end) = GetSelectionRange(text);
 
         if (end > start)
         {
@@ -1023,10 +997,9 @@ public sealed class FloatingNotesWindow : Window
 
     private void ApplyCodeFormat()
     {
-        EnsureEditModeForFormat();
+        EnsureEditMode();
         var text = _editor.Text ?? string.Empty;
-        var start = Math.Clamp(Math.Min(_editor.SelectionStart, _editor.SelectionEnd), 0, text.Length);
-        var end = Math.Clamp(Math.Max(_editor.SelectionStart, _editor.SelectionEnd), 0, text.Length);
+        var (start, end) = GetSelectionRange(text);
 
         if (end > start && text[start..end].Contains('\n', StringComparison.Ordinal))
         {
@@ -1040,55 +1013,36 @@ public sealed class FloatingNotesWindow : Window
         WrapInline("`", "`", "code");
     }
 
-    private void ToggleHeadingPrefix()
+    private void ToggleHeadingPrefix() => TransformCurrentLine(static line =>
+        line.StartsWith("### ", StringComparison.Ordinal) ? line[4..]
+        : line.StartsWith("## ", StringComparison.Ordinal) ? "### " + line[3..]
+        : line.StartsWith("# ", StringComparison.Ordinal) ? "## " + line[2..]
+        : "# " + line);
+
+    private void ToggleLinePrefix(string prefix) => TransformCurrentLine(line =>
     {
-        EnsureEditModeForFormat();
-        var text = _editor.Text ?? string.Empty;
-        var caret = Math.Clamp(_editor.CaretIndex, 0, text.Length);
-        var lineStart = caret == 0 ? 0 : text.LastIndexOf('\n', caret - 1) + 1;
-        var lineEndIdx = text.IndexOf('\n', caret);
-        var lineEnd = lineEndIdx < 0 ? text.Length : lineEndIdx;
-        if (lineEnd > lineStart && text[lineEnd - 1] == '\r') lineEnd--;
-
-        var line = text[lineStart..lineEnd];
-        string replacement;
-        if (line.StartsWith("### ", StringComparison.Ordinal)) replacement = line[4..];
-        else if (line.StartsWith("## ", StringComparison.Ordinal)) replacement = "### " + line[3..];
-        else if (line.StartsWith("# ", StringComparison.Ordinal)) replacement = "## " + line[2..];
-        else replacement = "# " + line;
-
-        var updated = string.Concat(text.AsSpan(0, lineStart), replacement, text.AsSpan(lineEnd));
-        var delta = replacement.Length - line.Length;
-        ApplyEditorEdit(updated, Math.Clamp(caret + delta, lineStart, lineStart + replacement.Length));
-    }
-
-    private void ToggleLinePrefix(string prefix)
-    {
-        EnsureEditModeForFormat();
-        var text = _editor.Text ?? string.Empty;
-        var caret = Math.Clamp(_editor.CaretIndex, 0, text.Length);
-        var lineStart = caret == 0 ? 0 : text.LastIndexOf('\n', caret - 1) + 1;
-        var lineEndIdx = text.IndexOf('\n', caret);
-        var lineEnd = lineEndIdx < 0 ? text.Length : lineEndIdx;
-        if (lineEnd > lineStart && text[lineEnd - 1] == '\r') lineEnd--;
-
-        var line = text[lineStart..lineEnd];
-        string replacement;
         if (line.StartsWith(prefix, StringComparison.Ordinal))
         {
-            replacement = line[prefix.Length..];
+            return line[prefix.Length..];
         }
-        else if (prefix == "- [ ] " && (line.StartsWith("- [x] ", StringComparison.OrdinalIgnoreCase) || line.StartsWith("- ", StringComparison.Ordinal)))
+        if (prefix == "- [ ] " && (line.StartsWith("- [x] ", StringComparison.OrdinalIgnoreCase) || line.StartsWith("- ", StringComparison.Ordinal)))
         {
-            replacement = line.StartsWith("- [x] ", StringComparison.OrdinalIgnoreCase)
+            return line.StartsWith("- [x] ", StringComparison.OrdinalIgnoreCase)
                 ? line[6..]
                 : "- [ ] " + line[2..];
         }
-        else
-        {
-            replacement = prefix + line;
-        }
+        return prefix + line;
+    });
 
+    private void TransformCurrentLine(Func<string, string> transform)
+    {
+        EnsureEditMode();
+        var text = _editor.Text ?? string.Empty;
+        var caret = Math.Clamp(_editor.CaretIndex, 0, text.Length);
+        var (lineStart, lineEnd) = GetLineBounds(text, caret);
+
+        var line = text[lineStart..lineEnd];
+        var replacement = transform(line);
         var updated = string.Concat(text.AsSpan(0, lineStart), replacement, text.AsSpan(lineEnd));
         var delta = replacement.Length - line.Length;
         ApplyEditorEdit(updated, Math.Clamp(caret + delta, lineStart, lineStart + replacement.Length));
@@ -1130,16 +1084,12 @@ public sealed class FloatingNotesWindow : Window
         if (saved)
         {
             _statusText.Text = L.T("Saved", "已保存");
-            _statusDot.Fill = new SolidColorBrush(_theme.IsDark
-                ? Color.FromArgb(255, 74, 222, 128)
-                : Color.FromArgb(255, 22, 163, 74));
+            _statusDot.Fill = _theme.Success;
         }
         else
         {
             _statusText.Text = L.T("Saving…", "保存中…");
-            _statusDot.Fill = new SolidColorBrush(_theme.IsDark
-                ? Color.FromArgb(255, 251, 191, 36)
-                : Color.FromArgb(255, 217, 119, 6));
+            _statusDot.Fill = _theme.Warning;
         }
     }
 
@@ -1150,12 +1100,7 @@ public sealed class FloatingNotesWindow : Window
         _syncingTheme = true;
         try
         {
-            RequestedThemeVariant = _core.Settings.ThemeMode switch
-            {
-                ThemeMode.Dark => ThemeVariant.Dark,
-                ThemeMode.Light => ThemeVariant.Light,
-                _ => ThemeVariant.Default,
-            };
+            RequestedThemeVariant = SubWindowChrome.ToThemeVariant(_core.Settings.ThemeMode);
         }
         finally
         {
@@ -1163,40 +1108,11 @@ public sealed class FloatingNotesWindow : Window
         }
     }
 
-    private PaletteTheme ResolveTheme()
-    {
-        if (RequestedThemeVariant == ThemeVariant.Dark) return PaletteTheme.Dark;
-        if (RequestedThemeVariant == ThemeVariant.Light) return PaletteTheme.Light;
-        return PaletteTheme.For(ActualThemeVariant);
-    }
-
     private void ApplyTheme()
     {
         var theme = _theme;
 
-        _windowRoot.Background = theme.IsDark
-            ? new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                GradientStops =
-                {
-                    new GradientStop(Color.FromArgb(242, 19, 24, 36), 0),
-                    new GradientStop(Color.FromArgb(244, 14, 18, 28), 0.55),
-                    new GradientStop(Color.FromArgb(242, 18, 22, 34), 1),
-                },
-            }
-            : new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                GradientStops =
-                {
-                    new GradientStop(Color.FromArgb(244, 246, 249, 255), 0),
-                    new GradientStop(Color.FromArgb(246, 238, 243, 251), 0.55),
-                    new GradientStop(Color.FromArgb(244, 243, 247, 254), 1),
-                },
-            };
+        _windowRoot.Background = SubWindowChrome.WindowCanvas(theme);
 
         _topHairline.Background = new SolidColorBrush(theme.IsDark
             ? Color.FromArgb(52, 255, 255, 255)
@@ -1265,38 +1181,12 @@ public sealed class FloatingNotesWindow : Window
         StyleButton(_deleteButton, _deleteGlyph, active: false, destructive: true);
     }
 
-    private static Border BuildMiniIconBadge()
-    {
-        var (top, bottom) = PaletteTheme.TileFill(IconTint.Yellow);
-        return new Border
-        {
-            Width = 18,
-            Height = 18,
-            CornerRadius = new CornerRadius(5),
-            Background = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-                GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-            },
-            Child = new TextBlock
-            {
-                Text = "\uE70B",
-                FontFamily = GlyphFont,
-                FontSize = 10,
-                Foreground = Brushes.White,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            },
-        };
-    }
-
     private static (Button Button, TextBlock Glyph) CreateHeaderIconButton(string glyphText, string tooltip)
     {
         var glyph = new TextBlock
         {
             Text = glyphText,
-            FontFamily = GlyphFont,
+            FontFamily = PaletteTheme.GlyphFont,
             FontSize = 12.5,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
@@ -1321,7 +1211,8 @@ public sealed class FloatingNotesWindow : Window
         FontStyle style,
         string tooltip,
         Action onClick,
-        bool monospace = false)
+        bool monospace = false,
+        bool glyph = false)
     {
         var button = new Button
         {
@@ -1330,8 +1221,8 @@ public sealed class FloatingNotesWindow : Window
             Padding = new Thickness(7, 0),
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
-            FontFamily = monospace ? MonoFont : FontFamily.Default,
-            FontSize = monospace ? 11 : 12,
+            FontFamily = glyph ? PaletteTheme.GlyphFont : monospace ? PaletteTheme.MonoFont : FontFamily.Default,
+            FontSize = glyph ? 12.5 : monospace ? 11 : 12,
             FontWeight = weight,
             FontStyle = style,
             Content = label,
@@ -1351,62 +1242,4 @@ public sealed class FloatingNotesWindow : Window
         var clean = string.IsNullOrWhiteSpace(title) ? NoteMarkdown.UntitledTitle : title.Trim();
         return clean.Length <= 32 ? clean : clean[..31].TrimEnd() + "…";
     }
-
-    /// <summary>Synchronously reads Unicode clipboard text for smart Markdown link pasting.</summary>
-    private static string? TryReadClipboardText()
-    {
-        const uint cfUnicodeText = 13;
-        if (!IsClipboardFormatAvailable(cfUnicodeText)) return null;
-
-        for (var attempt = 0; attempt < 3; attempt++)
-        {
-            if (OpenClipboard(IntPtr.Zero))
-            {
-                try
-                {
-                    var handle = GetClipboardData(cfUnicodeText);
-                    if (handle == IntPtr.Zero) return null;
-                    var ptr = GlobalLock(handle);
-                    if (ptr == IntPtr.Zero) return null;
-                    try
-                    {
-                        return Marshal.PtrToStringUni(ptr);
-                    }
-                    finally
-                    {
-                        GlobalUnlock(handle);
-                    }
-                }
-                finally
-                {
-                    CloseClipboard();
-                }
-            }
-            Thread.Sleep(10);
-        }
-
-        return null;
-    }
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool IsClipboardFormatAvailable(uint format);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool OpenClipboard(IntPtr hWndNewOwner);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CloseClipboard();
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr GetClipboardData(uint uFormat);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr GlobalLock(IntPtr hMem);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GlobalUnlock(IntPtr hMem);
 }

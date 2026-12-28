@@ -128,30 +128,25 @@ public sealed record UninstallEnvironment
         string? winstinctInstallDirectory = null,
         IReadOnlyList<string>? additionalProtectedPaths = null)
     {
-        var windowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-        if (string.IsNullOrWhiteSpace(windowsDir)) windowsDir = @"C:\Windows";
+        static string FolderOrDefault(Environment.SpecialFolder folder, string fallback)
+        {
+            var path = Environment.GetFolderPath(folder);
+            return string.IsNullOrWhiteSpace(path) ? fallback : path;
+        }
+
+        var windowsDir = FolderOrDefault(Environment.SpecialFolder.Windows, @"C:\Windows");
         var driveRoot = Path.GetPathRoot(windowsDir) ?? @"C:\";
-        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (string.IsNullOrWhiteSpace(userProfile)) userProfile = $@"{driveRoot}Users\User";
-        var appDataRoaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        if (string.IsNullOrWhiteSpace(appDataRoaming)) appDataRoaming = $@"{userProfile}\AppData\Roaming";
-        var appDataLocal = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (string.IsNullOrWhiteSpace(appDataLocal)) appDataLocal = $@"{userProfile}\AppData\Local";
-        var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-        if (string.IsNullOrWhiteSpace(programFiles)) programFiles = $@"{driveRoot}Program Files";
-        var programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
-        if (string.IsNullOrWhiteSpace(programFilesX86)) programFilesX86 = $@"{driveRoot}Program Files (x86)";
-        var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-        if (string.IsNullOrWhiteSpace(programData)) programData = $@"{driveRoot}ProgramData";
+        var userProfile = FolderOrDefault(Environment.SpecialFolder.UserProfile, $@"{driveRoot}Users\User");
+        var appDataRoaming = FolderOrDefault(Environment.SpecialFolder.ApplicationData, $@"{userProfile}\AppData\Roaming");
+        var appDataLocal = FolderOrDefault(Environment.SpecialFolder.LocalApplicationData, $@"{userProfile}\AppData\Local");
+        var programFiles = FolderOrDefault(Environment.SpecialFolder.ProgramFiles, $@"{driveRoot}Program Files");
+        var programFilesX86 = FolderOrDefault(Environment.SpecialFolder.ProgramFilesX86, $@"{driveRoot}Program Files (x86)");
+        var programData = FolderOrDefault(Environment.SpecialFolder.CommonApplicationData, $@"{driveRoot}ProgramData");
         var usersDir = Path.GetDirectoryName(userProfile.TrimEnd('\\', '/')) ?? $@"{driveRoot}Users";
-        var startMenu = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
-        if (string.IsNullOrWhiteSpace(startMenu)) startMenu = $@"{appDataRoaming}\Microsoft\Windows\Start Menu\Programs";
-        var commonStartMenu = Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms);
-        if (string.IsNullOrWhiteSpace(commonStartMenu)) commonStartMenu = $@"{programData}\Microsoft\Windows\Start Menu\Programs";
-        var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-        if (string.IsNullOrWhiteSpace(desktop)) desktop = $@"{userProfile}\Desktop";
-        var publicDesktop = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
-        if (string.IsNullOrWhiteSpace(publicDesktop)) publicDesktop = $@"{usersDir}\Public\Desktop";
+        var startMenu = FolderOrDefault(Environment.SpecialFolder.Programs, $@"{appDataRoaming}\Microsoft\Windows\Start Menu\Programs");
+        var commonStartMenu = FolderOrDefault(Environment.SpecialFolder.CommonPrograms, $@"{programData}\Microsoft\Windows\Start Menu\Programs");
+        var desktop = FolderOrDefault(Environment.SpecialFolder.DesktopDirectory, $@"{userProfile}\Desktop");
+        var publicDesktop = FolderOrDefault(Environment.SpecialFolder.CommonDesktopDirectory, $@"{usersDir}\Public\Desktop");
 
         return new UninstallEnvironment
         {

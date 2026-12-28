@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using Avalonia.Threading;
+using Winstinct.Core;
 using Winstinct.Core.Updates;
 using Winstinct.Services;
 
@@ -52,18 +53,17 @@ public static class UpdateService
     public const string ReleasesPageUrl = "https://github.com/get1024/Winstinct/releases";
 
     private const int MaxRedirects = 5;
+    private const int DownloadBufferSize = 64 * 1024;
+    private const long ProgressReportIntervalMs = 80;
 
     private static readonly UpdateSchedule DefaultSchedule = new();
     private static readonly HttpClient ApiHttp = CreateApiHttpClient();
     private static readonly HttpClient DownloadHttp = CreateDownloadHttpClient();
 
-    private static UpdateReleaseManifest? _latestAvailable;
+    private static volatile UpdateReleaseManifest? _latestAvailable;
 
     /// <summary>The newest eligible release detected in this session, if newer than the running version.</summary>
     public static UpdateReleaseManifest? LatestAvailable => _latestAvailable;
-
-    /// <summary>Raised whenever <see cref="LatestAvailable"/> changes.</summary>
-    public static event Action<UpdateReleaseManifest?>? UpdateAvailableChanged;
 
     /// <summary>Returns the current running Winstinct <see cref="AppVersion"/> from assembly informational metadata.</summary>
     public static AppVersion GetCurrentVersion()
@@ -142,7 +142,6 @@ public static class UpdateService
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, LatestReleaseApiUrl);
-            request.Headers.UserAgent.ParseAdd("Winstinct");
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
 
             using var response = await ApiHttp.SendAsync(request, HttpCompletionOption.ResponseContentRead, ct).ConfigureAwait(false);
@@ -168,7 +167,7 @@ public static class UpdateService
 
             if (isNewer)
             {
-                SetLatestAvailable(manifest);
+                _latestAvailable = manifest;
                 if (manual)
                 {
                     Dispatcher.UIThread.Post(() => UpdateWindow.ShowOrFocus(core, manifest, current));
@@ -183,7 +182,7 @@ public static class UpdateService
             }
             else
             {
-                SetLatestAvailable(null);
+                _latestAvailable = null;
                 if (manual)
                 {
                     Notify(core, "\uE73E",
@@ -284,11 +283,11 @@ public static class UpdateService
                     L.T("Verified cached update package.", "已复用并校验本地更新包。")));
                 return reused;
             }
-            TryDeleteFile(finalPath);
+            FileSystemSafety.TryDeleteQuietly(finalPath);
         }
 
         // 3. Stream-download installer to .part file
-        TryDeleteFile(partPath);
+        FileSystemSafety.TryDeleteQuietly(partPath);
         try
         {
             using (var resp = await SendTrustedGetAsync(installer.DownloadUrl, ct).ConfigureAwait(false))
@@ -307,10 +306,10 @@ public static class UpdateService
                     FileMode.Create,
                     FileAccess.Write,
                     FileShare.None,
-                    bufferSize: 64 * 1024,
+                    bufferSize: DownloadBufferSize,
                     useAsync: true);
 
-                var buffer = new byte[64 * 1024];
+                var buffer = new byte[DownloadBufferSize];
                 long received = 0;
                 var lastReportTick = Environment.TickCount64;
 
@@ -334,7 +333,7 @@ public static class UpdateService
                     await fileStream.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
 
                     var nowTick = Environment.TickCount64;
-                    if (nowTick - lastReportTick >= 80 || (totalBytes > 0 && received >= totalBytes))
+                    if (nowTick - lastReportTick >= ProgressReportIntervalMs || (totalBytes > 0 && received >= totalBytes))
                     {
                         lastReportTick = nowTick;
                         progress?.Report(new UpdateDownloadProgress(
@@ -353,7 +352,7 @@ public static class UpdateService
                 UpdateDownloadStage.VerifyingChecksum, installer.SizeBytes, installer.SizeBytes,
                 L.T("Verifying SHA-256 integrity…", "正在校验 SHA-256 文件完整性…")));
 
-            await using (var verifyStream = new FileStream(partPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var verifyStream = new FileStream(partPath, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 if (!Sha256SumsParser.VerifySha256(verifyStream, expectedHash))
                 {
@@ -368,16 +367,7 @@ public static class UpdateService
                 UpdateDownloadStage.VerifyingSignature, installer.SizeBytes, installer.SizeBytes,
                 L.T("Verifying digital signature…", "正在验证 Authenticode 数字签名…")));
 
-            var currentExe = Environment.ProcessPath;
-            var currentSig = AuthenticodeVerifier.VerifyFile(currentExe);
-            var downloadedSig = AuthenticodeVerifier.VerifyFile(partPath);
-            var trust = UpdateInstallerPolicy.EvaluateSignatureTrust(
-                currentAppSigned: currentSig.IsSigned && currentSig.IsValid,
-                currentPublisherCn: currentSig.PublisherCn,
-                downloadedSigned: downloadedSig.IsSigned,
-                downloadedValid: downloadedSig.IsValid,
-                downloadedPublisherCn: downloadedSig.PublisherCn);
-
+            var (downloadedSig, trust) = EvaluateInstallerSignature(partPath);
             if (!trust.Allowed)
             {
                 throw new InvalidOperationException(trust.Reason);
@@ -394,7 +384,7 @@ public static class UpdateService
         }
         catch
         {
-            TryDeleteFile(partPath);
+            FileSystemSafety.TryDeleteQuietly(partPath);
             throw;
         }
     }
@@ -429,12 +419,24 @@ public static class UpdateService
             WorkingDirectory = Path.GetDirectoryName(package.InstallerPath) ?? AppPaths.UpdatesDir,
         };
 
-        var proc = Process.Start(startInfo)
+        using var proc = Process.Start(startInfo)
             ?? throw new InvalidOperationException(L.T("Failed to launch Winstinct installer.", "无法启动 Winstinct 安装程序。"));
-        _ = proc;
 
         // Exit immediately on the UI thread so Local\Winstinct.Instance mutex and DLL locks release cleanly.
         Dispatcher.UIThread.Post(() => core.Quit());
+    }
+
+    private static (AuthenticodeResult Signature, SignatureTrustDecision Trust) EvaluateInstallerSignature(string installerPath)
+    {
+        var currentSig = AuthenticodeVerifier.VerifyFile(Environment.ProcessPath);
+        var downloadedSig = AuthenticodeVerifier.VerifyFile(installerPath);
+        var trust = UpdateInstallerPolicy.EvaluateSignatureTrust(
+            currentAppSigned: currentSig.IsSigned && currentSig.IsValid,
+            currentPublisherCn: currentSig.PublisherCn,
+            downloadedSigned: downloadedSig.IsSigned,
+            downloadedValid: downloadedSig.IsValid,
+            downloadedPublisherCn: downloadedSig.PublisherCn);
+        return (downloadedSig, trust);
     }
 
     private static VerifiedUpdatePackage? TryValidateExistingFile(
@@ -447,15 +449,7 @@ public static class UpdateService
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             if (!Sha256SumsParser.VerifySha256(fs, expectedHash)) return null;
 
-            var currentSig = AuthenticodeVerifier.VerifyFile(Environment.ProcessPath);
-            var downloadedSig = AuthenticodeVerifier.VerifyFile(path);
-            var trust = UpdateInstallerPolicy.EvaluateSignatureTrust(
-                currentAppSigned: currentSig.IsSigned && currentSig.IsValid,
-                currentPublisherCn: currentSig.PublisherCn,
-                downloadedSigned: downloadedSig.IsSigned,
-                downloadedValid: downloadedSig.IsValid,
-                downloadedPublisherCn: downloadedSig.PublisherCn);
-
+            var (downloadedSig, trust) = EvaluateInstallerSignature(path);
             return trust.Allowed
                 ? new VerifiedUpdatePackage(manifest, path, expectedHash, downloadedSig, trust)
                 : null;
@@ -479,7 +473,6 @@ public static class UpdateService
             }
 
             using var req = new HttpRequestMessage(HttpMethod.Get, currentUrl);
-            req.Headers.UserAgent.ParseAdd("Winstinct");
 
             var resp = await DownloadHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             if (IsRedirect(resp.StatusCode) && resp.Headers.Location is { } loc)
@@ -545,18 +538,6 @@ public static class UpdateService
                 $"正在下载安装包… {recMb:0.1} / {totMb:0.1} MB（{pct}%）");
         }
         return L.T($"Downloading installer… {recMb:0.1} MB", $"正在下载安装包… {recMb:0.1} MB");
-    }
-
-    private static void SetLatestAvailable(UpdateReleaseManifest? manifest)
-    {
-        _latestAvailable = manifest;
-        UpdateAvailableChanged?.Invoke(manifest);
-    }
-
-    private static void TryDeleteFile(string path)
-    {
-        try { if (File.Exists(path)) File.Delete(path); }
-        catch { /* ignored */ }
     }
 
     private static HttpClient CreateApiHttpClient()

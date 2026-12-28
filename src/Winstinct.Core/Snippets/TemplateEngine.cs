@@ -50,9 +50,7 @@ public static class TemplateEngine
         ArgumentNullException.ThrowIfNull(template);
         ArgumentNullException.ThrowIfNull(context);
 
-        var snippets = context.Snippets is { Count: > 0 }
-            ? context.Snippets.OrderBy(s => s.Id, StringComparer.Ordinal).ToList()
-            : null;
+        var snippets = SortSnippets(context.Snippets);
 
         var state = ExpandInternal(template, context, snippets, depth: 0, visitedIds: []);
         var finalText = state.Builder.ToString();
@@ -73,9 +71,7 @@ public static class TemplateEngine
     {
         ArgumentNullException.ThrowIfNull(template);
 
-        var sortedSnippets = snippets is { Count: > 0 }
-            ? snippets.OrderBy(s => s.Id, StringComparer.Ordinal).ToList()
-            : null;
+        var sortedSnippets = SortSnippets(snippets);
 
         var occurrences = new List<ArgumentToken>();
         CollectArguments(template, sortedSnippets, depth: 0, visitedIds: [], occurrences);
@@ -107,6 +103,11 @@ public static class TemplateEngine
 
         return result;
     }
+
+    private static List<SnippetEntry>? SortSnippets(IReadOnlyList<SnippetEntry>? snippets) =>
+        snippets is { Count: > 0 }
+            ? snippets.OrderBy(s => s.Id, StringComparer.Ordinal).ToList()
+            : null;
 
     private static void CollectArguments(
         string template,
@@ -378,34 +379,12 @@ public static class TemplateEngine
                 Modifier.Uppercase => result.ToUpperInvariant(),
                 Modifier.Lowercase => result.ToLowerInvariant(),
                 Modifier.Trim => result.Trim(),
-                Modifier.PercentEncode => PercentEncode(result),
+                Modifier.PercentEncode => Uri.EscapeDataString(result),
                 Modifier.JsonStringify => JsonEscape(result),
-                Modifier.Raw => result,
                 _ => result,
             };
         }
         return result;
-    }
-
-    private static string PercentEncode(string value)
-    {
-        var bytes = Encoding.UTF8.GetBytes(value);
-        var sb = new StringBuilder(bytes.Length * 2);
-        foreach (var b in bytes)
-        {
-            if ((b is >= (byte)'A' and <= (byte)'Z')
-                || (b is >= (byte)'a' and <= (byte)'z')
-                || (b is >= (byte)'0' and <= (byte)'9')
-                || b is (byte)'-' or (byte)'.' or (byte)'_' or (byte)'~')
-            {
-                sb.Append((char)b);
-            }
-            else
-            {
-                sb.Append('%').Append(b.ToString("X2", CultureInfo.InvariantCulture));
-            }
-        }
-        return sb.ToString();
     }
 
     private static string JsonEscape(string value)
@@ -433,17 +412,17 @@ public static class TemplateEngine
 
     private static SnippetEntry? ResolveSnippetReference(string key, IReadOnlyList<SnippetEntry> snippets)
     {
-        var enabled = snippets.Where(s => s.Enabled).ToList();
-        foreach (var snippet in enabled)
+        foreach (var snippet in snippets)
         {
-            if (string.Equals(snippet.Name, key, StringComparison.OrdinalIgnoreCase))
+            if (snippet.Enabled && string.Equals(snippet.Name, key, StringComparison.OrdinalIgnoreCase))
             {
                 return snippet;
             }
         }
-        foreach (var snippet in enabled)
+        foreach (var snippet in snippets)
         {
-            if (!string.IsNullOrWhiteSpace(snippet.Keyword)
+            if (snippet.Enabled
+                && !string.IsNullOrWhiteSpace(snippet.Keyword)
                 && string.Equals(snippet.Keyword.Trim(), key, StringComparison.OrdinalIgnoreCase))
             {
                 return snippet;
@@ -742,7 +721,6 @@ public static class TemplateEngine
         }
 
         var amountSpan = raw.AsSpan(0, raw.Length - 1);
-        if (amountSpan.IsEmpty) return false;
         if (!int.TryParse(amountSpan, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value))
         {
             return false;
@@ -884,7 +862,6 @@ public static class TemplateEngine
                 {
                     pos++;
                 }
-                if (pos == argStart) return null;
                 positional.Add(head[argStart..pos]);
             }
         }

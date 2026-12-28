@@ -1,4 +1,3 @@
-using System.Text.Encodings.Web;
 using System.Text.Json;
 using Winstinct.Core.Launcher;
 
@@ -43,16 +42,6 @@ public sealed class LauncherCustomizationStore
         public Dictionary<string, string> EntryHotkeys { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
-
     private readonly string? _filePath;
     private readonly Dictionary<string, string> _aliases = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _hidden = new(StringComparer.OrdinalIgnoreCase);
@@ -72,59 +61,29 @@ public sealed class LauncherCustomizationStore
 
         try
         {
-            var doc = JsonSerializer.Deserialize<PersistedDocument>(File.ReadAllText(filePath), JsonOptions);
+            var doc = JsonSerializer.Deserialize<PersistedDocument>(File.ReadAllText(filePath), CoreJsonOptions.Indented);
             if (doc is null) return;
 
-            foreach (var (k, v) in doc.Aliases)
+            LoadTrimmedMap(doc.Aliases, _aliases);
+            if (doc.HiddenEntries is not null)
             {
-                if (!string.IsNullOrWhiteSpace(k) && !string.IsNullOrWhiteSpace(v))
+                foreach (var id in doc.HiddenEntries)
                 {
-                    _aliases[k.Trim()] = v.Trim();
+                    if (!string.IsNullOrWhiteSpace(id)) _hidden.Add(id.Trim());
                 }
             }
-            foreach (var id in doc.HiddenEntries)
-            {
-                if (!string.IsNullOrWhiteSpace(id)) _hidden.Add(id.Trim());
-            }
-            foreach (var (k, v) in doc.EntryHotkeys)
-            {
-                if (!string.IsNullOrWhiteSpace(k) && !string.IsNullOrWhiteSpace(v))
-                {
-                    _hotkeys[k.Trim()] = v.Trim();
-                }
-            }
+            LoadTrimmedMap(doc.EntryHotkeys, _hotkeys);
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
-            _aliases.Clear();
-            _hidden.Clear();
-            _hotkeys.Clear();
         }
     }
 
     public string? GetAlias(string entryId) =>
         !string.IsNullOrWhiteSpace(entryId) && _aliases.TryGetValue(entryId.Trim(), out var alias) ? alias : null;
 
-    public void SetAlias(string entryId, string? alias)
-    {
-        if (string.IsNullOrWhiteSpace(entryId)) return;
-        var key = entryId.Trim();
-        var trimmed = alias?.Trim();
-
-        if (string.IsNullOrEmpty(trimmed))
-        {
-            if (_aliases.Remove(key)) Commit();
-            return;
-        }
-
-        if (_aliases.TryGetValue(key, out var existing) && string.Equals(existing, trimmed, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        _aliases[key] = trimmed;
-        Commit();
-    }
+    public void SetAlias(string entryId, string? alias) =>
+        SetMapValue(_aliases, entryId, alias, StringComparison.Ordinal);
 
     public bool IsHidden(string entryId) =>
         !string.IsNullOrWhiteSpace(entryId) && _hidden.Contains(entryId.Trim());
@@ -137,39 +96,11 @@ public sealed class LauncherCustomizationStore
         if (changed) Commit();
     }
 
-    public bool ToggleHidden(string entryId)
-    {
-        var next = !IsHidden(entryId);
-        SetHidden(entryId, next);
-        return next;
-    }
-
     public string? GetHotkey(string entryId) =>
         !string.IsNullOrWhiteSpace(entryId) && _hotkeys.TryGetValue(entryId.Trim(), out var chord) ? chord : null;
 
-    public void SetHotkey(string entryId, string? chord)
-    {
-        if (string.IsNullOrWhiteSpace(entryId)) return;
-        var key = entryId.Trim();
-        var trimmed = chord?.Trim();
-
-        if (string.IsNullOrEmpty(trimmed))
-        {
-            if (_hotkeys.Remove(key)) Commit();
-            return;
-        }
-
-        if (_hotkeys.TryGetValue(key, out var existing) && string.Equals(existing, trimmed, StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
-        _hotkeys[key] = trimmed;
-        Commit();
-    }
-
-    /// <summary>Returns the entry ID that currently holds <paramref name="chord"/>, if any.</summary>
-    public string? FindEntryByHotkey(string chord) => FindHotkeyConflict(chord, excludingEntryId: null);
+    public void SetHotkey(string entryId, string? chord) =>
+        SetMapValue(_hotkeys, entryId, chord, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Returns another entry ID already bound to <paramref name="chord"/>, or null when free.</summary>
     public string? FindHotkeyConflict(string chord, string? excludingEntryId = null)
@@ -216,7 +147,40 @@ public sealed class LauncherCustomizationStore
         new HashSet<string>(_hidden, StringComparer.OrdinalIgnoreCase),
         new Dictionary<string, string>(_hotkeys, StringComparer.OrdinalIgnoreCase));
 
-    private static string NormalizeChord(string chord)
+    private static void LoadTrimmedMap(Dictionary<string, string>? source, Dictionary<string, string> target)
+    {
+        if (source is null) return;
+        foreach (var (k, v) in source)
+        {
+            if (!string.IsNullOrWhiteSpace(k) && !string.IsNullOrWhiteSpace(v))
+            {
+                target[k.Trim()] = v.Trim();
+            }
+        }
+    }
+
+    private void SetMapValue(Dictionary<string, string> map, string entryId, string? value, StringComparison comparison)
+    {
+        if (string.IsNullOrWhiteSpace(entryId)) return;
+        var key = entryId.Trim();
+        var trimmed = value?.Trim();
+
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            if (map.Remove(key)) Commit();
+            return;
+        }
+
+        if (map.TryGetValue(key, out var existing) && string.Equals(existing, trimmed, comparison))
+        {
+            return;
+        }
+
+        map[key] = trimmed;
+        Commit();
+    }
+
+    public static string NormalizeChord(string chord)
     {
         var tokens = chord
             .Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -246,6 +210,6 @@ public sealed class LauncherCustomizationStore
             HiddenEntries = _hidden.OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList(),
             EntryHotkeys = new Dictionary<string, string>(_hotkeys, StringComparer.OrdinalIgnoreCase),
         };
-        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, JsonOptions));
+        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, CoreJsonOptions.Indented));
     }
 }

@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-
 namespace Winstinct.Core.CloudSync;
 
 /// <summary>Supported Cloud Sync transport backends.</summary>
@@ -50,9 +48,6 @@ public sealed record SyncRecord(
     string ContentSha256,
     byte[]? Payload)
 {
-    /// <summary>Canonical authenticated associated data string (<c>Key|Category</c>) bound into E2EE envelopes.</summary>
-    public string AssociatedData => BuildAssociatedData(Key, Category);
-
     /// <summary>Formats canonical authenticated associated data (<c>Key|Category</c>) for AEAD context binding.</summary>
     public static string BuildAssociatedData(string key, SyncCategory category)
     {
@@ -62,7 +57,7 @@ public sealed record SyncRecord(
 
     /// <summary>Computes the lowercase 64-character SHA-256 hex digest of <paramref name="payload"/>.</summary>
     public static string ComputeContentSha256(ReadOnlySpan<byte> payload) =>
-        Convert.ToHexStringLower(SHA256.HashData(payload));
+        CoreFormatting.ComputeSha256Hex(payload);
 }
 
 /// <summary>Winning side chosen by the deterministic Last-Write-Wins conflict resolver.</summary>

@@ -11,6 +11,9 @@ public static class IcsParser
 {
     private const int MaxRecurrenceIterations = 10_000;
 
+    private static readonly string[] DateTimeFormats = ["yyyyMMdd'T'HHmmss", "yyyyMMdd'T'HHmm"];
+    private static readonly Dictionary<string, string> EmptyParameters = new(StringComparer.OrdinalIgnoreCase);
+
     private static readonly Dictionary<string, string> LegacyTimeZoneAliases = new(StringComparer.OrdinalIgnoreCase)
     {
         ["UTC"] = "UTC",
@@ -149,7 +152,7 @@ public static class IcsParser
         DateTimeOffset windowStartUtc,
         DateTimeOffset windowEndUtc,
         string? calendarName = null,
-        string colorHex = "#3B82F6",
+        string colorHex = CalendarEvent.DefaultColorHex,
         TimeZoneInfo? defaultTimeZone = null)
     {
         if (string.IsNullOrWhiteSpace(icsContent))
@@ -234,7 +237,7 @@ public static class IcsParser
         var effectiveCalendarName = !string.IsNullOrWhiteSpace(calendarName)
             ? calendarName.Trim()
             : (detectedCalendarName ?? "Calendar");
-        var effectiveColor = string.IsNullOrWhiteSpace(colorHex) ? "#3B82F6" : colorHex.Trim();
+        var effectiveColor = string.IsNullOrWhiteSpace(colorHex) ? CalendarEvent.DefaultColorHex : colorHex.Trim();
 
         // Track overridden occurrences (UID + RECURRENCE-ID) so master RRULE doesn't duplicate edited instances.
         var overriddenOccurrences = new HashSet<(string Uid, DateTimeOffset RecurrenceUtc)>();
@@ -260,7 +263,7 @@ public static class IcsParser
                 : $"ics-event-{index + 1}";
 
             var duration = ComputeDuration(dtStart, raw.DtEnd, raw.Duration);
-            var title = string.IsNullOrWhiteSpace(raw.Summary) ? "Untitled Event" : raw.Summary.Trim();
+            var title = string.IsNullOrWhiteSpace(raw.Summary) ? CalendarEvent.DefaultTitle : raw.Summary.Trim();
             var location = string.IsNullOrWhiteSpace(raw.Location) ? null : raw.Location.Trim();
             var notes = string.IsNullOrWhiteSpace(raw.Description) ? null : raw.Description.Trim();
             var isCancelled = string.Equals(raw.Status?.Trim(), "CANCELLED", StringComparison.OrdinalIgnoreCase);
@@ -271,6 +274,10 @@ public static class IcsParser
                 notes,
                 raw.AltDescription);
             var attendees = raw.Attendees.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+            CalendarEvent CreateEvent(string id, DateTimeOffset startUtc, DateTimeOffset endUtc) =>
+                new(id, title, startUtc, endUtc, location, notes, meetingLink,
+                    effectiveCalendarName, effectiveColor, dtStart.IsDateOnly, isCancelled, attendees);
 
             if (!string.IsNullOrWhiteSpace(raw.RRule) && TryParseRRule(raw.RRule, out var rule))
             {
@@ -293,20 +300,7 @@ public static class IcsParser
                         continue;
                     }
 
-                    var occId = $"{baseId}#{occStartUtc:yyyyMMddTHHmmssZ}";
-                    events.Add(new CalendarEvent(
-                        occId,
-                        title,
-                        occStartUtc,
-                        occEndUtc,
-                        location,
-                        notes,
-                        meetingLink,
-                        effectiveCalendarName,
-                        effectiveColor,
-                        dtStart.IsDateOnly,
-                        isCancelled,
-                        attendees));
+                    events.Add(CreateEvent($"{baseId}#{occStartUtc:yyyyMMddTHHmmssZ}", occStartUtc, occEndUtc));
                 }
             }
             else
@@ -322,19 +316,7 @@ public static class IcsParser
                     ? $"{baseId}#{recId.Utc:yyyyMMddTHHmmssZ}"
                     : baseId;
 
-                events.Add(new CalendarEvent(
-                    id,
-                    title,
-                    evStartUtc,
-                    evEndUtc,
-                    location,
-                    notes,
-                    meetingLink,
-                    effectiveCalendarName,
-                    effectiveColor,
-                    dtStart.IsDateOnly,
-                    isCancelled,
-                    attendees));
+                events.Add(CreateEvent(id, evStartUtc, evEndUtc));
             }
         }
 
@@ -350,7 +332,7 @@ public static class IcsParser
         return events;
     }
 
-    internal static bool TryResolveTimeZone(string? rawId, out TimeZoneInfo timeZone)
+    private static bool TryResolveTimeZone(string? rawId, out TimeZoneInfo timeZone)
     {
         timeZone = TimeZoneInfo.Utc;
         if (string.IsNullOrWhiteSpace(rawId))
@@ -364,34 +346,19 @@ public static class IcsParser
             return false;
         }
 
-        if (TryFindSystemTimeZone(cleaned, out timeZone))
-        {
-            return true;
-        }
-
-        if (LegacyTimeZoneAliases.TryGetValue(cleaned, out var alias) && TryFindSystemTimeZone(alias, out timeZone))
+        if (TryFindSystemOrAliasTimeZone(cleaned, out timeZone))
         {
             return true;
         }
 
         // Handle prefixes like "/citrix/America/New_York" or "/mozilla.org/20070129_1/America/New_York".
         var parts = cleaned.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length >= 2)
-        {
-            var tail2 = $"{parts[^2]}/{parts[^1]}";
-            if (TryFindSystemTimeZone(tail2, out timeZone))
-            {
-                return true;
-            }
-
-            if (LegacyTimeZoneAliases.TryGetValue(tail2, out var tailAlias) && TryFindSystemTimeZone(tailAlias, out timeZone))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return parts.Length >= 2 && TryFindSystemOrAliasTimeZone($"{parts[^2]}/{parts[^1]}", out timeZone);
     }
+
+    private static bool TryFindSystemOrAliasTimeZone(string id, out TimeZoneInfo timeZone) =>
+        TryFindSystemTimeZone(id, out timeZone)
+        || (LegacyTimeZoneAliases.TryGetValue(id, out var alias) && TryFindSystemTimeZone(alias, out timeZone));
 
     private static bool TryFindSystemTimeZone(string id, out TimeZoneInfo timeZone)
     {
@@ -526,7 +493,7 @@ public static class IcsParser
         return dtStart.IsDateOnly ? TimeSpan.FromDays(1) : TimeSpan.Zero;
     }
 
-    private static bool OverlapsWindow(
+    internal static bool OverlapsWindow(
         DateTimeOffset startUtc,
         DateTimeOffset endUtc,
         DateTimeOffset windowStartUtc,
@@ -580,7 +547,7 @@ public static class IcsParser
             var trimmed = val[..^1];
             if (DateTime.TryParseExact(
                 trimmed,
-                ["yyyyMMdd'T'HHmmss", "yyyyMMdd'T'HHmm"],
+                DateTimeFormats,
                 CultureInfo.InvariantCulture,
                 DateTimeStyles.None,
                 out var utcDateTime))
@@ -596,7 +563,7 @@ public static class IcsParser
         // Local or TZID-qualified date-time (YYYYMMDDTHHMMSS)
         if (DateTime.TryParseExact(
             val,
-            ["yyyyMMdd'T'HHmmss", "yyyyMMdd'T'HHmm"],
+            DateTimeFormats,
             CultureInfo.InvariantCulture,
             DateTimeStyles.None,
             out var localDt))
@@ -610,7 +577,7 @@ public static class IcsParser
         return false;
     }
 
-    private static DateTimeOffset ToUtcFromWallTime(DateTime unspecifiedLocal, TimeZoneInfo tz)
+    internal static DateTimeOffset ToUtcFromWallTime(DateTime unspecifiedLocal, TimeZoneInfo tz)
     {
         if (tz.IsInvalidTime(unspecifiedLocal))
         {
@@ -785,7 +752,7 @@ public static class IcsParser
             return true;
         }
 
-        if (TryParseIcsDateTime(trimmed, new Dictionary<string, string>(), TimeZoneInfo.Utc, out var parsed))
+        if (TryParseIcsDateTime(trimmed, EmptyParameters, TimeZoneInfo.Utc, out var parsed))
         {
             untilUtc = parsed.Utc;
             return true;
@@ -828,6 +795,34 @@ public static class IcsParser
             yield break;
         }
 
+        var emitted = 0;
+        foreach (var wall in EnumerateRecurrenceWallTimes(dtStart, rule, duration, windowStartUtc))
+        {
+            var occUtc = ToUtcFromWallTime(wall, tz);
+            if (occUtc > effectiveEndLimit)
+            {
+                yield break;
+            }
+
+            emitted++;
+            if (rule.Count is { } maxCount && emitted > maxCount)
+            {
+                yield break;
+            }
+
+            if (OverlapsWindow(occUtc, occUtc + duration, windowStartUtc, windowEndUtc))
+            {
+                yield return occUtc;
+            }
+        }
+    }
+
+    private static IEnumerable<DateTime> EnumerateRecurrenceWallTimes(
+        ParsedIcsDateTime dtStart,
+        ParsedRRule rule,
+        TimeSpan duration,
+        DateTimeOffset windowStartUtc)
+    {
         if (rule.Freq == "DAILY")
         {
             var startStep = 0;
@@ -842,33 +837,9 @@ public static class IcsParser
                 }
             }
 
-            var emitted = 0;
             for (var i = 0; i < MaxRecurrenceIterations; i++)
             {
-                var step = startStep + i;
-                var wall = dtStart.LocalWallTime.AddDays((long)step * rule.Interval);
-                var occUtc = ToUtcFromWallTime(wall, tz);
-
-                if (resolvedUntilUtc is { } u && occUtc > u)
-                {
-                    yield break;
-                }
-
-                if (occUtc > windowEndUtc)
-                {
-                    yield break;
-                }
-
-                emitted++;
-                if (rule.Count is { } maxCount && emitted > maxCount)
-                {
-                    yield break;
-                }
-
-                if (OverlapsWindow(occUtc, occUtc + duration, windowStartUtc, windowEndUtc))
-                {
-                    yield return occUtc;
-                }
+                yield return dtStart.LocalWallTime.AddDays((long)(startStep + i) * rule.Interval);
             }
 
             yield break;
@@ -898,17 +869,10 @@ public static class IcsParser
                 }
             }
 
-            var emitted = 0;
             var iterations = 0;
             for (var weekStep = startWeekIndex; iterations < MaxRecurrenceIterations; weekStep++)
             {
                 var weekStartDate = firstWeekStartDate.AddDays((long)weekStep * rule.Interval * 7);
-                var weekFirstInstant = ToUtcFromWallTime(DateTime.SpecifyKind(weekStartDate + wallTimeOfDay, DateTimeKind.Unspecified), tz);
-                if (weekFirstInstant > windowEndUtc && weekFirstInstant > effectiveEndLimit)
-                {
-                    yield break;
-                }
-
                 foreach (var dayOffset in sortedOffsets)
                 {
                     iterations++;
@@ -923,27 +887,7 @@ public static class IcsParser
                         continue;
                     }
 
-                    var occUtc = ToUtcFromWallTime(candidateWall, tz);
-                    if (resolvedUntilUtc is { } u && occUtc > u)
-                    {
-                        yield break;
-                    }
-
-                    if (occUtc > windowEndUtc)
-                    {
-                        yield break;
-                    }
-
-                    emitted++;
-                    if (rule.Count is { } maxCount && emitted > maxCount)
-                    {
-                        yield break;
-                    }
-
-                    if (OverlapsWindow(occUtc, occUtc + duration, windowStartUtc, windowEndUtc))
-                    {
-                        yield return occUtc;
-                    }
+                    yield return candidateWall;
                 }
             }
 
@@ -954,7 +898,6 @@ public static class IcsParser
         {
             var anchorDay = dtStart.LocalWallTime.Day;
             var wallTimeOfDay = dtStart.LocalWallTime.TimeOfDay;
-            var emitted = 0;
 
             for (var step = 0; step < MaxRecurrenceIterations; step++)
             {
@@ -965,31 +908,9 @@ public static class IcsParser
                     continue;
                 }
 
-                var candidateWall = DateTime.SpecifyKind(
+                yield return DateTime.SpecifyKind(
                     new DateTime(baseMonth.Year, baseMonth.Month, anchorDay) + wallTimeOfDay,
                     DateTimeKind.Unspecified);
-                var occUtc = ToUtcFromWallTime(candidateWall, tz);
-
-                if (resolvedUntilUtc is { } u && occUtc > u)
-                {
-                    yield break;
-                }
-
-                if (occUtc > windowEndUtc)
-                {
-                    yield break;
-                }
-
-                emitted++;
-                if (rule.Count is { } maxCount && emitted > maxCount)
-                {
-                    yield break;
-                }
-
-                if (OverlapsWindow(occUtc, occUtc + duration, windowStartUtc, windowEndUtc))
-                {
-                    yield return occUtc;
-                }
             }
         }
     }

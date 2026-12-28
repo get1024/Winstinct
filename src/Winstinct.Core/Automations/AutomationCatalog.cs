@@ -1,4 +1,3 @@
-using System.Globalization;
 using Winstinct.Core.Launcher;
 using Winstinct.Core.Search;
 
@@ -20,6 +19,7 @@ public static class AutomationDiscovery
     {
         ArgumentNullException.ThrowIfNull(filePaths);
 
+        var readLastModified = getLastModified ?? TryReadLastWriteTimeUtc;
         var descriptors = new List<DiscoveredScriptFile>();
         foreach (var rawPath in filePaths)
         {
@@ -28,16 +28,7 @@ public static class AutomationDiscovery
             if (!TryClassifyScriptExtension(path, out _)) continue;
             if (Path.GetFileName(path).StartsWith('.')) continue;
 
-            DateTimeOffset? lastModified;
-            if (getLastModified is not null)
-            {
-                lastModified = getLastModified(path);
-            }
-            else
-            {
-                lastModified = TryReadLastWriteTimeUtc(path);
-            }
-
+            var lastModified = readLastModified(path);
             var header = readHeader?.Invoke(path);
             descriptors.Add(new DiscoveredScriptFile(path, lastModified, header));
         }
@@ -121,8 +112,8 @@ public static class AutomationDiscovery
                 Name: name,
                 Kind: AutomationKind.ScheduledTask,
                 Target: target,
-                Description: string.IsNullOrWhiteSpace(task.Description) ? null : task.Description.Trim(),
-                Arguments: string.IsNullOrWhiteSpace(task.Arguments) ? null : task.Arguments.Trim(),
+                Description: TrimOrNull(task.Description),
+                Arguments: TrimOrNull(task.Arguments),
                 LastModified: task.LastModified));
         }
 
@@ -155,7 +146,7 @@ public static class AutomationDiscovery
                 Name: name,
                 Kind: AutomationKind.PowerAutomate,
                 Target: uri,
-                Description: string.IsNullOrWhiteSpace(flow.Description) ? null : flow.Description.Trim(),
+                Description: TrimOrNull(flow.Description),
                 Arguments: null,
                 LastModified: flow.LastModified));
         }
@@ -183,6 +174,9 @@ public static class AutomationDiscovery
         kind = default;
         return false;
     }
+
+    internal static string? TrimOrNull(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static string BuildScriptId(string target) =>
         $"script:{target.Replace('/', '\\').ToLowerInvariant()}";
@@ -319,8 +313,6 @@ public static class AutomationDiscovery
 /// </summary>
 public sealed class AutomationCatalog
 {
-    private static readonly CompareInfo Collation = CultureInfo.InvariantCulture.CompareInfo;
-
     private readonly List<AutomationEntry> _entries = [];
     private readonly Dictionary<string, SearchProfile> _profiles = new(StringComparer.Ordinal);
 
@@ -356,14 +348,19 @@ public sealed class AutomationCatalog
     public void UpsertRange(IEnumerable<AutomationEntry> entries)
     {
         ArgumentNullException.ThrowIfNull(entries);
-        var changed = false;
+        var validated = new List<AutomationEntry>();
         foreach (var entry in entries)
         {
             ValidateEntry(entry);
-            UpsertCore(entry);
-            changed = true;
+            validated.Add(entry);
         }
-        if (changed) RebuildIndex();
+        if (validated.Count == 0) return;
+
+        foreach (var entry in validated)
+        {
+            UpsertCore(entry);
+        }
+        RebuildIndex();
     }
 
     public bool Remove(string id)
@@ -378,7 +375,7 @@ public sealed class AutomationCatalog
     public void ReplaceKind(AutomationKind kind, IEnumerable<AutomationEntry> entries)
     {
         ArgumentNullException.ThrowIfNull(entries);
-        _entries.RemoveAll(e => e.Kind == kind);
+        var validated = new List<AutomationEntry>();
         foreach (var entry in entries)
         {
             ValidateEntry(entry);
@@ -386,6 +383,12 @@ public sealed class AutomationCatalog
             {
                 throw new ArgumentException($"Expected automation kind '{kind}', got '{entry.Kind}'.", nameof(entries));
             }
+            validated.Add(entry);
+        }
+
+        _entries.RemoveAll(e => e.Kind == kind);
+        foreach (var entry in validated)
+        {
             UpsertCore(entry);
         }
         RebuildIndex();
@@ -478,9 +481,8 @@ public sealed class AutomationCatalog
 
     internal static int CompareDisplayOrder(AutomationEntry left, AutomationEntry right)
     {
-        var nameCmp = Collation.Compare(
-            left.Name, right.Name, CompareOptions.IgnoreCase | CompareOptions.NumericOrdering);
-        if (nameCmp != 0) return Math.Sign(nameCmp);
+        var nameCmp = SearchNormalization.CompareNatural(left.Name, right.Name);
+        if (nameCmp != 0) return nameCmp;
 
         var kindCmp = left.Kind.CompareTo(right.Kind);
         if (kindCmp != 0) return kindCmp;
@@ -495,8 +497,8 @@ public sealed class AutomationCatalog
             Id = entry.Id.Trim(),
             Name = entry.Name.Trim(),
             Target = entry.Target.Trim(),
-            Description = string.IsNullOrWhiteSpace(entry.Description) ? null : entry.Description.Trim(),
-            Arguments = string.IsNullOrWhiteSpace(entry.Arguments) ? null : entry.Arguments.Trim(),
+            Description = AutomationDiscovery.TrimOrNull(entry.Description),
+            Arguments = AutomationDiscovery.TrimOrNull(entry.Arguments),
         };
 
         var index = _entries.FindIndex(e => string.Equals(e.Id, normalized.Id, StringComparison.OrdinalIgnoreCase));
@@ -564,22 +566,11 @@ public sealed class AutomationCatalog
             keywords.Add("flow");
         }
 
-        var profile = EntryNaming.Profile(new EntryNaming.Sources(entry.Name)
+        return EntryNaming.Profile(new EntryNaming.Sources(entry.Name)
         {
             AlternateTitles = alternates,
             Subtitle = entry.Description ?? entry.KindLabel,
             Keywords = keywords,
-        });
-
-        // Keep direct (non-transliterated) folded name so direct CJK queries match alongside Pinyin.
-        var directName = new SearchText(entry.Name, transliterated: false);
-        if (!directName.IsEmpty && !directName.Equals(profile.Title))
-        {
-            var expanded = new List<SearchText>(profile.AlternateTitles.Count + 1) { directName };
-            expanded.AddRange(profile.AlternateTitles);
-            return profile with { AlternateTitles = expanded };
-        }
-
-        return profile;
+        }).WithDirectTitle(entry.Name);
     }
 }

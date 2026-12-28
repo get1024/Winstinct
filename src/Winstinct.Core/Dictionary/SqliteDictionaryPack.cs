@@ -16,6 +16,9 @@ namespace Winstinct.Core.Dictionary;
 /// </remarks>
 public sealed class SqliteDictionaryPack : IDisposable
 {
+    private static readonly string[] PosColumnCandidates = ["part_of_speech", "pos"];
+    private static readonly string[] ChineseGlossColumnCandidates = ["chinese_gloss", "zh_gloss", "chinese", "translation"];
+
     private enum SchemaKind
     {
         FlatEntries,
@@ -90,9 +93,9 @@ public sealed class SqliteDictionaryPack : IDisposable
                     var cols = new FlatColumns(
                         Word: "w.word",
                         Phonetic: wordCols.Contains("phonetic") ? "w.phonetic" : null,
-                        PartOfSpeech: PickFirst(senseCols, "part_of_speech", "pos") is { } pos ? $"s.{pos}" : null,
+                        PartOfSpeech: PickFirst(senseCols, PosColumnCandidates) is { } pos ? $"s.{pos}" : null,
                         Definition: "s.definition",
-                        ChineseGloss: PickFirst(senseCols, "chinese_gloss", "zh_gloss", "chinese", "translation") is { } zh ? $"s.{zh}" : null,
+                        ChineseGloss: PickFirst(senseCols, ChineseGlossColumnCandidates) is { } zh ? $"s.{zh}" : null,
                         Example: senseCols.Contains("example") ? "s.example" : null,
                         Synonyms: senseCols.Contains("synonyms") ? "s.synonyms" : null,
                         Antonyms: senseCols.Contains("antonyms") ? "s.antonyms" : null);
@@ -111,9 +114,9 @@ public sealed class SqliteDictionaryPack : IDisposable
                 var flat = new FlatColumns(
                     Word: wordCol,
                     Phonetic: PickFirst(cols, "phonetic", "ipa", "pronunciation"),
-                    PartOfSpeech: PickFirst(cols, "part_of_speech", "pos"),
+                    PartOfSpeech: PickFirst(cols, PosColumnCandidates),
                     Definition: defCol,
-                    ChineseGloss: PickFirst(cols, "chinese_gloss", "zh_gloss", "chinese", "translation"),
+                    ChineseGloss: PickFirst(cols, ChineseGlossColumnCandidates),
                     Example: PickFirst(cols, "example", "example_sentence"),
                     Synonyms: PickFirst(cols, "synonyms"),
                     Antonyms: PickFirst(cols, "antonyms"));

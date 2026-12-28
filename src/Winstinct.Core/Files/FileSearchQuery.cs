@@ -80,15 +80,7 @@ public static class FileSearchQuery
         if (filter == FileSearchFilter.Folders) return isFolder;
         if (isFolder) return false;
         var ext = System.IO.Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
-        return filter switch
-        {
-            FileSearchFilter.Documents => DocumentExtensions.Contains(ext),
-            FileSearchFilter.Images => ImageExtensions.Contains(ext),
-            FileSearchFilter.Audio => AudioExtensions.Contains(ext),
-            FileSearchFilter.Videos => VideoExtensions.Contains(ext),
-            FileSearchFilter.Archives => ArchiveExtensions.Contains(ext),
-            _ => true,
-        };
+        return ExtensionsFor(filter)?.Contains(ext) ?? true;
     }
 
     /// <summary>Each term is quoted so Everything never reads it as an operator.</summary>
@@ -128,15 +120,18 @@ public static class FileSearchQuery
         return $"{clause} \"{home}\" !\"{home}AppData\\\" !\"\\.\" !desktop.ini !thumbs.db !ntuser.dat*";
     }
 
-    public static string TypeClause(FileSearchFilter filter) => filter switch
+    public static string TypeClause(FileSearchFilter filter) => filter == FileSearchFilter.Folders
+        ? "folder:"
+        : ExtensionsFor(filter) is { } extensions ? "file: ext:" + string.Join(';', extensions) : "";
+
+    private static string[]? ExtensionsFor(FileSearchFilter filter) => filter switch
     {
-        FileSearchFilter.Folders => "folder:",
-        FileSearchFilter.Documents => "file: ext:" + string.Join(';', DocumentExtensions),
-        FileSearchFilter.Images => "file: ext:" + string.Join(';', ImageExtensions),
-        FileSearchFilter.Audio => "file: ext:" + string.Join(';', AudioExtensions),
-        FileSearchFilter.Videos => "file: ext:" + string.Join(';', VideoExtensions),
-        FileSearchFilter.Archives => "file: ext:" + string.Join(';', ArchiveExtensions),
-        _ => "",
+        FileSearchFilter.Documents => DocumentExtensions,
+        FileSearchFilter.Images => ImageExtensions,
+        FileSearchFilter.Audio => AudioExtensions,
+        FileSearchFilter.Videos => VideoExtensions,
+        FileSearchFilter.Archives => ArchiveExtensions,
+        _ => null,
     };
 
     private static void AppendClause(StringBuilder builder, string clause)

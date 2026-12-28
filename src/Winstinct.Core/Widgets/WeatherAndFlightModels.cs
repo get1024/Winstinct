@@ -27,6 +27,8 @@ public sealed record WeatherForecast(
 /// <summary>Pure parser for MET Norway Locationforecast 2.0 compact GeoJSON responses.</summary>
 public static class MetNorwayParser
 {
+    private static readonly string[] SymbolTimeSuffixes = ["_day", "_night", "_polartwilight"];
+    private static readonly string[] ForecastHorizons = ["next_1_hours", "next_6_hours", "next_12_hours"];
     /// <summary>
     /// Parses MET Norway Locationforecast 2.0 compact JSON into a <see cref="WeatherForecast"/>,
     /// extracting <c>air_temperature</c>, <c>wind_speed</c>, <c>relative_humidity</c>, <c>symbol_code</c>,
@@ -122,7 +124,7 @@ public static class MetNorwayParser
         }
 
         var normalized = symbolCode.Trim().ToLowerInvariant();
-        foreach (var suffix in new[] { "_day", "_night", "_polartwilight" })
+        foreach (var suffix in SymbolTimeSuffixes)
         {
             if (normalized.EndsWith(suffix, StringComparison.Ordinal))
             {
@@ -166,7 +168,7 @@ public static class MetNorwayParser
         var raw = timeProp.GetString();
         if (DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed))
         {
-            timestampUtc = parsed.ToUniversalTime();
+            timestampUtc = parsed;
             return true;
         }
 
@@ -212,7 +214,7 @@ public static class MetNorwayParser
             return null;
         }
 
-        foreach (var horizon in new[] { "next_1_hours", "next_6_hours", "next_12_hours" })
+        foreach (var horizon in ForecastHorizons)
         {
             if (data.TryGetProperty(horizon, out var block)
                 && block.ValueKind == JsonValueKind.Object

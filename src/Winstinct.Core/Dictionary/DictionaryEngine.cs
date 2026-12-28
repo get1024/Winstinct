@@ -102,13 +102,6 @@ public sealed class DictionaryEngine : IDisposable
         LoadPacks(files);
     }
 
-    /// <summary>Creates a dictionary engine loading specific external SQLite pack file paths.</summary>
-    public DictionaryEngine(IEnumerable<string> packPaths)
-    {
-        ArgumentNullException.ThrowIfNull(packPaths);
-        LoadPacks(packPaths);
-    }
-
     /// <summary>Returns the standard per-user folder for optional external SQLite dictionary packs.</summary>
     public static string GetDefaultPackDirectory() =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Winstinct", "dictionary");
@@ -178,6 +171,24 @@ public sealed class DictionaryEngine : IDisposable
 
         var candidateMap = new Dictionary<string, DictionaryEntry>(StringComparer.OrdinalIgnoreCase);
 
+        void AddScopedCandidate(DictionaryEntry rawEntry)
+        {
+            var scoped = FilterByScope(rawEntry, scope);
+            if (scoped is null) return;
+            candidateMap[scoped.Word] = candidateMap.TryGetValue(scoped.Word, out var existing)
+                ? MergeEntries(existing, scoped)
+                : scoped;
+        }
+
+        List<DictionaryEntry> RankEntries(IReadOnlyList<DictionaryEntry> entries, int maxResults) =>
+            LauncherOrder.Ranked(
+                entries,
+                parsed,
+                sensitivity,
+                maxResults,
+                e => BuiltInProfilesLazy.Value.TryGetValue(e.Word, out var p) ? p : BuildSearchProfile(e),
+                e => new LauncherOrder.Signals(null, LauncherUsage.Unused, 1, e.Word));
+
         // Include exact or stemmed match first so inflected queries (e.g. "deployed") surface their base headword cleanly.
         var directHit = Lookup(trimmed, scope);
         if (directHit is not null)
@@ -193,44 +204,21 @@ public sealed class DictionaryEngine : IDisposable
             {
                 foreach (var packEntry in pack.PrefixSearch(normalizedPrefix, Math.Max(limit * 2, 20)))
                 {
-                    var scoped = FilterByScope(packEntry, scope);
-                    if (scoped is null) continue;
-                    candidateMap[scoped.Word] = candidateMap.TryGetValue(scoped.Word, out var existing)
-                        ? MergeEntries(existing, scoped)
-                        : scoped;
+                    AddScopedCandidate(packEntry);
                 }
             }
         }
 
         // Rank built-in lexicon candidates via LauncherOrder.Ranked.
-        var builtInRanked = LauncherOrder.Ranked(
-            BuiltInEntries,
-            parsed,
-            sensitivity,
-            Math.Max(limit * 2, 30),
-            e => BuiltInProfilesLazy.Value.TryGetValue(e.Word, out var p) ? p : BuildSearchProfile(e),
-            e => new LauncherOrder.Signals(null, LauncherUsage.Unused, 1, e.Word));
-
-        foreach (var entry in builtInRanked)
+        foreach (var entry in RankEntries(BuiltInEntries, Math.Max(limit * 2, 30)))
         {
-            var scoped = FilterByScope(entry, scope);
-            if (scoped is null) continue;
-            candidateMap[scoped.Word] = candidateMap.TryGetValue(scoped.Word, out var existing)
-                ? MergeEntries(existing, scoped)
-                : scoped;
+            AddScopedCandidate(entry);
         }
 
         if (candidateMap.Count == 0) return [];
 
         // Re-rank merged external + built-in pool via LauncherOrder.Ranked, pinning any direct/stemmed hit at index 0.
-        var pool = candidateMap.Values.ToList();
-        var finalRanked = LauncherOrder.Ranked(
-            pool,
-            parsed,
-            sensitivity,
-            limit,
-            e => BuiltInProfilesLazy.Value.TryGetValue(e.Word, out var p) ? p : BuildSearchProfile(e),
-            e => new LauncherOrder.Signals(null, LauncherUsage.Unused, 1, e.Word));
+        var finalRanked = RankEntries(candidateMap.Values.ToList(), limit);
 
         if (directHit is not null)
         {
@@ -272,6 +260,16 @@ public sealed class DictionaryEngine : IDisposable
             }
         }
 
+        void AddInflectedStem(string stem)
+        {
+            if (stem.Length >= 3 && IsDoubledConsonant(stem))
+            {
+                Add(stem[..^1]);
+            }
+            Add(stem);
+            Add(stem + "e");
+        }
+
         // 1. Irregular English inflections.
         if (IrregularForms.TryGetValue(word, out var irregulars))
         {
@@ -310,12 +308,7 @@ public sealed class DictionaryEngine : IDisposable
         if (word.Length > 4 && word.EndsWith("ing", StringComparison.Ordinal))
         {
             var stem = word[..^3];
-            if (stem.Length >= 3 && IsDoubledConsonant(stem))
-            {
-                Add(stem[..^1]);
-            }
-            Add(stem);
-            Add(stem + "e");
+            AddInflectedStem(stem);
             if (stem.EndsWith('y') && stem.Length >= 2)
             {
                 Add(stem[..^1] + "ie");
@@ -325,13 +318,7 @@ public sealed class DictionaryEngine : IDisposable
         // 7. -ed (deployed -> deploy, stopped -> stop, created -> create, cached -> cache).
         if (word.Length > 3 && word.EndsWith("ed", StringComparison.Ordinal))
         {
-            var stem = word[..^2];
-            if (stem.Length >= 3 && IsDoubledConsonant(stem))
-            {
-                Add(stem[..^1]);
-            }
-            Add(stem);
-            Add(stem + "e");
+            AddInflectedStem(word[..^2]);
         }
 
         // 8. -es (boxes -> box, patches -> patch, processes -> process, caches -> cache).
@@ -356,23 +343,11 @@ public sealed class DictionaryEngine : IDisposable
         // 10. -er / -est (faster -> fast, simpler -> simple, bigger -> big).
         if (word.Length > 4 && word.EndsWith("est", StringComparison.Ordinal))
         {
-            var stem = word[..^3];
-            if (stem.Length >= 3 && IsDoubledConsonant(stem))
-            {
-                Add(stem[..^1]);
-            }
-            Add(stem);
-            Add(stem + "e");
+            AddInflectedStem(word[..^3]);
         }
         if (word.Length > 3 && word.EndsWith("er", StringComparison.Ordinal))
         {
-            var stem = word[..^2];
-            if (stem.Length >= 3 && IsDoubledConsonant(stem))
-            {
-                Add(stem[..^1]);
-            }
-            Add(stem);
-            Add(stem + "e");
+            AddInflectedStem(word[..^2]);
         }
 
         // 11. -ly adverbs (quickly -> quick, dynamically -> dynamic, reliably -> reliable).

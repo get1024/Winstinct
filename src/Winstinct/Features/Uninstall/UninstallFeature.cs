@@ -13,7 +13,7 @@ public static class UninstallFeature
     public static void Attach(AppCore core)
     {
         ArgumentNullException.ThrowIfNull(core);
-        core.UninstallAppHandler = (appEntry, host) => OpenForLauncherApp(core, appEntry, host);
+        core.UninstallAppHandler = OpenForLauncherApp;
     }
 
     public static IPaletteScreen CreateScreen(AppCore core, IPaletteHost host)
@@ -23,15 +23,19 @@ public static class UninstallFeature
         return new AppUninstallerScreen(core, host);
     }
 
-    public static IPaletteScreen CreatePlanScreen(AppCore core, IPaletteHost host, InstalledAppInfo app)
+    internal static void LaunchOfficialUninstaller(InstalledAppInfo app, IPaletteHost host)
     {
-        ArgumentNullException.ThrowIfNull(core);
-        ArgumentNullException.ThrowIfNull(host);
-        ArgumentNullException.ThrowIfNull(app);
-        return new UninstallPlanScreen(core, host, app);
+        if (WindowsAppScanner.LaunchOfficialUninstaller(app, out var error))
+        {
+            host.ShowNotice(L.T($"Launched uninstaller for {app.DisplayName}", $"已启动 {app.DisplayName} 卸载程序"));
+        }
+        else if (!string.IsNullOrWhiteSpace(error))
+        {
+            host.ShowNotice(error, isError: true);
+        }
     }
 
-    private static void OpenForLauncherApp(AppCore core, AppEntry appEntry, IPaletteHost host)
+    private static void OpenForLauncherApp(AppEntry appEntry, IPaletteHost host)
     {
         host.ShowNotice(L.T($"Matching {appEntry.Name}…", $"正在匹配 {appEntry.Name}…"));
         _ = Task.Run(() =>
@@ -40,7 +44,7 @@ public static class UninstallFeature
             var matched = WindowsAppScanner.MatchAppEntry(appEntry, installed);
             Dispatcher.UIThread.Post(() =>
             {
-                host.PushScreen(new UninstallPlanScreen(core, host, matched));
+                host.PushScreen(new UninstallPlanScreen(host, matched));
             });
         });
     }

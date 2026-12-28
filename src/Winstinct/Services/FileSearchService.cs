@@ -14,23 +14,23 @@ public sealed class FileSearchService(EverythingClient client)
     private int _revision;
     private CancellationTokenSource? _inFlight;
 
-    public FileSearchEnvironment Environment { get; } = new(
-        System.Environment.GetFolderPath(System.Environment.SpecialFolder.UserProfile),
+    private readonly FileSearchEnvironment _environment = new(
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
         [
-            System.Environment.GetFolderPath(System.Environment.SpecialFolder.Windows),
-            System.Environment.GetFolderPath(System.Environment.SpecialFolder.CommonApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
         ],
         [
-            System.Environment.GetFolderPath(System.Environment.SpecialFolder.ProgramFiles),
-            System.Environment.GetFolderPath(System.Environment.SpecialFolder.ProgramFilesX86),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
         ]);
 
     /// <summary>Null when a newer request superseded this one.</summary>
     public async Task<FileSearchOutcome?> SearchAsync(string query, FileSearchFilter filter, int limit)
     {
-        var revision = ++_revision;
-        _inFlight?.Cancel();
-        var cancellation = _inFlight = new CancellationTokenSource();
+        var revision = Interlocked.Increment(ref _revision);
+        using var cancellation = new CancellationTokenSource();
+        CancelPrevious(Interlocked.Exchange(ref _inFlight, cancellation));
         try
         {
             var directHit = await Task.Run(() => TryResolveOnDisk(query, filter), cancellation.Token);
@@ -39,9 +39,9 @@ public sealed class FileSearchService(EverythingClient client)
             if (terms.Count == 0 && directHit is null)
             {
                 var answer = await client.SearchAsync(
-                    FileSearchQuery.EverythingRecentSearch(Environment, filter), FileSearchQuery.RecentLimit * 4,
+                    FileSearchQuery.EverythingRecentSearch(_environment, filter), FileSearchQuery.RecentLimit * 4,
                     newestFirst: true, cancellation.Token);
-                var recent = answer.Results.Where(r => FileSearchQuery.Prior(r.Path, Environment) == 2)
+                var recent = answer.Results.Where(r => FileSearchQuery.Prior(r.Path, _environment) == 2)
                     .Take(FileSearchQuery.RecentLimit).ToList();
                 outcome = new FileSearchOutcome(query, filter, answer.Status, recent);
             }
@@ -67,7 +67,7 @@ public sealed class FileSearchService(EverythingClient client)
                     merged.AddRange(broad.Results);
                 }
 
-                var ranked = FileSearchQuery.Ranked(merged, query, Environment, limit);
+                var ranked = FileSearchQuery.Ranked(merged, query, _environment, limit);
 
                 // Multi-term queries also match through parent folders, listed after pure filename hits.
                 if (ranked.Count < limit && status == EverythingStatus.Ready
@@ -79,7 +79,7 @@ public sealed class FileSearchService(EverythingClient client)
                         var seen = ranked.Select(r => r.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
                         var extra = FileSearchQuery.Ranked(
                             through.Results.Where(r => !seen.Contains(r.Path)),
-                            terms[^1], Environment, limit - ranked.Count);
+                            terms[^1], _environment, limit - ranked.Count);
                         ranked.AddRange(extra);
                     }
                 }
@@ -93,23 +93,34 @@ public sealed class FileSearchService(EverythingClient client)
                 }
                 outcome = new FileSearchOutcome(query, filter, status, ranked);
             }
-            return revision == _revision ? outcome : null;
+            return revision == Volatile.Read(ref _revision) ? outcome : null;
         }
         catch (OperationCanceledException)
         {
             return null;
         }
+        finally
+        {
+            Interlocked.CompareExchange(ref _inFlight, null, cancellation);
+        }
     }
 
     public void Cancel()
     {
-        _revision++;
-        _inFlight?.Cancel();
+        Interlocked.Increment(ref _revision);
+        CancelPrevious(Interlocked.Exchange(ref _inFlight, null));
+    }
+
+    private static void CancelPrevious(CancellationTokenSource? previous)
+    {
+        if (previous is null) return;
+        try { previous.Cancel(); }
+        catch (ObjectDisposedException) { }
     }
 
     private FileSearchResult? TryResolveOnDisk(string query, FileSearchFilter filter)
     {
-        if (FileSearchQuery.ExpandLocalPath(query, Environment.Home) is not { } candidate) return null;
+        if (FileSearchQuery.ExpandLocalPath(query, _environment.Home) is not { } candidate) return null;
         try
         {
             if (Directory.Exists(candidate))

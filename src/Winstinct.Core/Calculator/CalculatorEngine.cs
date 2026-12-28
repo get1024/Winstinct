@@ -106,15 +106,7 @@ public static class CalculatorEngine
 
             if (only.Kind == CalcTokenKind.CompactNumber)
             {
-                var raw = CalculatorFormatter.FormatNumber(only.Number);
-                return new CalculatorResult(
-                    Expression: query,
-                    FormattedAnswer: CalculatorFormatter.GroupDigits(raw),
-                    CopyText: raw,
-                    Kind: CalculatorResultKind.Number,
-                    SourceBadge: "Expression",
-                    TargetBadge: "Result",
-                    NumericValue: only.Number);
+                return CalculatorFormatter.CreateNumberResult(query, only.Number);
             }
 
             return null;
@@ -158,30 +150,17 @@ public static class CalculatorEngine
     private static CalculatorResult? TryEvaluatePartial(
         List<CalcToken> tokens, string query, CalculatorContext context)
     {
-        if (tokens.Count < 2 || tokens[^1].Kind != CalcTokenKind.Op) return null;
-        var opText = tokens[^1].Op switch
+        if (tokens.Count < 2 || tokens[^1].Kind != CalcTokenKind.Op
+            || tokens[^1].Op is not (CalcOp.Add or CalcOp.Subtract or CalcOp.Multiply or CalcOp.Divide or CalcOp.Power))
         {
-            CalcOp.Add => "+",
-            CalcOp.Subtract => "-",
-            CalcOp.Multiply => "×",
-            CalcOp.Divide => "÷",
-            CalcOp.Power => "^",
-            _ => null,
-        };
-        if (opText is null) return null;
+            return null;
+        }
 
-        var prefix = tokens.Take(tokens.Count - 1).ToList();
+        var opText = tokens[^1].Op.Symbol();
+        var prefix = tokens.GetRange(0, tokens.Count - 1);
         if (prefix.Count == 1 && prefix[0].Kind is CalcTokenKind.Number or CalcTokenKind.CompactNumber)
         {
-            var raw = CalculatorFormatter.FormatNumber(prefix[0].Number);
-            return new CalculatorResult(
-                Expression: CalculatorFormatter.FormatExpression(query),
-                FormattedAnswer: CalculatorFormatter.GroupDigits(raw),
-                CopyText: raw,
-                Kind: CalculatorResultKind.Number,
-                SourceBadge: "Expression",
-                TargetBadge: "Result",
-                NumericValue: prefix[0].Number);
+            return CalculatorFormatter.CreateNumberResult(CalculatorFormatter.FormatExpression(query), prefix[0].Number);
         }
 
         var prefixQuery = ReconstructTokenQuery(prefix);
@@ -253,7 +232,7 @@ public static class CalculatorEngine
     {
         foreach (var ch in text)
         {
-            if (ch is not ((>= 'a' and <= 'z') or (>= 'A' and <= 'Z'))) return false;
+            if (!char.IsAsciiLetter(ch)) return false;
         }
 
         return text.Length > 0;

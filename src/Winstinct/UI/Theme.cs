@@ -44,16 +44,14 @@ public sealed class PaletteTheme
         public const double TopBand = Size.HeaderHeight + 28, BottomBand = Size.BottomBarHeight + 26;
     }
 
-    public bool IsDark { get; }
+    public static FontFamily GlyphFont { get; } = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+    public static FontFamily MonoFont { get; } = new("Cascadia Mono, Consolas");
 
-    private PaletteTheme(bool isDark) => IsDark = isDark;
+    public bool IsDark { get; }
 
     public static PaletteTheme Dark { get; } = new(true);
     public static PaletteTheme Light { get; } = new(false);
     public static PaletteTheme For(ThemeVariant? variant) => variant == ThemeVariant.Light ? Light : Dark;
-
-    private IBrush Ramp(double dark, double light) =>
-        IsDark ? Ink(255, dark) : Ink(0, light);
 
     private static SolidColorBrush Ink(byte value, double alpha) =>
         new(Color.FromArgb((byte)Math.Round(alpha * 255), value, value, value));
@@ -75,63 +73,103 @@ public sealed class PaletteTheme
         return brush;
     }
 
+    private PaletteTheme(bool isDark)
+    {
+        IsDark = isDark;
+        IBrush Ramp(double dark, double light) => isDark ? Ink(255, dark) : Ink(0, light);
+
+        Selection = isDark
+            ? Linear(new Point(0.5, 0), new Point(0.5, 1),
+                (0.0, Rgba(255, 255, 255, 0.15)),
+                (1.0, Rgba(255, 255, 255, 0.085)))
+            : Linear(new Point(0.5, 0), new Point(0.5, 1),
+                (0.0, Rgba(255, 255, 255, 0.72)),
+                (1.0, Rgba(255, 255, 255, 0.46)));
+
+        SelectionStroke = isDark
+            ? Linear(new Point(0.1, 0), new Point(0.9, 1),
+                (0.0, Rgba(255, 255, 255, 0.28)),
+                (0.45, Rgba(255, 255, 255, 0.08)),
+                (1.0, Rgba(255, 255, 255, 0.16)))
+            : Linear(new Point(0.1, 0), new Point(0.9, 1),
+                (0.0, Rgba(255, 255, 255, 0.94)),
+                (0.55, Rgba(20, 32, 56, 0.08)),
+                (1.0, Rgba(255, 255, 255, 0.70)));
+
+        RowHover = Ramp(0.065, 0.055);
+        MenuHover = isDark ? new SolidColorBrush(Rgba(255, 255, 255, 0.11)) : new SolidColorBrush(Rgba(0, 0, 0, 0.075));
+        MenuSelectionStroke = isDark ? new SolidColorBrush(Rgba(255, 255, 255, 0.10)) : new SolidColorBrush(Rgba(0, 0, 0, 0.05));
+        Separator = Ramp(0.11, 0.11);
+        ControlSurface = isDark ? new SolidColorBrush(Rgba(255, 255, 255, 0.10)) : new SolidColorBrush(Rgba(255, 255, 255, 0.56));
+        Border = Ramp(0.24, 0.18);
+        KeyCapFill = isDark ? new SolidColorBrush(Rgba(255, 255, 255, 0.09)) : new SolidColorBrush(Rgba(0, 0, 0, 0.055));
+        KeyCapStroke = isDark ? new SolidColorBrush(Rgba(255, 255, 255, 0.14)) : new SolidColorBrush(Rgba(0, 0, 0, 0.11));
+
+        TextPrimary = Ramp(0.98, 0.94);
+        TextSecondary = Ramp(0.65, 0.60);
+        TextTertiary = Ramp(0.45, 0.44);
+        MenuSymbol = Ramp(0.80, 0.74);
+
+        Accent = new SolidColorBrush(isDark ? Color.FromArgb(255, 77, 163, 255) : Color.FromArgb(255, 26, 111, 235));
+        Success = new SolidColorBrush(isDark ? Color.FromArgb(255, 74, 222, 128) : Color.FromArgb(255, 22, 163, 74));
+        Warning = new SolidColorBrush(isDark ? Color.FromArgb(255, 251, 191, 36) : Color.FromArgb(255, 217, 119, 6));
+        WarningAmber = new SolidColorBrush(isDark ? Color.FromArgb(255, 245, 158, 11) : Color.FromArgb(255, 217, 119, 6));
+
+        CardFill = isDark
+            ? Linear(new Point(0.5, 0), new Point(0.5, 1),
+                (0.0, Rgba(255, 255, 255, 0.08)),
+                (1.0, Rgba(255, 255, 255, 0.035)))
+            : Linear(new Point(0.5, 0), new Point(0.5, 1),
+                (0.0, Rgba(255, 255, 255, 0.62)),
+                (1.0, Rgba(255, 255, 255, 0.38)));
+
+        CardStroke = isDark
+            ? Linear(new Point(0.1, 0), new Point(0.9, 1),
+                (0.0, Rgba(255, 255, 255, 0.24)),
+                (0.5, Rgba(255, 255, 255, 0.07)),
+                (1.0, Rgba(255, 255, 255, 0.14)))
+            : Linear(new Point(0.1, 0), new Point(0.9, 1),
+                (0.0, Rgba(255, 255, 255, 0.88)),
+                (0.5, Rgba(0, 0, 0, 0.08)),
+                (1.0, Rgba(255, 255, 255, 0.55)));
+    }
+
     /// <summary>Selected row frosted lens fill.</summary>
-    public IBrush Selection => IsDark
-        ? Linear(new Point(0.5, 0), new Point(0.5, 1),
-            (0.0, Rgba(255, 255, 255, 0.15)),
-            (1.0, Rgba(255, 255, 255, 0.085)))
-        : Linear(new Point(0.5, 0), new Point(0.5, 1),
-            (0.0, Rgba(255, 255, 255, 0.72)),
-            (1.0, Rgba(255, 255, 255, 0.46)));
-
+    public IBrush Selection { get; }
     /// <summary>Delicate specular edge on the selected row lens.</summary>
-    public IBrush SelectionStroke => IsDark
-        ? Linear(new Point(0.1, 0), new Point(0.9, 1),
-            (0.0, Rgba(255, 255, 255, 0.28)),
-            (0.45, Rgba(255, 255, 255, 0.08)),
-            (1.0, Rgba(255, 255, 255, 0.16)))
-        : Linear(new Point(0.1, 0), new Point(0.9, 1),
-            (0.0, Rgba(255, 255, 255, 0.94)),
-            (0.55, Rgba(20, 32, 56, 0.08)),
-            (1.0, Rgba(255, 255, 255, 0.70)));
-
-    public IBrush RowHover => Ramp(0.065, 0.055);
-    public IBrush MenuHover => IsDark ? new SolidColorBrush(Rgba(255, 255, 255, 0.11)) : new SolidColorBrush(Rgba(0, 0, 0, 0.075));
-    public IBrush MenuSelectionStroke => IsDark ? new SolidColorBrush(Rgba(255, 255, 255, 0.10)) : new SolidColorBrush(Rgba(0, 0, 0, 0.05));
-    public IBrush Separator => Ramp(0.11, 0.11);
-    public IBrush ControlSurface => IsDark ? new SolidColorBrush(Rgba(255, 255, 255, 0.10)) : new SolidColorBrush(Rgba(255, 255, 255, 0.56));
-    public IBrush Border => Ramp(0.24, 0.18);
-    public IBrush KeyCapFill => IsDark ? new SolidColorBrush(Rgba(255, 255, 255, 0.09)) : new SolidColorBrush(Rgba(0, 0, 0, 0.055));
-    public IBrush KeyCapStroke => IsDark
-        ? new SolidColorBrush(Rgba(255, 255, 255, 0.14))
-        : new SolidColorBrush(Rgba(0, 0, 0, 0.11));
-
-    public IBrush TextPrimary => Ramp(0.98, 0.94);
-    public IBrush TextSecondary => Ramp(0.65, 0.60);
-    public IBrush TextTertiary => Ramp(0.45, 0.44);
-    public IBrush MenuSymbol => Ramp(0.80, 0.74);
-    public IBrush IconPlaceholder => Ramp(0.07, 0.06);
-
-    public IBrush CardFill => IsDark
-        ? Linear(new Point(0.5, 0), new Point(0.5, 1),
-            (0.0, Rgba(255, 255, 255, 0.08)),
-            (1.0, Rgba(255, 255, 255, 0.035)))
-        : Linear(new Point(0.5, 0), new Point(0.5, 1),
-            (0.0, Rgba(255, 255, 255, 0.62)),
-            (1.0, Rgba(255, 255, 255, 0.38)));
-
-    public IBrush CardStroke => IsDark
-        ? Linear(new Point(0.1, 0), new Point(0.9, 1),
-            (0.0, Rgba(255, 255, 255, 0.24)),
-            (0.5, Rgba(255, 255, 255, 0.07)),
-            (1.0, Rgba(255, 255, 255, 0.14)))
-        : Linear(new Point(0.1, 0), new Point(0.9, 1),
-            (0.0, Rgba(255, 255, 255, 0.88)),
-            (0.5, Rgba(0, 0, 0, 0.08)),
-            (1.0, Rgba(255, 255, 255, 0.55)));
+    public IBrush SelectionStroke { get; }
+    public IBrush RowHover { get; }
+    public IBrush MenuHover { get; }
+    public IBrush MenuSelectionStroke { get; }
+    public IBrush Separator { get; }
+    public IBrush ControlSurface { get; }
+    public IBrush Border { get; }
+    public IBrush KeyCapFill { get; }
+    public IBrush KeyCapStroke { get; }
+    public IBrush TextPrimary { get; }
+    public IBrush TextSecondary { get; }
+    public IBrush TextTertiary { get; }
+    public IBrush MenuSymbol { get; }
+    public IBrush CardFill { get; }
+    public IBrush CardStroke { get; }
+    public IBrush Accent { get; }
+    public IBrush Success { get; }
+    public IBrush Warning { get; }
+    public IBrush WarningAmber { get; }
 
     public IBrush Destructive { get; } = new SolidColorBrush(Color.FromArgb(255, 255, 69, 58));
     public static IBrush Transparent { get; } = Brushes.Transparent;
+
+    private static readonly Dictionary<IconTint, IBrush> TileBrushes = Enum.GetValues<IconTint>()
+        .ToDictionary(tint => tint, tint =>
+        {
+            var (top, bottom) = TileFill(tint);
+            return (IBrush)Linear(new Point(0.5, 0), new Point(0.5, 1), (0.0, top), (1.0, bottom));
+        });
+
+    /// <summary>Cached top-to-bottom gradient brush for a command tile tint.</summary>
+    public static IBrush TileBrush(IconTint tint) =>
+        TileBrushes.TryGetValue(tint, out var brush) ? brush : TileBrushes[IconTint.Gray];
 
     /// <summary>Command tile grounds: fixed in both appearances, with white glyphs carrying contrast.</summary>
     public static (Color Top, Color Bottom) TileFill(IconTint tint) => tint switch

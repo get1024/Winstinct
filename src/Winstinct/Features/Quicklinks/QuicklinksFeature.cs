@@ -1,5 +1,6 @@
-using System.Runtime.InteropServices;
+using System.Globalization;
 using Winstinct.Core.Quicklinks;
+using Winstinct.Features.TextInjection;
 using Winstinct.Launcher;
 using Winstinct.Palette;
 using Winstinct.Services;
@@ -45,7 +46,7 @@ public static class QuicklinksFeature
             };
         }
 
-        var clipboard = QuicklinkTemplate.UsesClipboard(entry.Link) ? TryReadClipboardText() : null;
+        var clipboard = QuicklinkTemplate.UsesClipboard(entry.Link) ? WindowsTextInjector.TryGetClipboardText() : null;
         var resolved = QuicklinkTemplate.Resolve(
             entry.Link,
             arguments: suppliedArgs,
@@ -101,7 +102,6 @@ public static class QuicklinksFeature
             QuicklinkDestinationKind.Path => "\uE8B7",
             QuicklinkDestinationKind.Network => "\uE839",
             QuicklinkDestinationKind.DeepLink => "\uE8A7",
-            QuicklinkDestinationKind.Web => "\uE71B",
             _ => "\uE71B",
         };
     }
@@ -141,43 +141,6 @@ public static class QuicklinksFeature
         _ => L.T("Template", "模板"),
     };
 
-    /// <summary>Synchronously reads Unicode text from the Windows clipboard without blocking an STA WinRT task.</summary>
-    internal static string? TryReadClipboardText()
-    {
-        const uint cfUnicodeText = 13;
-        if (!IsClipboardFormatAvailable(cfUnicodeText)) return null;
-
-        for (var attempt = 0; attempt < 3; attempt++)
-        {
-            if (OpenClipboard(IntPtr.Zero))
-            {
-                try
-                {
-                    var handle = GetClipboardData(cfUnicodeText);
-                    if (handle == IntPtr.Zero) return null;
-                    var ptr = GlobalLock(handle);
-                    if (ptr == IntPtr.Zero) return null;
-                    try
-                    {
-                        return Marshal.PtrToStringUni(ptr);
-                    }
-                    finally
-                    {
-                        GlobalUnlock(handle);
-                    }
-                }
-                finally
-                {
-                    CloseClipboard();
-                }
-            }
-
-            Thread.Sleep(15);
-        }
-
-        return null;
-    }
-
     private static string QuoteShellArgument(string value)
     {
         if (string.IsNullOrEmpty(value)) return "\"\"";
@@ -192,9 +155,9 @@ public static class QuicklinksFeature
         var span = hex.AsSpan().TrimStart('#');
         if (span.Length == 8) span = span[2..];
         if (span.Length != 6) return false;
-        if (!byte.TryParse(span[..2], System.Globalization.NumberStyles.HexNumber, null, out var r)
-            || !byte.TryParse(span[2..4], System.Globalization.NumberStyles.HexNumber, null, out var g)
-            || !byte.TryParse(span[4..6], System.Globalization.NumberStyles.HexNumber, null, out var b))
+        if (!byte.TryParse(span[..2], NumberStyles.HexNumber, null, out var r)
+            || !byte.TryParse(span[2..4], NumberStyles.HexNumber, null, out var g)
+            || !byte.TryParse(span[4..6], NumberStyles.HexNumber, null, out var b))
         {
             return false;
         }
@@ -236,26 +199,4 @@ public static class QuicklinksFeature
         };
         return true;
     }
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool IsClipboardFormatAvailable(uint format);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool OpenClipboard(IntPtr hWndNewOwner);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CloseClipboard();
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr GetClipboardData(uint uFormat);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr GlobalLock(IntPtr hMem);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GlobalUnlock(IntPtr hMem);
 }

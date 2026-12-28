@@ -1,6 +1,4 @@
-using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Winstinct.Core.Launcher;
 using Winstinct.Core.Search;
 
@@ -116,12 +114,7 @@ public static class CalendarScheduleEngine
         ArgumentNullException.ThrowIfNull(events);
 
         var trimmed = query?.Trim() ?? string.Empty;
-        if (trimmed.Length == 0)
-        {
-            return events.OrderBy(e => e.StartUtc).ToArray();
-        }
-
-        var queryText = new SearchText(trimmed, transliterated: true);
+        var queryText = trimmed.Length == 0 ? SearchText.Empty : new SearchText(trimmed, transliterated: true);
         if (queryText.IsEmpty)
         {
             return events.OrderBy(e => e.StartUtc).ToArray();
@@ -212,17 +205,8 @@ public static class CalendarScheduleEngine
         return StringComparer.OrdinalIgnoreCase.Compare(candidate.Title, currentBest.Title) < 0;
     }
 
-    private static DateTimeOffset LocalMidnightToUtc(DateOnly date, TimeZoneInfo tz)
-    {
-        var midnight = DateTime.SpecifyKind(date.ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
-        if (tz.IsInvalidTime(midnight))
-        {
-            midnight = midnight.AddHours(1);
-        }
-
-        var offset = tz.GetUtcOffset(midnight);
-        return new DateTimeOffset(midnight, offset).ToUniversalTime();
-    }
+    private static DateTimeOffset LocalMidnightToUtc(DateOnly date, TimeZoneInfo tz) =>
+        IcsParser.ToUtcFromWallTime(DateTime.SpecifyKind(date.ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified), tz);
 
     private static int CompareDayEvents(CalendarEvent a, CalendarEvent b)
     {
@@ -390,7 +374,13 @@ public sealed class AutoJoinPolicy
         var chosen = CalendarScheduleEngine.GetJoinableMeeting(eligible, nowUtc, Math.Max(0, JoinWindowMinutes));
         if (chosen is not null && markAsJoined)
         {
-            MarkJoined(chosen.Id);
+            lock (_gate)
+            {
+                if (!_joinedEventIds.Add(chosen.Id))
+                {
+                    return null;
+                }
+            }
         }
 
         return chosen;
@@ -409,17 +399,6 @@ public sealed class LocalCalendarStore
         public List<CalendarEvent> Events { get; set; } = [];
         public List<CalendarFeedSubscription> Feeds { get; set; } = [];
     }
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-        Converters = { new JsonStringEnumConverter() },
-    };
 
     private readonly string? _filePath;
     private readonly Func<DateTimeOffset> _clock;
@@ -529,14 +508,14 @@ public sealed class LocalCalendarStore
     }
 
     /// <summary>Adds a new <c>.ics</c> feed subscription (remote URL or local file path) and persists atomically.</summary>
-    public CalendarFeedSubscription AddFeed(string name, string source, string colorHex = "#3B82F6")
+    public CalendarFeedSubscription AddFeed(string name, string source, string colorHex = CalendarEvent.DefaultColorHex)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
 
         var normalizedName = name.Trim();
         var normalizedSource = source.Trim();
-        var normalizedColor = string.IsNullOrWhiteSpace(colorHex) ? "#3B82F6" : colorHex.Trim();
+        var normalizedColor = string.IsNullOrWhiteSpace(colorHex) ? CalendarEvent.DefaultColorHex : colorHex.Trim();
 
         lock (_gate)
         {
@@ -671,10 +650,7 @@ public sealed class LocalCalendarStore
         {
             foreach (var ev in _events)
             {
-                var overlaps = ev.EndUtc > ev.StartUtc
-                    ? ev.EndUtc > start && ev.StartUtc < end
-                    : ev.StartUtc >= start && ev.StartUtc <= end;
-                if (overlaps)
+                if (IcsParser.OverlapsWindow(ev.StartUtc, ev.EndUtc, start, end))
                 {
                     combined.Add(ev);
                 }
@@ -695,7 +671,7 @@ public sealed class LocalCalendarStore
 
         try
         {
-            var doc = JsonSerializer.Deserialize<PersistedCalendarDocument>(File.ReadAllText(_filePath), JsonOptions);
+            var doc = JsonSerializer.Deserialize<PersistedCalendarDocument>(File.ReadAllText(_filePath), CoreJsonOptions.IndentedWithEnums);
             if (doc is null)
             {
                 return;
@@ -707,7 +683,7 @@ public sealed class LocalCalendarStore
                 {
                     if (ev is not null && !string.IsNullOrWhiteSpace(ev.Id))
                     {
-                        _events.Add(ev with { Attendees = ev.Attendees ?? Array.Empty<string>() });
+                        _events.Add(ev with { Attendees = ev.Attendees ?? [] });
                     }
                 }
             }
@@ -745,6 +721,6 @@ public sealed class LocalCalendarStore
             Feeds = [.. _feeds],
         };
 
-        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, JsonOptions));
+        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, CoreJsonOptions.IndentedWithEnums));
     }
 }

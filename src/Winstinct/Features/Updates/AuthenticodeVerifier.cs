@@ -143,38 +143,46 @@ public static class AuthenticodeVerifier
             if (hStore == IntPtr.Zero) return null;
 
             using var store = new X509Store(hStore);
-            string? fallbackCn = null;
-            foreach (var cert in store.Certificates)
+            var certs = store.Certificates;
+            try
             {
-                var isCa = false;
-                var hasCodeSigning = false;
-                foreach (var ext in cert.Extensions)
+                string? fallbackCn = null;
+                foreach (var cert in certs)
                 {
-                    if (ext is X509BasicConstraintsExtension bc && bc.CertificateAuthority)
+                    var isCa = false;
+                    var hasCodeSigning = false;
+                    foreach (var ext in cert.Extensions)
                     {
-                        isCa = true;
-                    }
-                    else if (ext is X509EnhancedKeyUsageExtension eku)
-                    {
-                        foreach (var oid in eku.EnhancedKeyUsages)
+                        if (ext is X509BasicConstraintsExtension bc && bc.CertificateAuthority)
                         {
-                            if (string.Equals(oid.Value, CodeSigningOid, StringComparison.Ordinal))
+                            isCa = true;
+                        }
+                        else if (ext is X509EnhancedKeyUsageExtension eku)
+                        {
+                            foreach (var oid in eku.EnhancedKeyUsages)
                             {
-                                hasCodeSigning = true;
-                                break;
+                                if (string.Equals(oid.Value, CodeSigningOid, StringComparison.Ordinal))
+                                {
+                                    hasCodeSigning = true;
+                                    break;
+                                }
                             }
                         }
                     }
+
+                    var cn = cert.GetNameInfo(X509NameType.SimpleName, forIssuer: false);
+                    if (string.IsNullOrWhiteSpace(cn)) continue;
+
+                    if (!isCa && hasCodeSigning) return cn;
+                    if (!isCa && fallbackCn is null) fallbackCn = cn;
                 }
 
-                var cn = cert.GetNameInfo(X509NameType.SimpleName, forIssuer: false);
-                if (string.IsNullOrWhiteSpace(cn)) continue;
-
-                if (!isCa && hasCodeSigning) return cn;
-                if (!isCa && fallbackCn is null) fallbackCn = cn;
+                return fallbackCn;
             }
-
-            return fallbackCn;
+            finally
+            {
+                foreach (var cert in certs) cert.Dispose();
+            }
         }
         catch
         {

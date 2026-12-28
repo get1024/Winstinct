@@ -6,7 +6,6 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
-using Avalonia.Threading;
 using SkiaSharp;
 using Winstinct.Core.Clipboard;
 using Winstinct.Launcher;
@@ -170,7 +169,6 @@ public sealed class ItemView : SelectableView
 {
     private const double MinimalArtworkSize = 20;
     private const double MinimalArtworkRadius = 5.5;
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
     private static readonly IBrush CheckerboardBrush = CreateCheckerboardBrush(5);
     private static readonly IBrush MinimalDarkFill = new SolidColorBrush(Color.FromArgb(23, 255, 255, 255));
     private static readonly IBrush MinimalLightFill = new SolidColorBrush(Color.FromArgb(18, 0, 0, 0));
@@ -197,7 +195,7 @@ public sealed class ItemView : SelectableView
     // Clean 20×20 translucent monochrome symbol tile for minimal rows (e.g. Clipboard text/link/missing files).
     private readonly TextBlock _minimalGlyph = new()
     {
-        FontFamily = GlyphFont,
+        FontFamily = PaletteTheme.GlyphFont,
         FontSize = 11.5,
         HorizontalAlignment = HorizontalAlignment.Center,
         VerticalAlignment = VerticalAlignment.Center,
@@ -211,6 +209,7 @@ public sealed class ItemView : SelectableView
         IsVisible = false,
     };
     private readonly Border _swatchColor = new();
+    private readonly Border _swatchClip;
     private readonly Border _swatchStroke = new()
     {
         CornerRadius = new CornerRadius(MinimalArtworkRadius),
@@ -276,7 +275,7 @@ public sealed class ItemView : SelectableView
             Child = _minimalGlyph,
         };
 
-        var swatchClip = new Border
+        _swatchClip = new Border
         {
             CornerRadius = new CornerRadius(MinimalArtworkRadius),
             ClipToBounds = true,
@@ -292,7 +291,7 @@ public sealed class ItemView : SelectableView
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             IsVisible = false,
-            Children = { swatchClip, _swatchStroke },
+            Children = { _swatchClip, _swatchStroke },
         };
 
         var thumbClip = new Border
@@ -374,22 +373,28 @@ public sealed class ItemView : SelectableView
                 trailingText = custom.Trailing ?? "";
                 _slot.Bind(custom.Slot is null ? null : ["Ctrl", custom.Slot], theme);
                 var minimal = custom.Tag is ClipboardEntry or IMinimalRowArtwork;
+                var localPath = !string.IsNullOrWhiteSpace(custom.ImagePath)
+                    && !custom.ImagePath.StartsWith(@"\\", StringComparison.Ordinal)
+                    ? custom.ImagePath
+                    : null;
                 if (custom.ColorSwatchArgb is { } argb)
                 {
                     ShowSwatch(argb, theme);
                 }
-                else if (!string.IsNullOrWhiteSpace(custom.ImagePath)
-                    && !custom.ImagePath.StartsWith(@"\\", StringComparison.Ordinal)
-                    && RowThumbnailCache.IsRasterImagePath(custom.ImagePath)
-                    && File.Exists(custom.ImagePath))
+                else if (localPath is not null && File.Exists(localPath))
                 {
-                    ShowThumbnail(custom.ImagePath, custom.Glyph, custom.Tint, minimal, theme);
+                    if (RowThumbnailCache.IsRasterImagePath(localPath))
+                    {
+                        ShowThumbnail(localPath, custom.Glyph, custom.Tint, minimal, theme);
+                    }
+                    else
+                    {
+                        ShowIcon(localPath, transient: true);
+                    }
                 }
-                else if (!string.IsNullOrWhiteSpace(custom.ImagePath)
-                    && !custom.ImagePath.StartsWith(@"\\", StringComparison.Ordinal)
-                    && (File.Exists(custom.ImagePath) || Directory.Exists(custom.ImagePath)))
+                else if (localPath is not null && Directory.Exists(localPath))
                 {
-                    ShowIcon(custom.ImagePath, transient: true);
+                    ShowIcon(localPath, transient: true);
                 }
                 else if (minimal)
                 {
@@ -450,16 +455,18 @@ public sealed class ItemView : SelectableView
         _swatchChecker.IsVisible = hasAlpha;
         _swatchColor.Background = new SolidColorBrush(Color.FromArgb(a, r, g, b));
         _swatchStroke.BorderBrush = theme.CardStroke;
-        if (_swatchHost.Children[0] is Border clip)
-        {
-            clip.Background = theme.ControlSurface;
-        }
+        _swatchClip.Background = theme.ControlSurface;
         _swatchHost.IsVisible = true;
     }
 
     private void ShowMinimalSymbol(string glyph, PaletteTheme theme)
     {
         HideAllArtwork();
+        ApplyMinimalSymbol(glyph, theme);
+    }
+
+    private void ApplyMinimalSymbol(string glyph, PaletteTheme theme)
+    {
         _minimalTile.Background = theme.IsDark ? MinimalDarkFill : MinimalLightFill;
         _minimalGlyph.Foreground = theme.IsDark ? MinimalDarkInk : MinimalLightInk;
         _minimalGlyph.Text = glyph;
@@ -494,10 +501,7 @@ public sealed class ItemView : SelectableView
         // Show placeholder glyph until off-thread decode completes so recycled rows never flash blank.
         if (minimal)
         {
-            _minimalTile.Background = theme.IsDark ? MinimalDarkFill : MinimalLightFill;
-            _minimalGlyph.Foreground = theme.IsDark ? MinimalDarkInk : MinimalLightInk;
-            _minimalGlyph.Text = fallbackGlyph;
-            _minimalTile.IsVisible = true;
+            ApplyMinimalSymbol(fallbackGlyph, theme);
         }
         else
         {
@@ -615,23 +619,19 @@ internal static class RowThumbnailCache
         }
     }
 
-    private static Bitmap? DecodeDownsampled(string path, int targetPixels)
+    internal static (Bitmap? Bitmap, int SourceWidth, int SourceHeight) DecodeDownsampledWithSize(
+        string path,
+        int targetPixels,
+        bool fitLongEdge = false)
     {
         try
         {
             byte[] bytes;
             using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             {
-                if (fs.Length <= 0 || fs.Length > 64 * 1024 * 1024) return null;
+                if (fs.Length <= 0 || fs.Length > 64 * 1024 * 1024) return (null, 0, 0);
                 bytes = new byte[fs.Length];
-                var totalRead = 0;
-                while (totalRead < bytes.Length)
-                {
-                    var read = fs.Read(bytes, totalRead, bytes.Length - totalRead);
-                    if (read == 0) break;
-                    totalRead += read;
-                }
-                if (totalRead != bytes.Length) return null;
+                fs.ReadExactly(bytes);
             }
 
             int width = 0, height = 0;
@@ -646,20 +646,28 @@ internal static class RowThumbnailCache
             }
 
             using var ms = new MemoryStream(bytes, writable: false);
-            if (width > targetPixels && height > targetPixels)
+            Bitmap bmp;
+            if (fitLongEdge ? (width > targetPixels || height > targetPixels) : (width > targetPixels && height > targetPixels))
             {
-                // Decode along the shorter edge so UniformToFill stays razor-sharp on wide/tall crops.
-                return width <= height
+                var decodeByWidth = fitLongEdge ? width >= height : width <= height;
+                bmp = decodeByWidth
                     ? Bitmap.DecodeToWidth(ms, targetPixels, BitmapInterpolationMode.HighQuality)
                     : Bitmap.DecodeToHeight(ms, targetPixels, BitmapInterpolationMode.HighQuality);
             }
-            return new Bitmap(ms);
+            else
+            {
+                bmp = new Bitmap(ms);
+            }
+            return (bmp, width > 0 ? width : bmp.PixelSize.Width, height > 0 ? height : bmp.PixelSize.Height);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or NotSupportedException)
         {
-            return null;
+            return (null, 0, 0);
         }
     }
+
+    private static Bitmap? DecodeDownsampled(string path, int targetPixels) =>
+        DecodeDownsampledWithSize(path, targetPixels, fitLongEdge: false).Bitmap;
 
     private static void TrimIfNeeded()
     {
@@ -707,11 +715,9 @@ public sealed class MessageView : SelectableView
 /// </summary>
 public sealed class IconTile : Border
 {
-    private static readonly FontFamily GlyphFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
-
     private readonly TextBlock _glyph = new()
     {
-        FontFamily = GlyphFont,
+        FontFamily = PaletteTheme.GlyphFont,
         Foreground = Brushes.White,
         HorizontalAlignment = HorizontalAlignment.Center,
         VerticalAlignment = VerticalAlignment.Center,
@@ -720,19 +726,30 @@ public sealed class IconTile : Border
     public IconTile()
     {
         Child = _glyph;
-        CornerRadius = new CornerRadius(PaletteTheme.Size.ResultRowIcon * 0.26);
-        _glyph.FontSize = PaletteTheme.Size.ResultRowIcon * 0.56;
+        ApplyTileMetrics(PaletteTheme.Size.ResultRowIcon);
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == WidthProperty || change.Property == HeightProperty)
+        {
+            var side = Math.Min(
+                double.IsNaN(Width) ? PaletteTheme.Size.ResultRowIcon : Width,
+                double.IsNaN(Height) ? PaletteTheme.Size.ResultRowIcon : Height);
+            if (side > 0) ApplyTileMetrics(side);
+        }
+    }
+
+    private void ApplyTileMetrics(double side)
+    {
+        CornerRadius = new CornerRadius(side * 0.26);
+        _glyph.FontSize = side * 0.56;
     }
 
     public void Bind(string glyph, IconTint tint)
     {
-        var (top, bottom) = PaletteTheme.TileFill(tint);
-        Background = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-            GradientStops = { new GradientStop { Color = top, Offset = 0 }, new GradientStop { Color = bottom, Offset = 1 } },
-        };
+        Background = PaletteTheme.TileBrush(tint);
         _glyph.Text = glyph;
     }
 }

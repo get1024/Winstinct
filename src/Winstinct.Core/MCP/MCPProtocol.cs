@@ -104,59 +104,10 @@ public static class MCPProtocol
         using (doc)
         {
             var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-            {
-                throw new FormatException("JSON-RPC response must be a JSON object.");
-            }
-
-            if (!root.TryGetProperty("jsonrpc", out var versionEl)
-                || versionEl.ValueKind != JsonValueKind.String
-                || !string.Equals(versionEl.GetString(), JsonRpcVersion, StringComparison.Ordinal))
-            {
-                throw new FormatException("JSON-RPC response must declare \"jsonrpc\": \"2.0\".");
-            }
-
-            string? id = null;
-            if (root.TryGetProperty("id", out var idEl))
-            {
-                id = idEl.ValueKind switch
-                {
-                    JsonValueKind.String => idEl.GetString(),
-                    JsonValueKind.Number => idEl.GetRawText(),
-                    JsonValueKind.Null => null,
-                    _ => throw new FormatException("JSON-RPC response \"id\" must be a string, number, or null."),
-                };
-            }
-
-            var hasError = root.TryGetProperty("error", out var errorEl) && errorEl.ValueKind != JsonValueKind.Null;
-            var hasResult = root.TryGetProperty("result", out var resultEl);
-
-            if (hasError)
-            {
-                if (errorEl.ValueKind != JsonValueKind.Object)
-                {
-                    throw new FormatException("JSON-RPC \"error\" must be a JSON object.");
-                }
-
-                if (!errorEl.TryGetProperty("code", out var codeEl) || !codeEl.TryGetInt32(out var code))
-                {
-                    throw new FormatException("JSON-RPC \"error.code\" must be an integer.");
-                }
-
-                var message = errorEl.TryGetProperty("message", out var msgEl) && msgEl.ValueKind == JsonValueKind.String
-                    ? msgEl.GetString() ?? string.Empty
-                    : string.Empty;
-
-                string? dataJson = errorEl.TryGetProperty("data", out var dataEl) ? dataEl.GetRawText() : null;
-                return new MCPJsonRpcResponse(id, ResultJson: null, new MCPJsonRpcError(code, message, dataJson));
-            }
-
-            if (!hasResult)
-            {
-                throw new FormatException("JSON-RPC response must contain either \"result\" or \"error\".");
-            }
-
-            return new MCPJsonRpcResponse(id, resultEl.GetRawText(), Error: null);
+            var (id, resultEl, error) = ParseResponseElement(root);
+            return error is not null
+                ? new MCPJsonRpcResponse(id, ResultJson: null, error)
+                : new MCPJsonRpcResponse(id, resultEl.GetRawText(), Error: null);
         }
     }
 
@@ -165,19 +116,9 @@ public static class MCPProtocol
     /// </summary>
     public static IReadOnlyList<MCPToolDefinition> ParseToolsList(string serverHandle, string responseOrResultJson)
     {
-        var normalizedHandle = MCPSlug.NormalizeHandle(serverHandle);
-        if (!MCPSlug.IsValidHandle(normalizedHandle))
-        {
-            throw new ArgumentException($"Invalid MCP server handle '{serverHandle}'.", nameof(serverHandle));
-        }
+        var normalizedHandle = MCPSlug.RequireValidHandle(serverHandle);
 
-        var resultJson = UnwrapResultObjectJson(responseOrResultJson);
-        using var doc = JsonDocument.Parse(resultJson);
-        var root = doc.RootElement;
-        if (root.ValueKind != JsonValueKind.Object)
-        {
-            throw new FormatException("MCP tools/list result must be a JSON object.");
-        }
+        using var doc = ParseResultDocument(responseOrResultJson, "MCP tools/list result must be a JSON object.", out var root);
 
         if (!root.TryGetProperty("tools", out var toolsEl) || toolsEl.ValueKind != JsonValueKind.Array)
         {
@@ -212,13 +153,7 @@ public static class MCPProtocol
     /// </summary>
     public static MCPToolCallResult ParseToolCallResult(string responseOrResultJson)
     {
-        var resultJson = UnwrapResultObjectJson(responseOrResultJson);
-        using var doc = JsonDocument.Parse(resultJson);
-        var root = doc.RootElement;
-        if (root.ValueKind != JsonValueKind.Object)
-        {
-            throw new FormatException("MCP tools/call result must be a JSON object.");
-        }
+        using var doc = ParseResultDocument(responseOrResultJson, "MCP tools/call result must be a JSON object.", out var root);
 
         var isError = root.TryGetProperty("isError", out var isErrEl) && isErrEl.ValueKind == JsonValueKind.True;
         var blocks = new List<MCPContentBlock>();
@@ -272,12 +207,7 @@ public static class MCPProtocol
     /// </summary>
     public static string NamespaceToolName(string serverHandle, string toolName)
     {
-        var normalizedHandle = MCPSlug.NormalizeHandle(serverHandle);
-        if (!MCPSlug.IsValidHandle(normalizedHandle))
-        {
-            throw new ArgumentException($"Invalid MCP server handle '{serverHandle}'.", nameof(serverHandle));
-        }
-
+        var normalizedHandle = MCPSlug.RequireValidHandle(serverHandle);
         ArgumentException.ThrowIfNullOrWhiteSpace(toolName);
         return $"{normalizedHandle}{ToolNamespaceSeparator}{toolName.Trim()}";
     }
@@ -325,13 +255,8 @@ public static class MCPProtocol
         ArgumentException.ThrowIfNullOrWhiteSpace(clientVersion);
         ArgumentException.ThrowIfNullOrWhiteSpace(protocolVersion);
 
-        return WriteJson(writer =>
+        return WriteRequest(writeId, "initialize", writer =>
         {
-            writer.WriteStartObject();
-            writer.WriteString("jsonrpc", JsonRpcVersion);
-            writeId(writer);
-            writer.WriteString("method", "initialize");
-            writer.WriteStartObject("params");
             writer.WriteString("protocolVersion", protocolVersion.Trim());
             writer.WriteStartObject("capabilities");
             writer.WriteEndObject();
@@ -339,25 +264,16 @@ public static class MCPProtocol
             writer.WriteString("name", clientName.Trim());
             writer.WriteString("version", clientVersion.Trim());
             writer.WriteEndObject();
-            writer.WriteEndObject();
-            writer.WriteEndObject();
         });
     }
 
     private static string BuildToolsListRequestCore(Action<Utf8JsonWriter> writeId, string? cursor) =>
-        WriteJson(writer =>
+        WriteRequest(writeId, "tools/list", writer =>
         {
-            writer.WriteStartObject();
-            writer.WriteString("jsonrpc", JsonRpcVersion);
-            writeId(writer);
-            writer.WriteString("method", "tools/list");
-            writer.WriteStartObject("params");
             if (!string.IsNullOrWhiteSpace(cursor))
             {
                 writer.WriteString("cursor", cursor.Trim());
             }
-            writer.WriteEndObject();
-            writer.WriteEndObject();
         });
 
     private static string BuildToolCallRequestCore(Action<Utf8JsonWriter> writeId, string toolName, string? argumentsJson)
@@ -385,13 +301,8 @@ public static class MCPProtocol
 
         using (argsDoc)
         {
-            return WriteJson(writer =>
+            return WriteRequest(writeId, "tools/call", writer =>
             {
-                writer.WriteStartObject();
-                writer.WriteString("jsonrpc", JsonRpcVersion);
-                writeId(writer);
-                writer.WriteString("method", "tools/call");
-                writer.WriteStartObject("params");
                 writer.WriteString("name", toolName.Trim());
                 writer.WritePropertyName("arguments");
                 if (argsDoc is not null)
@@ -403,13 +314,85 @@ public static class MCPProtocol
                     writer.WriteStartObject();
                     writer.WriteEndObject();
                 }
-                writer.WriteEndObject();
-                writer.WriteEndObject();
             });
         }
     }
 
-    private static string UnwrapResultObjectJson(string responseOrResultJson)
+    private static string WriteRequest(Action<Utf8JsonWriter> writeId, string method, Action<Utf8JsonWriter> writeParams)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer, WriterOptions))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("jsonrpc", JsonRpcVersion);
+            writeId(writer);
+            writer.WriteString("method", method);
+            writer.WriteStartObject("params");
+            writeParams(writer);
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        }
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    private static (string? Id, JsonElement Result, MCPJsonRpcError? Error) ParseResponseElement(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            throw new FormatException("JSON-RPC response must be a JSON object.");
+        }
+
+        if (!root.TryGetProperty("jsonrpc", out var versionEl)
+            || versionEl.ValueKind != JsonValueKind.String
+            || !string.Equals(versionEl.GetString(), JsonRpcVersion, StringComparison.Ordinal))
+        {
+            throw new FormatException("JSON-RPC response must declare \"jsonrpc\": \"2.0\".");
+        }
+
+        string? id = null;
+        if (root.TryGetProperty("id", out var idEl))
+        {
+            id = idEl.ValueKind switch
+            {
+                JsonValueKind.String => idEl.GetString(),
+                JsonValueKind.Number => idEl.GetRawText(),
+                JsonValueKind.Null => null,
+                _ => throw new FormatException("JSON-RPC response \"id\" must be a string, number, or null."),
+            };
+        }
+
+        var hasError = root.TryGetProperty("error", out var errorEl) && errorEl.ValueKind != JsonValueKind.Null;
+        var hasResult = root.TryGetProperty("result", out var resultEl);
+
+        if (hasError)
+        {
+            if (errorEl.ValueKind != JsonValueKind.Object)
+            {
+                throw new FormatException("JSON-RPC \"error\" must be a JSON object.");
+            }
+
+            if (!errorEl.TryGetProperty("code", out var codeEl) || !codeEl.TryGetInt32(out var code))
+            {
+                throw new FormatException("JSON-RPC \"error.code\" must be an integer.");
+            }
+
+            var message = errorEl.TryGetProperty("message", out var msgEl) && msgEl.ValueKind == JsonValueKind.String
+                ? msgEl.GetString() ?? string.Empty
+                : string.Empty;
+
+            string? dataJson = errorEl.TryGetProperty("data", out var dataEl) ? dataEl.GetRawText() : null;
+            return (id, default, new MCPJsonRpcError(code, message, dataJson));
+        }
+
+        if (!hasResult)
+        {
+            throw new FormatException("JSON-RPC response must contain either \"result\" or \"error\".");
+        }
+
+        return (id, resultEl, null);
+    }
+
+    private static JsonDocument ParseResultDocument(string responseOrResultJson, string nonObjectResultMessage, out JsonElement resultRoot)
     {
         if (string.IsNullOrWhiteSpace(responseOrResultJson))
         {
@@ -426,37 +409,38 @@ public static class MCPProtocol
             throw new FormatException($"Invalid MCP JSON payload: {ex.Message}", ex);
         }
 
-        bool isJsonRpcEnvelope;
-        using (doc)
+        try
         {
-            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
             {
                 throw new FormatException("MCP payload must be a JSON object.");
             }
-            isJsonRpcEnvelope = doc.RootElement.TryGetProperty("jsonrpc", out _);
-        }
 
-        if (!isJsonRpcEnvelope)
+            if (!root.TryGetProperty("jsonrpc", out _))
+            {
+                resultRoot = root;
+                return doc;
+            }
+
+            var (_, resultEl, error) = ParseResponseElement(root);
+            if (error is not null)
+            {
+                throw new InvalidOperationException($"MCP JSON-RPC error {error.Code}: {error.Message}");
+            }
+
+            if (resultEl.ValueKind != JsonValueKind.Object)
+            {
+                throw new FormatException(nonObjectResultMessage);
+            }
+
+            resultRoot = resultEl;
+            return doc;
+        }
+        catch
         {
-            return responseOrResultJson;
+            doc.Dispose();
+            throw;
         }
-
-        var response = ParseResponse(responseOrResultJson);
-        if (!response.IsSuccess)
-        {
-            throw new InvalidOperationException($"MCP JSON-RPC error {response.Error!.Code}: {response.Error.Message}");
-        }
-
-        return response.ResultJson ?? "{}";
-    }
-
-    private static string WriteJson(Action<Utf8JsonWriter> write)
-    {
-        var buffer = new ArrayBufferWriter<byte>();
-        using (var writer = new Utf8JsonWriter(buffer, WriterOptions))
-        {
-            write(writer);
-        }
-        return Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
 }

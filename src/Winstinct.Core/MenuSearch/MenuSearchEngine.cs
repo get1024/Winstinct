@@ -157,10 +157,8 @@ public static class MenuSearchEngine
     {
         ArgumentNullException.ThrowIfNull(item);
 
-        var fullSpacePath = string.Join(' ', FullSegmentsOf(item));
-        var parentSpacePath = item.Path.Count > 1
-            ? string.Join(' ', ParentSegmentsOf(item))
-            : null;
+        var fullSpacePath = string.Join(' ', item.FullSegments());
+        var parentSpacePath = string.Join(' ', item.ParentSegments());
 
         var alternates = new List<string>();
         if (!string.Equals(fullSpacePath, item.Title, StringComparison.OrdinalIgnoreCase))
@@ -178,7 +176,6 @@ public static class MenuSearchEngine
             keywords.Add(item.Shortcut.Trim());
         }
 
-        // Preserve direct non-transliterated title for CJK menu matching alongside Pinyin.
         var profile = EntryNaming.Profile(new EntryNaming.Sources(item.Title)
         {
             AlternateTitles = alternates,
@@ -186,18 +183,7 @@ public static class MenuSearchEngine
             Keywords = keywords,
         });
 
-        if (!SearchNormalization.IsPlainAscii(item.Title))
-        {
-            var directTitle = new SearchText(item.Title, transliterated: false);
-            if (!directTitle.IsEmpty && !profile.AlternateTitles.Contains(directTitle))
-            {
-                var updatedAlternates = new List<SearchText>(profile.AlternateTitles.Count + 1) { directTitle };
-                updatedAlternates.AddRange(profile.AlternateTitles);
-                return profile with { AlternateTitles = updatedAlternates };
-            }
-        }
-
-        return profile;
+        return profile.WithDirectTitle(item.Title);
     }
 
     /// <summary>
@@ -300,20 +286,7 @@ public static class MenuSearchEngine
     }
 
     private static string NormalizeDedupeKey(MenuItemRecord item) =>
-        string.Join('\u001F', FullSegmentsOf(item).Select(s => s.Trim()));
-
-    private static IReadOnlyList<string> FullSegmentsOf(MenuItemRecord item)
-    {
-        if (item.Path.Count == 0) return [item.Title];
-        if (string.Equals(item.Path[^1], item.Title, StringComparison.Ordinal)) return item.Path;
-        return [.. item.Path, item.Title];
-    }
-
-    private static IEnumerable<string> ParentSegmentsOf(MenuItemRecord item)
-    {
-        var full = FullSegmentsOf(item);
-        return full.Count <= 1 ? [] : full.Take(full.Count - 1);
-    }
+        string.Join('\u001F', item.FullSegments().Select(s => s.Trim()));
 
     private static string BuildId(IReadOnlyList<string> path)
     {

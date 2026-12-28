@@ -4,7 +4,7 @@ using Avalonia.Threading;
 namespace Winstinct.Features.Camera;
 
 /// <summary>
-/// Wires Winstinct's floating mirrored Liquid Glass <see cref="CameraWindow"/> into <see cref="AppCore"/>
+/// Wires Winstinct's floating mirrored <see cref="CameraWindow"/> into <see cref="AppCore"/>
 /// and guarantees hardware release on shutdown.
 /// </summary>
 public static class CameraFeature
@@ -16,19 +16,15 @@ public static class CameraFeature
     {
         ArgumentNullException.ThrowIfNull(core);
 
-        core.OpenCameraWindow = () =>
+        core.OpenCameraWindow = () => RunOnUiThread(() => ShowOrFocus(core));
+        core.RegisterDisposable(() =>
         {
-            if (Dispatcher.UIThread.CheckAccess())
+            if (_window is { IsOpen: true } win)
             {
-                ShowOrFocus(core);
+                RunOnUiThread(win.Close);
             }
-            else
-            {
-                Dispatcher.UIThread.Post(() => ShowOrFocus(core));
-            }
-        };
-
-        core.RegisterDisposable(new CameraWindowCleanup());
+            _window = null;
+        });
     }
 
     /// <summary>Opens or focuses the singleton floating Mirror &amp; Camera Preview window.</summary>
@@ -38,38 +34,32 @@ public static class CameraFeature
 
         if (_window is null || !_window.IsOpen)
         {
-            _window = new CameraWindow(core);
-            _window.Closed += (_, _) => _window = null;
-            _window.Show();
-            _window.Activate();
-            return _window;
+            var created = new CameraWindow(core);
+            created.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_window, created)) _window = null;
+            };
+            _window = created;
         }
-
-        if (_window.WindowState == WindowState.Minimized)
+        else if (_window.WindowState == WindowState.Minimized)
         {
             _window.WindowState = WindowState.Normal;
         }
+
         _window.Show();
         _window.Activate();
         return _window;
     }
 
-    private sealed class CameraWindowCleanup : IDisposable
+    private static void RunOnUiThread(Action action)
     {
-        public void Dispose()
+        if (Dispatcher.UIThread.CheckAccess())
         {
-            if (_window is { IsOpen: true } win)
-            {
-                if (Dispatcher.UIThread.CheckAccess())
-                {
-                    win.Close();
-                }
-                else
-                {
-                    Dispatcher.UIThread.Post(() => win.Close());
-                }
-            }
-            _window = null;
+            action();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(action);
         }
     }
 }

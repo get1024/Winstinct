@@ -323,7 +323,7 @@ public static partial class MeetingLinkExtractor
             return new MeetingLinkMatch(
                 MeetingProvider.Feishu,
                 candidate,
-                host.EndsWith("larksuite.com", StringComparison.Ordinal) ? "Lark" : "Feishu",
+                IsDomainOrSubdomain(host, "larksuite.com") ? "Lark" : "Feishu",
                 BuildFeishuNativeUri(host, path));
         }
 
@@ -338,7 +338,7 @@ public static partial class MeetingLinkExtractor
         }
 
         // 13. Other known conferencing providers or generic meet.* links
-        if (TryClassifyOtherMeeting(host, path, out var otherDisplayName))
+        if (ClassifyOtherMeeting(host, path) is { } otherDisplayName)
         {
             return new MeetingLinkMatch(
                 MeetingProvider.Other,
@@ -446,8 +446,7 @@ public static partial class MeetingLinkExtractor
         host.Equals(rootDomain, StringComparison.Ordinal)
         || host.EndsWith("." + rootDomain, StringComparison.Ordinal);
 
-    private static bool HasNonRootPath(string path) =>
-        !string.IsNullOrEmpty(path) && path.Length > 1 && path != "/";
+    private static bool HasNonRootPath(string path) => path is { Length: > 1 };
 
     private static bool IsZoomHost(string host) =>
         IsDomainOrSubdomain(host, "zoom.us")
@@ -593,22 +592,11 @@ public static partial class MeetingLinkExtractor
     private static bool IsJitsiMeeting(string host, string path) =>
         (IsDomainOrSubdomain(host, "jit.si") || host == "8x8.vc") && HasNonRootPath(path);
 
-    private static bool IsTencentMeeting(string host, string path)
-    {
-        if (IsDomainOrSubdomain(host, "meeting.tencent.com")
+    private static bool IsTencentMeeting(string host, string path) =>
+        (IsDomainOrSubdomain(host, "meeting.tencent.com")
             || IsDomainOrSubdomain(host, "voovmeeting.com")
             || host == "wemeet.qq.com")
-        {
-            return path.StartsWith("/dm/", StringComparison.OrdinalIgnoreCase)
-                || path.StartsWith("/s/", StringComparison.OrdinalIgnoreCase)
-                || path.StartsWith("/p/", StringComparison.OrdinalIgnoreCase)
-                || path.StartsWith("/j/", StringComparison.OrdinalIgnoreCase)
-                || path.StartsWith("/dw/", StringComparison.OrdinalIgnoreCase)
-                || HasNonRootPath(path);
-        }
-
-        return false;
-    }
+        && HasNonRootPath(path);
 
     private static string? BuildTencentNativeUri(Uri uri)
     {
@@ -655,7 +643,7 @@ public static partial class MeetingLinkExtractor
             return null;
         }
 
-        var scheme = host.EndsWith("larksuite.com", StringComparison.Ordinal) ? "lark" : "feishu";
+        var scheme = IsDomainOrSubdomain(host, "larksuite.com") ? "lark" : "feishu";
         return $"{scheme}://client/vc/join?meeting_no={match.Groups[1].Value}";
     }
 
@@ -687,70 +675,22 @@ public static partial class MeetingLinkExtractor
         return $"dingtalk://dingtalkclient/page/videoconf?confId={Uri.EscapeDataString(match.Groups[1].Value)}";
     }
 
-    private static bool TryClassifyOtherMeeting(string host, string path, out string displayName)
+    private static string? ClassifyOtherMeeting(string host, string path)
     {
-        if (IsDomainOrSubdomain(host, "chime.aws") && HasNonRootPath(path))
-        {
-            displayName = "Amazon Chime";
-            return true;
-        }
+        if (!HasNonRootPath(path)) return null;
 
-        if ((host is "gotomeet.me" or "meet.goto.com" || IsDomainOrSubdomain(host, "gotomeeting.com")) && HasNonRootPath(path))
-        {
-            displayName = "GoTo Meeting";
-            return true;
-        }
+        if (IsDomainOrSubdomain(host, "chime.aws")) return "Amazon Chime";
+        if (host is "gotomeet.me" or "meet.goto.com" || IsDomainOrSubdomain(host, "gotomeeting.com")) return "GoTo Meeting";
+        if (IsDomainOrSubdomain(host, "bluejeans.com")) return "BlueJeans";
+        if (host == "join.skype.com") return "Skype";
+        if (host == "meet.ringcentral.com") return "RingCentral";
+        if (host is "meet.zoho.com" or "meet.zoho.eu" or "meet.zoho.com.cn") return "Zoho Meeting";
+        if (IsDomainOrSubdomain(host, "daily.co") || host == "app.gather.town") return "Meeting Link";
+        if (host == "gather.town" && path.StartsWith("/app/", StringComparison.OrdinalIgnoreCase)) return "Gather";
+        if (host == "cal.com" && path.StartsWith("/video/", StringComparison.OrdinalIgnoreCase)) return "Cal Video";
+        if (host.StartsWith("meet.", StringComparison.Ordinal)) return "Meeting Link";
 
-        if (IsDomainOrSubdomain(host, "bluejeans.com") && HasNonRootPath(path))
-        {
-            displayName = "BlueJeans";
-            return true;
-        }
-
-        if (host == "join.skype.com" && HasNonRootPath(path))
-        {
-            displayName = "Skype";
-            return true;
-        }
-
-        if (host == "meet.ringcentral.com" && HasNonRootPath(path))
-        {
-            displayName = "RingCentral";
-            return true;
-        }
-
-        if (host is "meet.zoho.com" or "meet.zoho.eu" or "meet.zoho.com.cn" && HasNonRootPath(path))
-        {
-            displayName = "Zoho Meeting";
-            return true;
-        }
-
-        if ((IsDomainOrSubdomain(host, "daily.co") || host == "app.gather.town") && HasNonRootPath(path))
-        {
-            displayName = "Meeting Link";
-            return true;
-        }
-
-        if (host == "gather.town" && path.StartsWith("/app/", StringComparison.OrdinalIgnoreCase))
-        {
-            displayName = "Gather";
-            return true;
-        }
-
-        if (host == "cal.com" && path.StartsWith("/video/", StringComparison.OrdinalIgnoreCase))
-        {
-            displayName = "Cal Video";
-            return true;
-        }
-
-        if (host.StartsWith("meet.", StringComparison.Ordinal) && HasNonRootPath(path))
-        {
-            displayName = "Meeting Link";
-            return true;
-        }
-
-        displayName = string.Empty;
-        return false;
+        return null;
     }
 
     private static string? GetQueryParam(string query, string key)

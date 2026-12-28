@@ -15,28 +15,16 @@ internal static class CalcNumberBaseExtensions
 {
     public static bool TryParseName(string name, out CalcNumberBase numberBase)
     {
-        switch (name)
+        var parsed = name switch
         {
-            case "bin":
-            case "binary":
-                numberBase = CalcNumberBase.Binary;
-                return true;
-            case "oct":
-            case "octal":
-                numberBase = CalcNumberBase.Octal;
-                return true;
-            case "dec":
-            case "decimal":
-                numberBase = CalcNumberBase.Decimal;
-                return true;
-            case "hex":
-            case "hexadecimal":
-                numberBase = CalcNumberBase.Hexadecimal;
-                return true;
-            default:
-                numberBase = default;
-                return false;
-        }
+            "bin" or "binary" => CalcNumberBase.Binary,
+            "oct" or "octal" => CalcNumberBase.Octal,
+            "dec" or "decimal" => CalcNumberBase.Decimal,
+            "hex" or "hexadecimal" => CalcNumberBase.Hexadecimal,
+            _ => (CalcNumberBase?)null,
+        };
+        numberBase = parsed ?? default;
+        return parsed.HasValue;
     }
 
     public static string DisplayName(this CalcNumberBase numberBase) => numberBase switch
@@ -60,18 +48,17 @@ internal static class CalcNumberBaseExtensions
     {
         const string digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
         if (value == 0) return "0";
-        var sb = new StringBuilder();
+        Span<char> buffer = stackalloc char[64];
+        var pos = buffer.Length;
         var n = value;
         var r = (ulong)radix;
         while (n > 0)
         {
-            sb.Append(digits[(int)(n % r)]);
+            buffer[--pos] = digits[(int)(n % r)];
             n /= r;
         }
 
-        var chars = sb.ToString().ToCharArray();
-        Array.Reverse(chars);
-        return new string(chars);
+        return new string(buffer[pos..]);
     }
 }
 
@@ -179,6 +166,8 @@ internal readonly record struct CalcToken(
 
 internal static class CalcTokenizer
 {
+    private static readonly string[] TemperatureConnectors = ["to", "in", "as", "->", "→"];
+
     private static readonly Dictionary<string, double> MagnitudeWords = new(StringComparer.OrdinalIgnoreCase)
     {
         ["thousand"] = 1e3,
@@ -209,7 +198,7 @@ internal static class CalcTokenizer
             {
                 var start = i + 2;
                 var end = start;
-                while (end < input.Length && IsAsciiAlphaNum(input[end])) end++;
+                while (end < input.Length && char.IsAsciiLetterOrDigit(input[end])) end++;
                 if (end > start && TryParseUnsignedRadix(input.AsSpan(start, end - start), (int)radixBase, out var intVal))
                 {
                     tokens.Add(CalcToken.FromIntLiteral(intVal, radixBase));
@@ -221,7 +210,7 @@ internal static class CalcTokenizer
             }
 
             // Tight fraction before a unit: 5/16", 1 1/2 cups
-            if (IsAsciiDigit(ch) && TryReadUnitFraction(input, i, out var fracValue, out var fracEnd))
+            if (char.IsAsciiDigit(ch) && TryReadUnitFraction(input, i, out var fracValue, out var fracEnd))
             {
                 tokens.Add(CalcToken.FromNumber(fracValue));
                 i = fracEnd;
@@ -229,18 +218,18 @@ internal static class CalcTokenizer
             }
 
             // Numeric literal
-            if (IsAsciiDigit(ch) || (ch == '.' && i + 1 < input.Length && IsAsciiDigit(input[i + 1])))
+            if (char.IsAsciiDigit(ch) || (ch == '.' && i + 1 < input.Length && char.IsAsciiDigit(input[i + 1])))
             {
                 var sb = new StringBuilder();
                 var seenDot = false;
                 while (i < input.Length)
                 {
                     var c = input[i];
-                    if (IsAsciiDigit(c))
+                    if (char.IsAsciiDigit(c))
                     {
                         sb.Append(c);
                     }
-                    else if (c == ',' && functionDepth is null && i + 1 < input.Length && IsAsciiDigit(input[i + 1]))
+                    else if (c == ',' && functionDepth is null && i + 1 < input.Length && char.IsAsciiDigit(input[i + 1]))
                     {
                         // Thousands separator inside numeric literal
                     }
@@ -263,7 +252,7 @@ internal static class CalcTokenizer
                     var digits = i + 1;
                     if (digits < input.Length && input[digits] is '+' or '-') digits++;
                     var expEnd = digits;
-                    while (expEnd < input.Length && IsAsciiDigit(input[expEnd])) expEnd++;
+                    while (expEnd < input.Length && char.IsAsciiDigit(input[expEnd])) expEnd++;
                     if (expEnd > digits)
                     {
                         sb.Append(input, i, expEnd - i);
@@ -328,7 +317,7 @@ internal static class CalcTokenizer
                 var start = i;
                 while (i < input.Length && char.IsLetter(input[i])) i++;
                 var text = input[start..i];
-                if (i < input.Length && IsAsciiDigit(input[i]))
+                if (i < input.Length && char.IsAsciiDigit(input[i]))
                 {
                     var prefix = text.ToLowerInvariant();
                     if (!UnitCatalog.ByName.ContainsKey(text) && !UnitCatalog.ByName.ContainsKey(prefix)
@@ -343,7 +332,7 @@ internal static class CalcTokenizer
                 while (i < input.Length)
                 {
                     var c = input[i];
-                    if (char.IsLetter(c) || c is '°' or 'º' || IsAsciiDigit(c))
+                    if (char.IsLetter(c) || c is '°' or 'º' || char.IsAsciiDigit(c))
                     {
                         sb.Append(c == 'º' ? '°' : c);
                     }
@@ -408,7 +397,7 @@ internal static class CalcTokenizer
             }
 
             // Feet / inches marks attached to digits: 5'10"
-            if (TryGetLengthMark(ch, out var markUnit) && i > 0 && IsAsciiDigit(input[i - 1]))
+            if (TryGetLengthMark(ch, out var markUnit) && i > 0 && char.IsAsciiDigit(input[i - 1]))
             {
                 tokens.Add(CalcToken.FromIdent(markUnit));
                 i++;
@@ -419,13 +408,6 @@ internal static class CalcTokenizer
             if (i + 1 < input.Length)
             {
                 var next = input[i + 1];
-                if (ch == '*' && next == '*')
-                {
-                    tokens.Add(CalcToken.FromOp(CalcOp.Power));
-                    i += 2;
-                    continue;
-                }
-
                 if (ch == '-' && next == '>')
                 {
                     tokens.Add(CalcToken.ArrowToken);
@@ -435,6 +417,7 @@ internal static class CalcTokenizer
 
                 CalcOp? twoCharOp = (ch, next) switch
                 {
+                    ('*', '*') => CalcOp.Power,
                     ('<', '<') => CalcOp.ShiftLeft,
                     ('>', '>') => CalcOp.ShiftRight,
                     ('=', '=') => CalcOp.Equal,
@@ -474,78 +457,31 @@ internal static class CalcTokenizer
                 continue;
             }
 
-            switch (ch)
+            if (ch == '%')
             {
-                case '%':
-                    if (IsRemainderPercent(input, i, tokens.Count > 0 ? tokens[^1] : null))
-                    {
-                        tokens.Add(CalcToken.FromIdent("mod"));
-                    }
-                    else
-                    {
-                        tokens.Add(CalcToken.FromOp(CalcOp.Percent));
-                    }
-
-                    break;
-                case '+':
-                    tokens.Add(CalcToken.FromOp(CalcOp.Add));
-                    break;
-                case '-':
-                case '−':
-                    tokens.Add(CalcToken.FromOp(CalcOp.Subtract));
-                    break;
-                case '*':
-                case '×':
-                    tokens.Add(CalcToken.FromOp(CalcOp.Multiply));
-                    break;
-                case '/':
-                case '÷':
-                    tokens.Add(CalcToken.FromOp(CalcOp.Divide));
-                    break;
-                case '^':
-                    tokens.Add(CalcToken.FromOp(CalcOp.Power));
-                    break;
-                case '!':
-                    tokens.Add(CalcToken.FromOp(CalcOp.Factorial));
-                    break;
-                case '&':
-                    tokens.Add(CalcToken.FromOp(CalcOp.BitAnd));
-                    break;
-                case '|':
-                    tokens.Add(CalcToken.FromOp(CalcOp.BitOr));
-                    break;
-                case '~':
-                    tokens.Add(CalcToken.FromOp(CalcOp.BitNot));
-                    break;
-                case '⊻':
-                    tokens.Add(CalcToken.FromOp(CalcOp.BitXor));
-                    break;
-                case '<':
-                    tokens.Add(CalcToken.FromOp(CalcOp.Less));
-                    break;
-                case '>':
-                    tokens.Add(CalcToken.FromOp(CalcOp.Greater));
-                    break;
-                case '≤':
-                    tokens.Add(CalcToken.FromOp(CalcOp.LessEqual));
-                    break;
-                case '≥':
-                    tokens.Add(CalcToken.FromOp(CalcOp.GreaterEqual));
-                    break;
-                case '≠':
-                    tokens.Add(CalcToken.FromOp(CalcOp.NotEqual));
-                    break;
-                case '→':
-                    tokens.Add(CalcToken.ArrowToken);
-                    break;
-                case ',':
-                    tokens.Add(CalcToken.CommaToken);
-                    break;
-                case '=':
-                    if (i != input.Length - 1) return null;
-                    break;
-                default:
-                    return null;
+                tokens.Add(IsRemainderPercent(input, i, tokens.Count > 0 ? tokens[^1] : null)
+                    ? CalcToken.FromIdent("mod")
+                    : CalcToken.FromOp(CalcOp.Percent));
+            }
+            else if (ch == '→')
+            {
+                tokens.Add(CalcToken.ArrowToken);
+            }
+            else if (ch == ',')
+            {
+                tokens.Add(CalcToken.CommaToken);
+            }
+            else if (ch == '=')
+            {
+                if (i != input.Length - 1) return null;
+            }
+            else if (MapSingleCharOp(ch) is { } singleOp)
+            {
+                tokens.Add(CalcToken.FromOp(singleOp));
+            }
+            else
+            {
+                return null;
             }
 
             i++;
@@ -554,32 +490,44 @@ internal static class CalcTokenizer
         return tokens;
     }
 
+    private static CalcOp? MapSingleCharOp(char ch) => ch switch
+    {
+        '+' => CalcOp.Add,
+        '-' or '−' => CalcOp.Subtract,
+        '*' or '×' => CalcOp.Multiply,
+        '/' or '÷' => CalcOp.Divide,
+        '^' => CalcOp.Power,
+        '!' => CalcOp.Factorial,
+        '&' => CalcOp.BitAnd,
+        '|' => CalcOp.BitOr,
+        '~' => CalcOp.BitNot,
+        '⊻' => CalcOp.BitXor,
+        '<' => CalcOp.Less,
+        '>' => CalcOp.Greater,
+        '≤' => CalcOp.LessEqual,
+        '≥' => CalcOp.GreaterEqual,
+        '≠' => CalcOp.NotEqual,
+        _ => null,
+    };
+
     private static bool TryGetLiteralBase(char prefix, out CalcNumberBase numberBase)
     {
-        switch (prefix)
+        var parsed = prefix switch
         {
-            case 'x':
-            case 'X':
-                numberBase = CalcNumberBase.Hexadecimal;
-                return true;
-            case 'b':
-            case 'B':
-                numberBase = CalcNumberBase.Binary;
-                return true;
-            case 'o':
-            case 'O':
-                numberBase = CalcNumberBase.Octal;
-                return true;
-            default:
-                numberBase = default;
-                return false;
-        }
+            'x' or 'X' => CalcNumberBase.Hexadecimal,
+            'b' or 'B' => CalcNumberBase.Binary,
+            'o' or 'O' => CalcNumberBase.Octal,
+            _ => (CalcNumberBase?)null,
+        };
+        numberBase = parsed ?? default;
+        return parsed.HasValue;
     }
 
     private static bool TryParseUnsignedRadix(ReadOnlySpan<char> digits, int radix, out ulong result)
     {
         result = 0;
         if (digits.IsEmpty) return false;
+        var r = (ulong)radix;
         foreach (var ch in digits)
         {
             int d;
@@ -589,14 +537,9 @@ internal static class CalcTokenizer
             else return false;
 
             if (d >= radix) return false;
-            try
-            {
-                result = checked(result * (ulong)radix + (ulong)d);
-            }
-            catch (OverflowException)
-            {
-                return false;
-            }
+            var digit = (ulong)d;
+            if (result > (ulong.MaxValue - digit) / r) return false;
+            result = result * r + digit;
         }
 
         return true;
@@ -611,7 +554,7 @@ internal static class CalcTokenizer
             {
                 var after = index + prefix.Length;
                 while (after < input.Length && char.IsWhiteSpace(input[after])) after++;
-                if (after < input.Length && (IsAsciiDigit(input[after]) || input[after] == '.'))
+                if (after < input.Length && (char.IsAsciiDigit(input[after]) || input[after] == '.'))
                 {
                     code = mapped;
                     end = index + prefix.Length;
@@ -657,7 +600,7 @@ internal static class CalcTokenizer
         if (!prevValid) return false;
 
         var spacedBefore = index > 0 && char.IsWhiteSpace(input[index - 1]);
-        var tightAfter = index + 1 < input.Length && IsAsciiDigit(input[index + 1]);
+        var tightAfter = index + 1 < input.Length && char.IsAsciiDigit(input[index + 1]);
 
         if (!spacedBefore && !tightAfter) return false;
 
@@ -666,10 +609,10 @@ internal static class CalcTokenizer
         if (next >= input.Length) return false;
 
         if (input[next] == '(' && spacedBefore) return true;
-        if (input[next] == '-' && spacedBefore && next + 1 < input.Length && IsAsciiDigit(input[next + 1])) return true;
+        if (input[next] == '-' && spacedBefore && next + 1 < input.Length && char.IsAsciiDigit(input[next + 1])) return true;
 
-        if (!IsAsciiDigit(input[next])) return false;
-        while (next < input.Length && (IsAsciiDigit(input[next]) || input[next] == '.')) next++;
+        if (!char.IsAsciiDigit(input[next])) return false;
+        while (next < input.Length && (char.IsAsciiDigit(input[next]) || input[next] == '.')) next++;
         while (next < input.Length && char.IsWhiteSpace(input[next])) next++;
         return next == input.Length || input[next] != '%';
     }
@@ -709,7 +652,7 @@ internal static class CalcTokenizer
     {
         value = 0;
         end = start;
-        while (end < input.Length && IsAsciiDigit(input[end])) end++;
+        while (end < input.Length && char.IsAsciiDigit(input[end])) end++;
         if (end == start || end - start > 15 || (end < input.Length && input[end] == '.')) return false;
         double acc = 0;
         for (var k = start; k < end; k++)
@@ -727,7 +670,7 @@ internal static class CalcTokenizer
         var start = index;
         while (start < input.Length && char.IsWhiteSpace(input[start])) start++;
         var end = start;
-        while (end < input.Length && (char.IsLetter(input[end]) || (end > start && IsAsciiDigit(input[end])))) end++;
+        while (end < input.Length && (char.IsLetter(input[end]) || (end > start && char.IsAsciiDigit(input[end])))) end++;
         if (end == start) return false;
         var name = input[start..end];
         return UnitCatalog.TryLookup(name, out _) || TryReadCompoundUnit(input, end, name, out _, out _);
@@ -735,22 +678,13 @@ internal static class CalcTokenizer
 
     private static bool TryGetLengthMark(char ch, out string unit)
     {
-        switch (ch)
+        unit = ch switch
         {
-            case '"':
-            case '″':
-            case '”':
-                unit = "inch";
-                return true;
-            case '\'':
-            case '′':
-            case '’':
-                unit = "ft";
-                return true;
-            default:
-                unit = string.Empty;
-                return false;
-        }
+            '"' or '″' or '”' => "inch",
+            '\'' or '′' or '’' => "ft",
+            _ => string.Empty,
+        };
+        return unit.Length > 0;
     }
 
     private static bool IsCompactKSuffix(string input, int index)
@@ -762,14 +696,13 @@ internal static class CalcTokenizer
 
         var end = next;
         while (end < input.Length && char.IsLetter(input[end])) end++;
-        return CurrencyCatalog.ByName.ContainsKey(input[next..end].ToLowerInvariant());
+        return CurrencyCatalog.ByName.ContainsKey(input[next..end]);
     }
 
     private static bool IsTemperatureConversionRemainder(string input, int start)
     {
         var remainder = input[start..].Trim().ToLowerInvariant();
-        string[] connectors = ["to", "in", "as", "->", "→"];
-        foreach (var conn in connectors)
+        foreach (var conn in TemperatureConnectors)
         {
             if (!remainder.StartsWith(conn, StringComparison.Ordinal)) continue;
             var target = remainder[conn.Length..].Trim();
@@ -790,7 +723,7 @@ internal static class CalcTokenizer
         while (start < input.Length && char.IsWhiteSpace(input[start])) start++;
         var wordEnd = start;
         while (wordEnd < input.Length && char.IsLetter(input[wordEnd])) wordEnd++;
-        if (wordEnd == start || (wordEnd < input.Length && IsAsciiDigit(input[wordEnd]))) return false;
+        if (wordEnd == start || (wordEnd < input.Length && char.IsAsciiDigit(input[wordEnd]))) return false;
         var word = input[start..wordEnd];
         if (!MagnitudeWords.TryGetValue(word, out scale)) return false;
         end = wordEnd;
@@ -808,7 +741,7 @@ internal static class CalcTokenizer
 
         var wordEnd = index;
         while (wordEnd < input.Length && char.IsLetter(input[wordEnd])) wordEnd++;
-        if (wordEnd == index || (wordEnd < input.Length && IsAsciiDigit(input[wordEnd]))) return false;
+        if (wordEnd == index || (wordEnd < input.Length && char.IsAsciiDigit(input[wordEnd]))) return false;
 
         var suffix = input[index..wordEnd];
         scale = suffix switch
@@ -828,7 +761,7 @@ internal static class CalcTokenizer
     {
         opTokens = [];
         end = after;
-        if (after < input.Length && IsAsciiDigit(input[after])) return false;
+        if (after < input.Length && char.IsAsciiDigit(input[after])) return false;
 
         switch (word)
         {
@@ -887,7 +820,7 @@ internal static class CalcTokenizer
         }
     }
 
-    private static bool TryMatchFollowingWords(string[] expected, string input, int index, out int end)
+    private static bool TryMatchFollowingWords(ReadOnlySpan<string> expected, string input, int index, out int end)
     {
         end = index;
         foreach (var word in expected)
@@ -938,7 +871,4 @@ internal static class CalcTokenizer
         CalcTokenKind.Ident => token.Text is not ("to" or "in" or "as" or "of" or "mod" or "power" or "and"),
         _ => false,
     };
-
-    private static bool IsAsciiDigit(char ch) => ch is >= '0' and <= '9';
-    private static bool IsAsciiAlphaNum(char ch) => ch is (>= '0' and <= '9') or (>= 'a' and <= 'z') or (>= 'A' and <= 'Z');
 }

@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Avalonia.Threading;
 using Winstinct.Core.Settings;
+using Winstinct.Native;
 using Winstinct.Services;
 
 namespace Winstinct.Features.HotKeys;
@@ -32,12 +33,8 @@ public sealed class HyperKeyService : IDisposable
     private const ushort VK_LMENU = 0xA4;
     private const ushort VK_LWIN = 0x5B;
 
-    private const uint INPUT_KEYBOARD = 1;
     private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
-    private const uint KEYEVENTF_KEYUP = 0x0002;
     private const uint MAPVK_VK_TO_VSC = 0;
-
-    private static readonly nuint WinstinctHyperTag = 0x53505248;
 
     private readonly AppCore _core;
     private readonly LowLevelKeyboardProc _hookProc;
@@ -50,8 +47,6 @@ public sealed class HyperKeyService : IDisposable
     private bool _modifiersActive;
     private bool _includeShiftActive;
     private bool _disposed;
-
-    public bool IsHookInstalled => _hookHandle != IntPtr.Zero;
 
     public HyperKeyService(AppCore core)
     {
@@ -84,10 +79,7 @@ public sealed class HyperKeyService : IDisposable
         var nextSource = _core.Settings.HyperKeySource;
         if (_source != nextSource && (_triggerDown || _modifiersActive))
         {
-            if (_modifiersActive) ReleaseHyperModifiers();
-            _triggerDown = false;
-            _modifiersActive = false;
-            _chordedKeys.Clear();
+            ResetTriggerState();
         }
 
         _source = nextSource;
@@ -118,6 +110,17 @@ public sealed class HyperKeyService : IDisposable
 
     private void UninstallHook()
     {
+        ResetTriggerState();
+
+        if (_hookHandle != IntPtr.Zero)
+        {
+            UnhookWindowsHookEx(_hookHandle);
+            _hookHandle = IntPtr.Zero;
+        }
+    }
+
+    private void ResetTriggerState()
+    {
         if (_modifiersActive)
         {
             ReleaseHyperModifiers();
@@ -126,12 +129,6 @@ public sealed class HyperKeyService : IDisposable
         _triggerDown = false;
         _modifiersActive = false;
         _chordedKeys.Clear();
-
-        if (_hookHandle != IntPtr.Zero)
-        {
-            UnhookWindowsHookEx(_hookHandle);
-            _hookHandle = IntPtr.Zero;
-        }
     }
 
     private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
@@ -144,7 +141,7 @@ public sealed class HyperKeyService : IDisposable
         var info = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
 
         // Always ignore injected events (including our own SendInput traffic) to prevent recursion.
-        if ((info.flags & LLKHF_INJECTED) != 0 || info.dwExtraInfo == WinstinctHyperTag)
+        if ((info.flags & LLKHF_INJECTED) != 0 || info.dwExtraInfo == Win32.WinstinctExtraInfo)
         {
             return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
         }
@@ -207,7 +204,7 @@ public sealed class HyperKeyService : IDisposable
             }
 
             var extended = (info.flags & LLKHF_EXTENDED) != 0;
-            var batch = new List<INPUT>(5);
+            var batch = new List<Win32.INPUT>(5);
 
             if (!_modifiersActive)
             {
@@ -234,7 +231,7 @@ public sealed class HyperKeyService : IDisposable
 
     private void ReleaseHyperModifiers()
     {
-        var batch = new List<INPUT>(4);
+        var batch = new List<Win32.INPUT>(4);
         if (_includeShiftActive)
         {
             batch.Add(MakeKeyInput(VK_LSHIFT, keyUp: true, extended: false));
@@ -261,34 +258,31 @@ public sealed class HyperKeyService : IDisposable
         0xA4 or 0xA5 or         // VK_LMENU, VK_RMENU
         0x5B or 0x5C;           // VK_LWIN, VK_RWIN
 
-    private static INPUT MakeKeyInput(ushort vk, bool keyUp, bool extended)
+    private static Win32.INPUT MakeKeyInput(ushort vk, bool keyUp, bool extended)
     {
         uint flags = 0;
         if (extended) flags |= KEYEVENTF_EXTENDEDKEY;
-        if (keyUp) flags |= KEYEVENTF_KEYUP;
+        if (keyUp) flags |= Win32.KEYEVENTF_KEYUP;
 
-        return new INPUT
+        return new Win32.INPUT
         {
-            type = INPUT_KEYBOARD,
-            U = new InputUnion
+            type = Win32.INPUT_KEYBOARD,
+            u = new Win32.INPUTUNION
             {
-                ki = new KEYBDINPUT
+                ki = new Win32.KEYBDINPUT
                 {
                     wVk = vk,
                     wScan = (ushort)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC),
                     dwFlags = flags,
                     time = 0,
-                    dwExtraInfo = WinstinctHyperTag,
+                    dwExtraInfo = Win32.WinstinctExtraInfo,
                 },
             },
         };
     }
 
-    private static void SendInputs(INPUT[] inputs)
-    {
-        if (inputs.Length == 0) return;
-        _ = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
-    }
+    private static void SendInputs(Win32.INPUT[] inputs) =>
+        _ = Win32.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Win32.INPUT>());
 
     public void Dispose()
     {
@@ -311,50 +305,6 @@ public sealed class HyperKeyService : IDisposable
         public nuint dwExtraInfo;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct INPUT
-    {
-        public uint type;
-        public InputUnion U;
-    }
-
-    [StructLayout(LayoutKind.Explicit)]
-    private struct InputUnion
-    {
-        [FieldOffset(0)] public MOUSEINPUT mi;
-        [FieldOffset(0)] public KEYBDINPUT ki;
-        [FieldOffset(0)] public HARDWAREINPUT hi;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MOUSEINPUT
-    {
-        public int dx;
-        public int dy;
-        public uint mouseData;
-        public uint dwFlags;
-        public uint time;
-        public nuint dwExtraInfo;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct KEYBDINPUT
-    {
-        public ushort wVk;
-        public ushort wScan;
-        public uint dwFlags;
-        public uint time;
-        public nuint dwExtraInfo;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct HARDWAREINPUT
-    {
-        public uint uMsg;
-        public ushort wParamL;
-        public ushort wParamH;
-    }
-
     [DllImport("user32.dll", EntryPoint = "SetWindowsHookExW", SetLastError = true)]
     private static extern IntPtr SetWindowsHookExW(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
 
@@ -364,9 +314,6 @@ public sealed class HyperKeyService : IDisposable
 
     [DllImport("user32.dll")]
     private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
     [DllImport("user32.dll", EntryPoint = "MapVirtualKeyW")]
     private static extern uint MapVirtualKeyW(uint uCode, uint uMapType);

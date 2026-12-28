@@ -57,11 +57,10 @@ public static partial class NoteMarkdown
     {
         if (string.IsNullOrWhiteSpace(content) || maxLength <= 0) return string.Empty;
 
-        var lines = SplitLines(content);
         var skippedFirstNonEmpty = false;
         var builder = new StringBuilder();
 
-        foreach (var rawLine in lines)
+        foreach (var rawLine in EnumerateLines(content))
         {
             var trimmed = rawLine.Trim();
             if (trimmed.Length == 0) continue;
@@ -191,6 +190,8 @@ public static partial class NoteMarkdown
     /// Supports task checkboxes (<c>- [ ] </c>, <c>* [x] </c>), unordered bullets (<c>- </c>, <c>* </c>, <c>+ </c>),
     /// and ordered lists (<c>1. </c>, <c>1) </c>). Clears empty bullets instead of repeating them.
     /// </summary>
+    private static readonly ListContinuation ClearLine = new(ShouldContinue: false, ClearCurrentLine: true, NextLinePrefix: string.Empty);
+
     public static ListContinuation ContinueListOnEnter(string? currentLine)
     {
         if (string.IsNullOrEmpty(currentLine)) return ListContinuation.None;
@@ -198,49 +199,38 @@ public static partial class NoteMarkdown
         var checkboxMatch = CheckboxListRegex().Match(currentLine);
         if (checkboxMatch.Success)
         {
-            var indent = checkboxMatch.Groups["indent"].Value;
-            var marker = checkboxMatch.Groups["marker"].Value;
-            var body = checkboxMatch.Groups["body"].Value;
-            if (string.IsNullOrWhiteSpace(body))
-            {
-                return new ListContinuation(ShouldContinue: false, ClearCurrentLine: true, NextLinePrefix: string.Empty);
-            }
-            return new ListContinuation(ShouldContinue: true, ClearCurrentLine: false, NextLinePrefix: $"{indent}{marker} [ ] ");
+            return ContinueOrClear(
+                checkboxMatch.Groups["body"].Value,
+                $"{checkboxMatch.Groups["indent"].Value}{checkboxMatch.Groups["marker"].Value} [ ] ");
         }
 
         var unorderedMatch = UnorderedListRegex().Match(currentLine);
         if (unorderedMatch.Success)
         {
-            var indent = unorderedMatch.Groups["indent"].Value;
-            var marker = unorderedMatch.Groups["marker"].Value;
-            var body = unorderedMatch.Groups["body"].Value;
-            if (string.IsNullOrWhiteSpace(body))
-            {
-                return new ListContinuation(ShouldContinue: false, ClearCurrentLine: true, NextLinePrefix: string.Empty);
-            }
-            return new ListContinuation(ShouldContinue: true, ClearCurrentLine: false, NextLinePrefix: $"{indent}{marker} ");
+            return ContinueOrClear(
+                unorderedMatch.Groups["body"].Value,
+                $"{unorderedMatch.Groups["indent"].Value}{unorderedMatch.Groups["marker"].Value} ");
         }
 
         var orderedMatch = OrderedListRegex().Match(currentLine);
         if (orderedMatch.Success)
         {
-            var indent = orderedMatch.Groups["indent"].Value;
             var numberText = orderedMatch.Groups["num"].Value;
-            var delim = orderedMatch.Groups["delim"].Value;
-            var body = orderedMatch.Groups["body"].Value;
-            if (string.IsNullOrWhiteSpace(body))
-            {
-                return new ListContinuation(ShouldContinue: false, ClearCurrentLine: true, NextLinePrefix: string.Empty);
-            }
-            if (int.TryParse(numberText, NumberStyles.None, CultureInfo.InvariantCulture, out var num) && num < int.MaxValue)
-            {
-                return new ListContinuation(ShouldContinue: true, ClearCurrentLine: false, NextLinePrefix: $"{indent}{num + 1}{delim} ");
-            }
-            return new ListContinuation(ShouldContinue: true, ClearCurrentLine: false, NextLinePrefix: $"{indent}{numberText}{delim} ");
+            var nextNum = int.TryParse(numberText, NumberStyles.None, CultureInfo.InvariantCulture, out var num) && num < int.MaxValue
+                ? (num + 1).ToString(CultureInfo.InvariantCulture)
+                : numberText;
+            return ContinueOrClear(
+                orderedMatch.Groups["body"].Value,
+                $"{orderedMatch.Groups["indent"].Value}{nextNum}{orderedMatch.Groups["delim"].Value} ");
         }
 
         return ListContinuation.None;
     }
+
+    private static ListContinuation ContinueOrClear(string body, string nextPrefix) =>
+        string.IsNullOrWhiteSpace(body)
+            ? ClearLine
+            : new ListContinuation(ShouldContinue: true, ClearCurrentLine: false, NextLinePrefix: nextPrefix);
 
     /// <summary>
     /// Wraps <paramref name="selectedText"/> as a Markdown link <c>[selectedText](url)</c> when
@@ -299,37 +289,33 @@ public static partial class NoteMarkdown
             && !string.IsNullOrWhiteSpace(uri.Host);
     }
 
-    private static bool IsCjkWordRune(Rune rune)
-    {
-        var v = rune.Value;
-        return (v >= 0x4E00 && v <= 0x9FFF)     // CJK Unified Ideographs
-            || (v >= 0x3400 && v <= 0x4DBF)     // CJK Unified Ideographs Extension A
-            || (v >= 0x20000 && v <= 0x323AF)   // CJK Unified Ideographs Extensions B-G
-            || (v >= 0xF900 && v <= 0xFAFF)     // CJK Compatibility Ideographs
-            || (v >= 0x3040 && v <= 0x309F)     // Hiragana
-            || (v >= 0x30A0 && v <= 0x30FF)     // Katakana
-            || (v >= 0x31F0 && v <= 0x31FF)     // Katakana Phonetic Extensions
-            || (v >= 0xFF66 && v <= 0xFF9F)     // Halfwidth Katakana
-            || (v >= 0x3100 && v <= 0x312F);    // Bopomofo
-    }
+    private static bool IsCjkWordRune(Rune rune) => rune.Value is
+        (>= 0x4E00 and <= 0x9FFF)      // CJK Unified Ideographs
+        or (>= 0x3400 and <= 0x4DBF)   // CJK Unified Ideographs Extension A
+        or (>= 0x20000 and <= 0x323AF) // CJK Unified Ideographs Extensions B-G
+        or (>= 0xF900 and <= 0xFAFF)   // CJK Compatibility Ideographs
+        or (>= 0x3040 and <= 0x309F)   // Hiragana
+        or (>= 0x30A0 and <= 0x30FF)   // Katakana
+        or (>= 0x31F0 and <= 0x31FF)   // Katakana Phonetic Extensions
+        or (>= 0xFF66 and <= 0xFF9F)   // Halfwidth Katakana
+        or (>= 0x3100 and <= 0x312F);  // Bopomofo
 
-    private static List<string> SplitLines(string content)
+    internal static IEnumerable<string> EnumerateLines(string? content)
     {
-        var result = new List<string>();
+        if (string.IsNullOrEmpty(content)) yield break;
         var start = 0;
-        while (start <= content.Length)
+        while (start < content.Length)
         {
             var end = content.IndexOfAny(['\r', '\n'], start);
             if (end < 0)
             {
-                result.Add(content[start..]);
-                break;
+                yield return content[start..];
+                yield break;
             }
-            result.Add(content[start..end]);
+            yield return content[start..end];
             start = end + 1;
             if (content[end] == '\r' && start < content.Length && content[start] == '\n') start++;
         }
-        return result;
     }
 
     private static List<(string Line, string Newline)> SplitLinesWithNewlines(string content)

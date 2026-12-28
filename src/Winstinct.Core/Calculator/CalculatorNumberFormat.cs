@@ -10,11 +10,6 @@ namespace Winstinct.Core.Calculator;
 /// </summary>
 public sealed record CalculatorNumberFormat
 {
-    private static readonly HashSet<char> AllowedGroupingSeparators =
-    [
-        '.', ',', '\'', '\u2019', '\u00A0', '\u202F', '\u2009',
-    ];
-
     public char DecimalSeparator { get; }
     public char? GroupingSeparator { get; }
     public int PrimaryGroupSize { get; }
@@ -67,7 +62,7 @@ public sealed record CalculatorNumberFormat
         if (!string.IsNullOrEmpty(groupingSeparator) && groupingSeparator.Length == 1)
         {
             var g = groupingSeparator[0];
-            if (g != dec && AllowedGroupingSeparators.Contains(g))
+            if (g != dec && g is '.' or ',' or '\'' or '\u2019' or '\u00A0' or '\u202F' or '\u2009')
             {
                 grouping = g;
             }
@@ -187,15 +182,8 @@ public sealed record CalculatorNumberFormat
             return isDottedDate ? text : null;
         }
 
-        var sb = new StringBuilder(text.Length);
-        foreach (var group in groups) sb.Append(group);
-        if (parts.Length == 2)
-        {
-            sb.Append('.');
-            sb.Append(parts[1]);
-        }
-
-        return sb.ToString();
+        var digits = string.Concat(groups);
+        return parts.Length == 2 ? $"{digits}.{parts[1]}" : digits;
     }
 
     private string RewriteOutput(string text, bool separatingArguments)
@@ -317,13 +305,13 @@ public sealed record CalculatorNumberFormat
     private static bool StartsNumber(string text, int index, char decimalSep)
     {
         var ch = text[index];
-        if (IsAsciiDigit(ch)) return true;
-        if (ch != decimalSep || index + 1 >= text.Length || !IsAsciiDigit(text[index + 1]))
+        if (char.IsAsciiDigit(ch)) return true;
+        if (ch != decimalSep || index + 1 >= text.Length || !char.IsAsciiDigit(text[index + 1]))
         {
             return false;
         }
 
-        return index == 0 || !IsAsciiDigit(text[index - 1]);
+        return index == 0 || !char.IsAsciiDigit(text[index - 1]);
     }
 
     private static int FindNumberEnd(string text, int start, char decimalSep, char? groupingSep)
@@ -332,7 +320,7 @@ public sealed record CalculatorNumberFormat
         while (end < text.Length)
         {
             var ch = text[end];
-            if (IsAsciiDigit(ch))
+            if (char.IsAsciiDigit(ch))
             {
                 end++;
                 continue;
@@ -340,7 +328,7 @@ public sealed record CalculatorNumberFormat
 
             if (ch != decimalSep && ch != groupingSep) break;
             var next = end + 1;
-            if (next < text.Length && IsAsciiDigit(text[next]))
+            if (next < text.Length && char.IsAsciiDigit(text[next]))
             {
                 end = next;
             }
@@ -385,8 +373,8 @@ public sealed record CalculatorNumberFormat
         var end = openParenIndex;
         while (end > 0 && char.IsWhiteSpace(text[end - 1])) end--;
         var start = end;
-        while (start > 0 && (char.IsLetter(text[start - 1]) || IsAsciiDigit(text[start - 1]))) start--;
-        while (start < end && IsAsciiDigit(text[start])) start++;
+        while (start > 0 && (char.IsLetter(text[start - 1]) || char.IsAsciiDigit(text[start - 1]))) start--;
+        while (start < end && char.IsAsciiDigit(text[start])) start++;
         if (start >= end) return false;
         return MathCatalog.IsFunction(text[start..end].ToLowerInvariant());
     }
@@ -401,6 +389,4 @@ public sealed record CalculatorNumberFormat
 
         return true;
     }
-
-    private static bool IsAsciiDigit(char ch) => ch is >= '0' and <= '9';
 }
