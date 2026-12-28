@@ -49,12 +49,44 @@ public static class SecretVault
         }
     }
 
-    private static Dictionary<string, string> LoadLocked()
+    /// <summary>
+    /// Merges DPAPI-encrypted secrets from a legacy Spotright <c>secrets.dpapi</c> file into the
+    /// current vault, preserving any keys already saved in Winstinct.
+    /// </summary>
+    public static void MergeFromLegacyFile(string legacyVaultPath, string targetVaultPath)
+    {
+        if (string.IsNullOrWhiteSpace(legacyVaultPath) || !File.Exists(legacyVaultPath)) return;
+        lock (Gate)
+        {
+            var legacyMap = LoadFromPathLocked(legacyVaultPath);
+            if (legacyMap.Count == 0) return;
+
+            var targetMap = LoadFromPathLocked(targetVaultPath);
+            var changed = false;
+            foreach (var (k, v) in legacyMap)
+            {
+                if (!targetMap.TryGetValue(k, out var existing) || string.IsNullOrEmpty(existing))
+                {
+                    targetMap[k] = v;
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                SaveToPathLocked(targetVaultPath, targetMap);
+            }
+        }
+    }
+
+    private static Dictionary<string, string> LoadLocked() => LoadFromPathLocked(VaultPath);
+
+    private static Dictionary<string, string> LoadFromPathLocked(string path)
     {
         try
         {
-            if (!File.Exists(VaultPath)) return new(StringComparer.OrdinalIgnoreCase);
-            var protectedBytes = File.ReadAllBytes(VaultPath);
+            if (!File.Exists(path)) return new(StringComparer.OrdinalIgnoreCase);
+            var protectedBytes = File.ReadAllBytes(path);
             if (protectedBytes.Length == 0) return new(StringComparer.OrdinalIgnoreCase);
             var plain = Unprotect(protectedBytes);
             if (plain is null) return new(StringComparer.OrdinalIgnoreCase);
@@ -71,17 +103,20 @@ public static class SecretVault
         }
     }
 
-    private static void SaveLocked(Dictionary<string, string> map)
+    private static void SaveLocked(Dictionary<string, string> map) => SaveToPathLocked(VaultPath, map);
+
+    private static void SaveToPathLocked(string path, Dictionary<string, string> map)
     {
-        Directory.CreateDirectory(AppPaths.Root);
+        var dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
         var plain = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(map));
         try
         {
             var encrypted = Protect(plain);
             if (encrypted is null) return;
-            var tmp = VaultPath + ".tmp";
+            var tmp = path + ".tmp";
             File.WriteAllBytes(tmp, encrypted);
-            File.Move(tmp, VaultPath, overwrite: true);
+            File.Move(tmp, path, overwrite: true);
         }
         finally
         {

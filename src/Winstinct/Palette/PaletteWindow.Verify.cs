@@ -214,9 +214,31 @@ public sealed partial class PaletteWindow
         report.AppendLine($"dictionary_rows={_rows.Count}");
         await SaveWindowPngAsync(Path.Combine(outputDir, "15-dictionary.png"), isDark: true);
 
+        // 17a & 17b. Integrated Liquid Glass footer NoticePill (status + volume) — zero external HUD island.
+        PopToRoot();
+        _forceExpanded = true;
+        SearchBox.Text = "gengxin";
+        await Task.Delay(260);
+        ShowStatusNotice("\uE73E", L.T("Winstinct is up to date", "Winstinct 已是最新版本"), $"v{Features.Updates.UpdateService.GetCurrentVersion()}");
+        _dissolve.Refresh();
+        InvalidateGlassOverlays();
+        await Task.Delay(120);
+        await SaveWindowPngAsync(Path.Combine(outputDir, "17-notice-pill-status.png"), isDark: true);
+
+        ShowVolumeNotice(0.68, isMuted: false, isMic: false);
+        InvalidateGlassOverlays();
+        await Task.Delay(120);
+        await SaveWindowPngAsync(Path.Combine(outputDir, "17b-notice-pill-volume.png"), isDark: true);
+
+        ShowNotice(L.CheckForUpdates);
+        InvalidateGlassOverlays();
+        await Task.Delay(120);
+        await SaveWindowPngAsync(Path.Combine(outputDir, "17c-notice-pill-simple.png"), isDark: true);
+        NoticePill.IsVisible = false;
+        SearchBox.Text = "";
+
         Hide();
         await FloatingNotesWindow.RenderPreviewPngAsync(_core, Path.Combine(outputDir, "16-floating-notes.png"), isDark: true);
-        await HudFeature.RenderVolumePreviewPngAsync(Path.Combine(outputDir, "17-volume-hud.png"), isDark: true);
         await SettingsFeature.RenderPreviewPngAsync(_core, Path.Combine(outputDir, "18-settings-window-mgmt.png"), isDark: true, tabId: "window-management");
         await OnboardingFeature.RenderPreviewPngAsync(_core, Path.Combine(outputDir, "19-welcome-wizard.png"), isDark: true);
         report.AppendLine("wave2_previews=ok");

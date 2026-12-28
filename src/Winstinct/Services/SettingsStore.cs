@@ -9,12 +9,18 @@ public static class AppPaths
 {
 #if DEBUG
     private const string FolderName = "Winstinct Dev";
+    private const string LegacyFolderName = "Spotright Dev";
 #else
     private const string FolderName = "Winstinct";
+    private const string LegacyFolderName = "Spotright";
 #endif
 
     public static string Root { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), FolderName);
+
+    /// <summary>Legacy Spotright data folder checked for automatic one-time migration on startup.</summary>
+    public static string LegacyRoot { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), LegacyFolderName);
 
     public static string Settings => Path.Combine(Root, "settings.json");
     public static string Ranking => Path.Combine(Root, "launcher-ranking.json");

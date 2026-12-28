@@ -367,6 +367,14 @@ public sealed class JobProcessRunner : IDisposable
         foreach (var (key, value) in invocation.EnvironmentVars)
         {
             psi.Environment[key] = value;
+            if (key.StartsWith("WINSTINCT_ARG_", StringComparison.OrdinalIgnoreCase))
+            {
+                var legacyKey = "SPOTRIGHT_ARG_" + key["WINSTINCT_ARG_".Length..];
+                if (!invocation.EnvironmentVars.ContainsKey(legacyKey))
+                {
+                    psi.Environment[legacyKey] = value;
+                }
+            }
         }
 
         return psi;

@@ -384,6 +384,9 @@ public sealed class MultiHotKeyService : IDisposable
             case "files" or "filesearch":
                 command = CommandId.SearchFiles;
                 return true;
+            case "supportspotright":
+                command = CommandId.SupportWinstinct;
+                return true;
             default:
                 command = default;
                 return false;

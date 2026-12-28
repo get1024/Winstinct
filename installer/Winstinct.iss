@@ -48,11 +48,11 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+PrivilegesRequiredOverridesAllowed=commandline dialog
 ArchitecturesAllowed={#ArchAllowed}
 ArchitecturesInstallIn64BitMode={#Arch64Mode}
 MinVersion=10.0.18362
-AppMutex=Local\Winstinct.Instance
+AppMutex=Local\Winstinct.Instance,Local\Spotright.Instance
 CloseApplications=force
 RestartApplications=no
 
@@ -63,6 +63,18 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "autostart"; Description: "Launch Winstinct automatically when Windows starts"; GroupDescription: "Startup:"
 
+[InstallDelete]
+; Clean up legacy Spotright binaries, assets, and shortcuts when upgrading in-place.
+Type: files; Name: "{app}\Spotright.exe"
+Type: files; Name: "{app}\Spotright.dll"
+Type: files; Name: "{app}\Spotright.Core.dll"
+Type: files; Name: "{app}\Spotright.deps.json"
+Type: files; Name: "{app}\Spotright.runtimeconfig.json"
+Type: files; Name: "{app}\Assets\Spotright.ico"
+Type: files; Name: "{app}\Assets\Spotright.png"
+Type: files; Name: "{autoprograms}\Spotright.lnk"
+Type: files; Name: "{autodesktop}\Spotright.lnk"
+
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -71,6 +83,8 @@ Name: "{autoprograms}\Winstinct"; Filename: "{app}\Winstinct.exe"
 Name: "{autodesktop}\Winstinct"; Filename: "{app}\Winstinct.exe"; Tasks: desktopicon
 
 [Registry]
+; Remove stale legacy Spotright login entry so upgrades never auto-launch an old binary.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Spotright"; Flags: dontcreatekey deletevalue
 ; Matches Winstinct.Services.LoginItem so Settings and Installer stay in sync.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Winstinct"; ValueData: """{app}\Winstinct.exe"" --background"; Flags: uninsdeletevalue; Tasks: autostart
 
@@ -86,7 +100,8 @@ begin
   Result := False;
   for I := 1 to ParamCount do
   begin
-    if CompareText(ParamStr(I), '/WINSTINCT_UPDATE') = 0 then
+    if (CompareText(ParamStr(I), '/WINSTINCT_UPDATE') = 0) or
+       (CompareText(ParamStr(I), '/SPOTRIGHT_UPDATE') = 0) then
     begin
       Result := True;
       Exit;

@@ -768,7 +768,7 @@ public sealed class BackupImportScreen : IPaletteScreen
                 AllowMultiple = false,
                 FileTypeFilter =
                 [
-                    new FilePickerFileType("Winstinct Backup") { Patterns = ["*.winstinct", "*.zip"] },
+                    new FilePickerFileType("Winstinct Backup") { Patterns = ["*.winstinct", "*.spotright", "*.zip"] },
                 ],
             });
 

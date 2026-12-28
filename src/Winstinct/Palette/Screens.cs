@@ -27,6 +27,8 @@ public interface IPaletteHost
     void PushScreen(IPaletteScreen screen, string query = "");
     bool PopScreen();
     void ShowNotice(string text, bool isError = false);
+    void ShowStatusNotice(string glyph, string title, string? subtitle = null, bool isError = false);
+    void ShowVolumeNotice(double level, bool isMuted, bool isMic);
     void Rerender();
     void FocusSearchInput(bool selectAll = false);
     void RequestCustomBodyRefresh();

@@ -136,7 +136,7 @@ public static class UpdateService
 
         if (manual)
         {
-            Notify(core, "\uE895", L.CheckForUpdates, L.T("Checking for Winstinct updates…", "正在检查 Winstinct 更新…"), isError: false);
+            Notify(core, "\uE895", L.T("Checking for updates…", "正在检查更新…"), null, isError: false);
         }
 
         try
@@ -582,14 +582,9 @@ public static class UpdateService
     {
         Dispatcher.UIThread.Post(() =>
         {
-            if (core.ShowHud is { } hud)
+            if (core.Palette is { IsShown: true } palette)
             {
-                hud(glyph, title, subtitle);
-            }
-            else if (core.Palette is not null)
-            {
-                var line = string.IsNullOrWhiteSpace(subtitle) ? title : $"{title} — {subtitle}";
-                core.Palette.ShowNotice(line, isError);
+                palette.ShowStatusNotice(glyph, title, subtitle, isError);
             }
         });
     }

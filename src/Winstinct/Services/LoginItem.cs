@@ -8,13 +8,21 @@ public static class LoginItem
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 #if DEBUG
     private const string ValueName = "Winstinct Dev";
+    private const string LegacyValueName = "Spotright Dev";
 #else
     private const string ValueName = "Winstinct";
+    private const string LegacyValueName = "Spotright";
 #endif
 
     public static void Apply(bool enabled)
     {
         using var key = Registry.CurrentUser.CreateSubKey(RunKey);
+        // Clean up any stale legacy Spotright login entry so both apps never auto-start together.
+        if (key.GetValue(LegacyValueName) is not null)
+        {
+            key.DeleteValue(LegacyValueName, throwOnMissingValue: false);
+        }
+
         var command = $"\"{Environment.ProcessPath}\" --background";
         if (enabled)
         {

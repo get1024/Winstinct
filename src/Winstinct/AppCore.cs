@@ -71,6 +71,7 @@ public sealed class AppCore
     private WinstinctSettings _lastSavedSnapshot;
 
     public WinstinctSettings Settings { get; private set; }
+    public LegacyMigrationResult LegacyMigration { get; }
     public LauncherRankingStore Ranking { get; }
     public FavoritesStore Favorites { get; }
     public LauncherCustomizationStore Customization { get; }
@@ -198,6 +199,19 @@ public sealed class AppCore
 
     public AppCore()
     {
+        LegacyMigration = LegacyDataMigrator.MigrateIfNeeded(
+            AppPaths.LegacyRoot,
+            AppPaths.Root,
+            SecretVault.MergeFromLegacyFile);
+        if (LegacyMigration.DidMigrate)
+        {
+            Log.Write($"Migrated legacy Spotright data ({LegacyMigration.MigratedItems.Count} items): {string.Join(", ", LegacyMigration.MigratedItems)}");
+        }
+        if (LegacyMigration.Warnings.Count > 0)
+        {
+            Log.Write($"Legacy Spotright migration warnings: {string.Join(" | ", LegacyMigration.Warnings)}");
+        }
+
         Directory.CreateDirectory(AppPaths.Root);
         Directory.CreateDirectory(AppPaths.ClipboardImagesDir);
 
@@ -392,7 +406,6 @@ public sealed class AppCore
                 return true;
             case CommandId.CheckForUpdates:
                 _ = CheckForUpdatesHandler?.Invoke(true);
-                host.ShowNotice(L.CheckForUpdates);
                 return true;
 
             // Wave 3 AI, MCP, Calendar, Camera, Widgets, Dictation, Extensions & Sync Commands
@@ -446,7 +459,6 @@ public sealed class AppCore
                 return true;
             case CommandId.SyncNow:
                 _ = SyncNowHandler?.Invoke(true);
-                host.ShowNotice(L.SyncNow);
                 return true;
             case CommandId.SupportWinstinct:
                 OpenSupportWindow?.Invoke();

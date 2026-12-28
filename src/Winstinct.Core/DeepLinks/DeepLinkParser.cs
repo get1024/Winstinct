@@ -12,6 +12,7 @@ public static class DeepLinkParser
 {
     public const string Scheme = "winstinct";
     public const string SchemePrefix = "winstinct://";
+    public const string LegacySchemePrefix = "spotright://";
     public const int MaxPayloadBytes = 65_536;
     public const int MaxContextBytes = 65_536;
     public const int MaxArgumentCount = 32;
@@ -125,13 +126,20 @@ public static class DeepLinkParser
         }
 
         var trimmed = uri.Trim();
-        if (!trimmed.StartsWith(SchemePrefix, StringComparison.OrdinalIgnoreCase))
+        string remainder;
+        if (trimmed.StartsWith(SchemePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            remainder = trimmed[SchemePrefix.Length..];
+        }
+        else if (trimmed.StartsWith(LegacySchemePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            remainder = trimmed[LegacySchemePrefix.Length..];
+        }
+        else
         {
             error = $"Deep-link URI must start with '{SchemePrefix}'.";
             return false;
         }
-
-        var remainder = trimmed[SchemePrefix.Length..];
 
         // Strip optional fragment (#...)
         var hashIdx = remainder.IndexOf('#');

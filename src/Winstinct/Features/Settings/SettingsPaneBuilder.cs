@@ -1991,14 +1991,15 @@ internal sealed class SettingsPaneBuilder(
         var ms = core.Settings.MenuSearch;
         var theme = Theme;
 
-        var previewHudBtn = SettingsUiKit.PillButton(L.T("Preview HUD", "预览 HUD"), () =>
+        var previewHudBtn = SettingsUiKit.PillButton(L.T("Preview Status Pill", "预览底部状态胶囊"), () =>
         {
             if (!core.Settings.SystemActions.ShowHud)
             {
-                showToast(L.T("Enable Floating HUD first to preview", "请先启用悬浮 HUD 再预览"), false);
+                showToast(L.T("Enable Footer Status Pill first to preview", "请先启用底部状态胶囊再预览"), false);
                 return;
             }
-            core.ShowVolumeHud?.Invoke(0.68, false, false);
+            core.Palette?.Toggle(forceShow: true);
+            core.Palette?.ShowVolumeNotice(0.68, isMuted: false, isMic: false);
         }, theme);
 
         // Menu Search excluded apps chips.
@@ -2032,7 +2033,7 @@ internal sealed class SettingsPaneBuilder(
         var controls = new List<Control>
         {
             SettingsUiKit.Section(
-                L.T("System Controls & Liquid Glass HUD", "系统控制与液态玻璃 HUD"),
+                L.T("System Controls & Status Feedback", "系统控制与状态反馈"),
                 L.T("Execute native Windows power, audio, media, shell, and hardware controls directly from Winstinct.", "直接从 Winstinct 执行原生 Windows 电源、音量、媒体、外观与设备控制。"),
                 [
                     SettingsUiKit.ToggleRow(
@@ -2052,8 +2053,8 @@ internal sealed class SettingsPaneBuilder(
                         }, null),
                         theme),
                     SettingsUiKit.ToggleRow(
-                        L.T("Show Floating Liquid Glass HUD", "显示悬浮液态玻璃 HUD"),
-                        L.T("Display a click-through visual capsule when adjusting volume, mute, or system toggles.", "调节音量、静音或触发系统开关时显示不抢焦点的液态玻璃提示胶囊。"),
+                        L.T("Show Footer Status Pill", "在底部栏显示状态提示胶囊"),
+                        L.T("Display inline Liquid Glass feedback inside the palette footer when adjusting volume, mute, or system toggles.", "调节音量、静音或触发系统开关时，在启动器底部液态玻璃胶囊内即时显示状态，不再弹出外部悬浮窗。"),
                         sa.ShowHud,
                         val => mutateSettings(next => next.SystemActions.ShowHud = val, null),
                         theme),
@@ -2064,8 +2065,8 @@ internal sealed class SettingsPaneBuilder(
                         val => mutateSettings(next => next.SystemActions.ConfirmDestructive = val, null),
                         theme),
                     SettingsUiKit.Row(
-                        L.T("Liquid Glass OSD Capsule", "液态玻璃 OSD 预览"),
-                        L.T("Click-through, non-activating capsule centered near the bottom of the active monitor.", "不拦截鼠标且不夺取焦点，居中悬浮于当前显示器底部。"),
+                        L.T("Integrated Footer Pill Preview", "底部液态玻璃胶囊预览"),
+                        L.T("Preview how volume and status feedback appear inline inside Winstinct's footer bar.", "在 Winstinct 启动器底部的液态玻璃胶囊内预览音量与状态提示效果。"),
                         previewHudBtn,
                         theme),
                 ],
@@ -4060,7 +4061,34 @@ internal sealed class SettingsPaneBuilder(
                 L.T("Check for Updates", "检查更新"),
                 () =>
                 {
-                    if (core.CheckForUpdatesHandler is { } check) _ = check(true);
+                    showToast(L.T("Checking for updates…", "正在检查更新…"), false);
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            var outcome = await UpdateService.CheckForUpdatesAsync(core, manual: true);
+                            Dispatcher.UIThread.Post(() =>
+                            {
+                                refreshCurrentPane();
+                                if (!outcome.Succeeded)
+                                {
+                                    showToast(
+                                        L.T($"Update check failed ({outcome.Error ?? "offline"})", $"检查更新失败（{outcome.Error ?? "网络不可用"}）"),
+                                        true);
+                                }
+                                else if (!outcome.UpdateAvailable)
+                                {
+                                    showToast(
+                                        L.T($"Winstinct is up to date (v{outcome.CurrentVersion})", $"Winstinct 已是最新版本（v{outcome.CurrentVersion}）"),
+                                        false);
+                                }
+                            });
+                        }
+                        catch (Exception ex)
+                        {
+                            Dispatcher.UIThread.Post(() => showToast(ex.Message, true));
+                        }
+                    });
                 },
                 theme,
                 accent: true);

@@ -26,7 +26,9 @@ public static class Program
     [STAThread]
     public static void Main(string[] args)
     {
-        var deepLinkArg = args.FirstOrDefault(a => a.StartsWith("winstinct://", StringComparison.OrdinalIgnoreCase));
+        var deepLinkArg = args.FirstOrDefault(a =>
+            a.StartsWith("winstinct://", StringComparison.OrdinalIgnoreCase)
+            || a.StartsWith("spotright://", StringComparison.OrdinalIgnoreCase));
         StartupDeepLink = deepLinkArg;
 
 #if DEBUG

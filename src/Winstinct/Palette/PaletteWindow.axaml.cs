@@ -63,10 +63,14 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
     private PaletteTheme _theme = PaletteTheme.Dark;
     private DateTime _settingsStamp;
     private IntPtr _previousForegroundHwnd;
+    private bool _noticeIsVolume;
+    private bool _noticeIsError;
+    private bool _noticeIsMuted;
 
     public IntPtr WindowHandle => _hwnd;
     public IntPtr PreviousForegroundHwnd => _previousForegroundHwnd;
     public PaletteTheme CurrentTheme => _theme;
+    public bool IsShown => _isVisible;
 
     public string Query
     {
@@ -363,6 +367,8 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         if (!_isVisible) return;
         Log.Write("dismiss");
         _isVisible = false;
+        _noticeTimer.Stop();
+        NoticePill.IsVisible = false;
         CloseMenu(restoreFocus: false);
         Hide();
         _anchor = null;
@@ -485,6 +491,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
                 }
                 else
                 {
+                    Present();
                     _ = _core.CheckForUpdatesHandler?.Invoke(true);
                 }
                 break;
@@ -1065,21 +1072,108 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         ActionCapsule.IsVisible = PrimaryButton.IsVisible || ActionsButton.IsVisible;
     }
 
-    public void ShowNotice(string text, bool isError = false)
+    public void ShowNotice(string text, bool isError = false) =>
+        ShowStatusNotice(isError ? "\uE783" : "\uE73E", text, subtitle: null, isError: isError);
+
+    public void ShowStatusNotice(string glyph, string title, string? subtitle = null, bool isError = false)
     {
-        NoticeText.Text = text;
-        NoticeGlyph.Text = isError ? "\uE783" : "\uE73E";
-        NoticeGlyph.Foreground = isError ? _theme.Destructive : _theme.TextSecondary;
+        var effectiveGlyph = string.IsNullOrWhiteSpace(glyph) ? (isError ? "\uE783" : "\uE73E") : glyph;
+        var effectiveError = isError || effectiveGlyph is "\uE783" or "\uE7BA";
+
+        _noticeIsVolume = false;
+        _noticeIsError = effectiveError;
+        _noticeIsMuted = false;
+
+        NoticeGlyph.Text = effectiveGlyph;
+        NoticeText.Text = title;
+        NoticeVolumeTrack.IsVisible = false;
+
+        var trimmedSub = subtitle?.Trim();
+        var showSub = !string.IsNullOrWhiteSpace(trimmedSub)
+            && !string.Equals(trimmedSub, title.Trim(), StringComparison.OrdinalIgnoreCase);
+        NoticeSubtitle.Text = showSub ? trimmedSub! : "";
+        NoticeSubtitle.IsVisible = showSub;
+
+        ApplyNoticeTheme();
+        PresentNoticePill(durationSeconds: effectiveError ? 4.5 : 3.2);
+    }
+
+    public void ShowVolumeNotice(double level, bool isMuted, bool isMic)
+    {
+        var clamped = Math.Clamp(level, 0.0, 1.0);
+        var pct = (int)Math.Round(clamped * 100);
+        var mutedVisual = isMuted || (!isMic && pct == 0);
+
+        _noticeIsVolume = true;
+        _noticeIsError = false;
+        _noticeIsMuted = mutedVisual;
+
+        NoticeGlyph.Text = isMic
+            ? (isMuted ? "\uF781" : "\uE720")
+            : mutedVisual
+                ? "\uE74F"
+                : pct < 34
+                    ? "\uE993"
+                    : pct < 67
+                        ? "\uE994"
+                        : "\uE995";
+
+        NoticeText.Text = isMic ? L.T("Mic", "麦克风") : L.T("Volume", "音量");
+        NoticeSubtitle.Text = isMuted
+            ? L.T("Muted", "已静音")
+            : isMic
+                ? L.T("Active", "已开启")
+                : $"{pct}%";
+        NoticeSubtitle.IsVisible = true;
+
+        var fillRatio = isMuted ? 0.0 : isMic ? 1.0 : clamped;
+        NoticeVolumeFill.Width = Math.Round(52.0 * fillRatio, 1);
+        NoticeVolumeTrack.IsVisible = true;
+
+        ApplyNoticeTheme();
+        PresentNoticePill(durationSeconds: 2.8);
+    }
+
+    private void ApplyNoticeTheme()
+    {
+        NoticeText.Foreground = _theme.TextPrimary;
+        NoticeVolumeTrack.Background = _theme.IsDark
+            ? new SolidColorBrush(Color.FromArgb(46, 255, 255, 255))
+            : new SolidColorBrush(Color.FromArgb(32, 15, 23, 42));
+
+        if (_noticeIsVolume)
+        {
+            NoticeGlyph.Foreground = _noticeIsMuted ? _theme.Destructive : _theme.TextPrimary;
+            NoticeSubtitle.Foreground = _noticeIsMuted ? _theme.Destructive : _theme.TextSecondary;
+            NoticeVolumeFill.Background = _noticeIsMuted
+                ? _theme.Destructive
+                : _theme.IsDark
+                    ? new SolidColorBrush(Color.FromArgb(235, 255, 255, 255))
+                    : new SolidColorBrush(Color.FromArgb(235, 26, 111, 235));
+        }
+        else
+        {
+            NoticeGlyph.Foreground = _noticeIsError ? _theme.Destructive : _theme.TextSecondary;
+            NoticeSubtitle.Foreground = _theme.TextTertiary;
+        }
+    }
+
+    private void PresentNoticePill(double durationSeconds)
+    {
         NoticePill.IsVisible = true;
         _noticeTimer.Stop();
-        _noticeTimer.Interval = TimeSpan.FromSeconds(isError ? 4 : 2.2);
+        _noticeTimer.Interval = TimeSpan.FromSeconds(durationSeconds);
         _noticeTimer.Start();
-        if (isError && !IsExpanded)
+        if (_isVisible && !IsExpanded)
         {
             _forceExpanded = true;
             ApplyFrame();
         }
         NoticePill.InvalidateVisual();
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (NoticePill.IsVisible) NoticePill.InvalidateVisual();
+        }, DispatcherPriority.Render);
     }
 
     // MARK: - Preview
@@ -1498,8 +1592,8 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
 
         NoticePill.IsDark = dark;
         NoticePill.TintColor = Colors.White;
-        NoticePill.TintAlpha = dark ? 0.11 : 0.76;
-        NoticePill.SharpMix = dark ? 0.12 : 0.10;
+        NoticePill.TintAlpha = dark ? 0.095 : 0.72;
+        NoticePill.SharpMix = dark ? 0.15 : 0.12;
         NoticePill.RimBoost = dark ? 1.0 : 0.95;
 
         MenuPanel.IsDark = dark;
@@ -1533,7 +1627,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         SetCaps(PrimaryCaps, ["↵"]);
         SetCaps(ActionsCaps, ["Ctrl", "K"]);
 
-        NoticeText.Foreground = _theme.TextPrimary;
+        ApplyNoticeTheme();
 
         MenuHeader.Foreground = _theme.TextSecondary;
         MenuSearch.Foreground = _theme.TextPrimary;

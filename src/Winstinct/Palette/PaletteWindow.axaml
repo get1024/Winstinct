@@ -236,10 +236,11 @@
                     </StackPanel>
                 </Grid>
 
-                <!-- Bottom bar: airy Apple Liquid Glass circular menu button and action capsule. -->
-                <Grid x:Name="Footer" Height="52" VerticalAlignment="Bottom" Margin="8,0,8,0">
+                <!-- Bottom bar: airy Apple Liquid Glass circular menu button, integrated status pill, and action capsule. -->
+                <Grid x:Name="Footer" Height="52" VerticalAlignment="Bottom" Margin="8,0,8,0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
                     <lg:LiquidGlassSurface
                         x:Name="MenuCapsule"
+                        Grid.Column="0"
                         Width="36" Height="36"
                         HorizontalAlignment="Left"
                         VerticalAlignment="Center"
@@ -267,37 +268,67 @@
 
                     <lg:LiquidGlassSurface
                         x:Name="NoticePill"
-                        Margin="44,0,0,0"
-                        Height="32"
+                        Grid.Column="1"
+                        Height="36"
                         HorizontalAlignment="Left"
                         VerticalAlignment="Center"
-                        GlassCornerRadius="16"
+                        GlassCornerRadius="18"
                         BlurSigma="12"
-                        Refraction="3.5"
-                        Dispersion="0.07"
+                        Refraction="4.0"
+                        Dispersion="0.08"
                         BevelWidth="7.0"
-                        TintAlpha="0.11"
-                        SharpMix="0.12"
+                        TintAlpha="0.095"
+                        SharpMix="0.15"
                         RimBoost="1.0"
                         ShadowElevation="2"
                         IsVisible="False">
-                        <StackPanel Orientation="Horizontal" Spacing="6" Margin="12,0" VerticalAlignment="Center">
+                        <Grid ColumnDefinitions="Auto,*,Auto,Auto" Margin="12,0,13,0" VerticalAlignment="Center">
                             <TextBlock
                                 x:Name="NoticeGlyph"
+                                Grid.Column="0"
                                 FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                FontSize="12"
+                                FontSize="12.5"
                                 VerticalAlignment="Center" />
                             <TextBlock
                                 x:Name="NoticeText"
-                                FontSize="13"
+                                Grid.Column="1"
+                                Margin="7,0,0,0"
+                                FontSize="12.5"
+                                FontWeight="Medium"
                                 VerticalAlignment="Center"
-                                MaxWidth="360"
                                 TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
+                            <Border
+                                x:Name="NoticeVolumeTrack"
+                                Grid.Column="2"
+                                Width="52"
+                                Height="4.5"
+                                Margin="8,0,0,0"
+                                CornerRadius="2.25"
+                                ClipToBounds="True"
+                                VerticalAlignment="Center"
+                                IsVisible="False">
+                                <Border
+                                    x:Name="NoticeVolumeFill"
+                                    Height="4.5"
+                                    CornerRadius="2.25"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock
+                                x:Name="NoticeSubtitle"
+                                Grid.Column="3"
+                                FontSize="11.5"
+                                MaxWidth="200"
+                                Margin="7,0.5,0,0"
+                                VerticalAlignment="Center"
+                                TextTrimming="CharacterEllipsis"
+                                IsVisible="False" />
+                        </Grid>
                     </lg:LiquidGlassSurface>
 
                     <lg:LiquidGlassSurface
                         x:Name="ActionCapsule"
+                        Grid.Column="2"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Center"
                         Height="36"

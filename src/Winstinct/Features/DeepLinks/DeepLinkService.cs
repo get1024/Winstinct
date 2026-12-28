@@ -21,6 +21,7 @@ namespace Winstinct.Features.DeepLinks;
 public static class DeepLinkService
 {
     private const string ProtocolKeyPath = @"Software\Classes\winstinct";
+    private const string LegacyProtocolKeyPath = @"Software\Classes\spotright";
 
     /// <summary>
     /// Ensures <c>HKCU\Software\Classes\winstinct</c> points to the current Winstinct executable
@@ -47,6 +48,23 @@ public static class DeepLinkService
             using (var commandKey = rootKey.CreateSubKey(@"shell\open\command", writable: true))
             {
                 commandKey?.SetValue(null, $"\"{processPath}\" \"%1\"", RegistryValueKind.String);
+            }
+
+            // If a legacy spotright:// handler already exists from an earlier installation,
+            // point it to Winstinct so existing scripts and shortcuts continue working.
+            using var legacyRoot = Registry.CurrentUser.OpenSubKey(LegacyProtocolKeyPath, writable: true);
+            if (legacyRoot is not null)
+            {
+                legacyRoot.SetValue(null, "URL:Winstinct Protocol (Legacy)", RegistryValueKind.String);
+                legacyRoot.SetValue("URL Protocol", string.Empty, RegistryValueKind.String);
+                using (var iconKey = legacyRoot.CreateSubKey("DefaultIcon", writable: true))
+                {
+                    iconKey?.SetValue(null, $"\"{processPath}\",0", RegistryValueKind.String);
+                }
+                using (var commandKey = legacyRoot.CreateSubKey(@"shell\open\command", writable: true))
+                {
+                    commandKey?.SetValue(null, $"\"{processPath}\" \"%1\"", RegistryValueKind.String);
+                }
             }
         }
         catch (Exception ex)
@@ -264,7 +282,7 @@ public static class DeepLinkService
                 core.OpenWelcomeWizard?.Invoke();
                 return;
             case CommandId.CheckForUpdates:
-                host?.Dismiss();
+                _ = EnsurePaletteHost(core, host);
                 if (core.CheckForUpdatesHandler is { } check) _ = check(true);
                 return;
             case CommandId.Quit:

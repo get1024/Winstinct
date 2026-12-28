@@ -452,8 +452,7 @@ public sealed class WindowRoomsScreen : IPaletteScreen
             var msg = restored > 0
                 ? L.T($"Restored {restored} parked window{(restored == 1 ? "" : "s")}", $"已恢复 {restored} 个暂存窗口")
                 : L.T("No parked windows to restore", "没有可恢复的暂存窗口");
-            _host.ShowNotice(msg);
-            _core.ShowHud?.Invoke("\uE777", L.T("Unparked Windows", "已恢复暂存窗口"), msg);
+            _host.ShowStatusNotice("\uE777", L.T("Unparked Windows", "已恢复暂存窗口"), msg);
             _host.Rerender();
         }
         catch (Exception ex)

@@ -69,8 +69,8 @@ public static class QuickActionsFeature
         if (entry is null)
         {
             var notFound = L.T($"Quick Action '{actionId}' was not found.", $"未找到快捷操作「{actionId}」。");
-            host?.ShowNotice(notFound, isError: true);
-            core.ShowHud?.Invoke("\uE783", L.QuickActions, notFound);
+            if (host is not null) host.ShowStatusNotice("\uE783", L.QuickActions, notFound, isError: true);
+            else core.ShowHud?.Invoke("\uE783", L.QuickActions, notFound);
             return;
         }
 
@@ -78,8 +78,8 @@ public static class QuickActionsFeature
         if (string.IsNullOrWhiteSpace(sourceText))
         {
             var emptyMsg = L.T("Copy or select text first before running a Quick Action.", "请先复制或选中一段文本后再执行快捷操作。");
-            host?.ShowNotice(emptyMsg, isError: true);
-            core.ShowHud?.Invoke(entry.Glyph, DisplayName(entry), emptyMsg);
+            if (host is not null) host.ShowStatusNotice("\uE7BA", DisplayName(entry), emptyMsg, isError: true);
+            else core.ShowHud?.Invoke("\uE7BA", DisplayName(entry), emptyMsg);
             return;
         }
 

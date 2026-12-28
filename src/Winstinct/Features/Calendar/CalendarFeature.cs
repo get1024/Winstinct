@@ -75,8 +75,7 @@ public static class CalendarFeature
             var message = L.T(
                 $"No joinable meeting starting within {windowMinutes} min",
                 $"未来 {windowMinutes} 分钟内没有可加入的会议");
-            host.ShowNotice(message);
-            core.ShowHud?.Invoke("\uE787", L.JoinNextMeeting, message);
+            host.ShowStatusNotice("\uE787", L.JoinNextMeeting, message);
             return;
         }
 

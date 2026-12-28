@@ -978,23 +978,22 @@ public static class SystemActionExecutor
 
     private static void DismissIfHudAvailable(AppCore core, IPaletteHost? host)
     {
-        if (host is null) return;
-        if (core.Settings.SystemActions.ShowHud && (core.ShowHud is not null || core.ShowVolumeHud is not null))
-        {
-            DismissIfHosted(host);
-        }
+        // Status & volume feedback now lives inside the Palette footer NoticePill rather than an
+        // external floating island, so keep the palette open when invoked from inside the launcher.
+        _ = core;
+        _ = host;
     }
 
     private static void ReportHud(AppCore core, IPaletteHost? host, string glyph, string title, string? subtitle)
     {
-        if (core.Settings.SystemActions.ShowHud && core.ShowHud is { } showHud)
+        if (!core.Settings.SystemActions.ShowHud) return;
+        if (host is not null)
+        {
+            Dispatcher.UIThread.Post(() => host.ShowStatusNotice(glyph, title, subtitle));
+        }
+        else if (core.ShowHud is { } showHud)
         {
             Dispatcher.UIThread.Post(() => showHud(glyph, title, subtitle));
-        }
-        else if (host is not null)
-        {
-            var text = string.IsNullOrWhiteSpace(subtitle) ? title : $"{title} — {subtitle}";
-            Dispatcher.UIThread.Post(() => host.ShowNotice(text));
         }
     }
 
@@ -1006,8 +1005,14 @@ public static class SystemActionExecutor
         bool isMic,
         string fallbackTitle)
     {
+        if (!core.Settings.SystemActions.ShowHud) return;
         var clamped = VolumeLevel.Clamp(level);
-        if (core.Settings.SystemActions.ShowHud && core.ShowVolumeHud is { } showVolumeHud)
+        if (host is not null)
+        {
+            Dispatcher.UIThread.Post(() => host.ShowVolumeNotice(clamped, muted, isMic));
+            return;
+        }
+        if (core.ShowVolumeHud is { } showVolumeHud)
         {
             Dispatcher.UIThread.Post(() => showVolumeHud(clamped, muted, isMic));
             return;

@@ -55,18 +55,32 @@ public partial class App : Application
             else if (cli.Contains("--updated", StringComparer.OrdinalIgnoreCase))
             {
                 var version = Features.Updates.UpdateService.GetCurrentVersion();
+                var didMigrate = _core.LegacyMigration.DidMigrate;
+                _core.Palette.Toggle(forceShow: true);
                 Dispatcher.UIThread.Post(() =>
                 {
-                    _core.ShowHud?.Invoke(
+                    _core.Palette.ShowStatusNotice(
                         "\uE73E",
-                        L.T($"Winstinct updated to v{version}", $"Winstinct 已更新至 v{version}"),
-                        L.T("All settings and local data preserved", "所有设置与本地数据已完整保留"));
+                        L.T($"Updated to v{version}", $"已更新至 v{version}"),
+                        didMigrate
+                            ? L.T("Spotright settings & data migrated", "已从 Spotright 迁移设置与数据")
+                            : L.T("All data preserved", "设置与数据已保留"));
                 }, DispatcherPriority.Background);
             }
             // A login launch stays out of sight; a user launch shows the launcher at once.
             else if (!cli.Contains("--background", StringComparer.OrdinalIgnoreCase))
             {
                 _core.Palette.Toggle(forceShow: true);
+                if (_core.LegacyMigration.DidMigrate)
+                {
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        _core.Palette.ShowStatusNotice(
+                            "\uE73E",
+                            L.T("Spotright data migrated", "已恢复旧版 Spotright 配置"),
+                            L.T("Settings, shortcuts & snippets restored", "设置、快捷键与文本片段已恢复"));
+                    }, DispatcherPriority.Background);
+                }
             }
         }
         base.OnFrameworkInitializationCompleted();

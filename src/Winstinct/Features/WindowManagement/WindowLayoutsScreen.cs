@@ -313,10 +313,7 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
 
             var saved = Win32WindowController.CaptureLayout(_core, name);
             _needsLiveRefresh = true;
-            _host.ShowNotice(L.T(
-                $"Captured “{saved.Name}” ({saved.Slots.Count} windows)",
-                $"已捕获“{saved.Name}”（{saved.Slots.Count} 个窗口）"));
-            _core.ShowHud?.Invoke("\uE737", saved.Name, L.T($"{saved.Slots.Count} windows saved", $"已保存 {saved.Slots.Count} 个窗口"));
+            _host.ShowStatusNotice("\uE737", saved.Name, L.T($"{saved.Slots.Count} windows saved", $"已保存 {saved.Slots.Count} 个窗口"));
             _host.Rerender();
         }
         catch (Exception ex)

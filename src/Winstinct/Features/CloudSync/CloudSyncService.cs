@@ -208,6 +208,11 @@ public sealed class CloudSyncService : IDisposable
                 return new CloudSyncResult(false, 0, 0, 0, msg);
             }
 
+            if (manual)
+            {
+                Notify("\uE895", L.T("Syncing…", "正在同步…"), null, isError: false);
+            }
+
             var nowUtc = DateTimeOffset.UtcNow;
             var deviceId = _core.SyncState.DeviceId;
             var localDevice = new SyncDeviceInfo(
@@ -1204,14 +1209,9 @@ public sealed class CloudSyncService : IDisposable
     {
         Dispatcher.UIThread.Post(() =>
         {
-            if (_core.ShowHud is { } hud)
+            if (_core.Palette is { IsShown: true } palette)
             {
-                hud(glyph, title, subtitle);
-            }
-            else if (_core.Palette is not null)
-            {
-                var text = string.IsNullOrWhiteSpace(subtitle) ? title : $"{title} — {subtitle}";
-                _core.Palette.ShowNotice(text, isError);
+                palette.ShowStatusNotice(glyph, title, subtitle, isError);
             }
         });
     }
