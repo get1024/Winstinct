@@ -145,7 +145,7 @@ public sealed class BehindWindowCapture : IDisposable
         SetFromSourceImage(snapshot, scale);
     }
 
-    private void SetFromSourceImage(SKImage source, double scale)
+    internal void SetFromSourceImage(SKImage source, double scale)
     {
         var w = source.Width;
         var h = source.Height;

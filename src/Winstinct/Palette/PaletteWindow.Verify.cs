@@ -407,52 +407,36 @@ public sealed partial class PaletteWindow
         for (var i = 0; i < 40 && !_core.Index.IsLoaded; i++) await Task.Delay(100);
 
         var isEnglish = !L.IsChinese;
+        const int stageW = 1180;
+        const int stageH = 680;
+        const double scale = 1.0;
 
-        // Place a clean studio wallpaper window behind the live palette so real desktop capture refracts actual waves.
-        var monitor = Win32.MonitorFromPoint(new Win32.POINT { X = 0, Y = 0 }, 2);
-        var mi = new Win32.MONITORINFO { cbSize = Marshal.SizeOf<Win32.MONITORINFO>() };
-        Win32.GetMonitorInfo(monitor, ref mi);
-        var work = mi.rcWork;
-        var dpi = Win32.GetDpiForMonitor(monitor, 0, out var dx, out _) == 0 ? dx : 96u;
-        var scale = dpi / 96.0;
+        using var wallRaw = SKImage.FromEncodedData(Path.GetFullPath(wallpaperPath))
+            ?? throw new InvalidOperationException($"Failed to decode wallpaper: {wallpaperPath}");
 
-        var stageDipW = Math.Min((work.Width - 40) / scale, 1180.0);
-        var stageDipH = Math.Min((work.Height - 40) / scale, 680.0);
-        var stageW = (int)Math.Round(stageDipW * scale);
-        var stageH = (int)Math.Round(stageDipH * scale);
-        var stageX = work.Left + (work.Width - stageW) / 2;
-        var stageY = work.Top + (work.Height - stageH) / 2;
+        // Prepare exact 1180x680 UniformToFill studio stage surface and feed the exact center panel
+        // sub-rect to BehindWindowCapture so the SkSL shader refracts the real wallpaper waves.
+        using var stageSurface = SKSurface.Create(new SKImageInfo(stageW, stageH, SKColorType.Bgra8888, SKAlphaType.Premul));
+        var sc = stageSurface.Canvas;
+        var fitScale = Math.Max((float)stageW / wallRaw.Width, (float)stageH / wallRaw.Height);
+        var drawW = wallRaw.Width * fitScale;
+        var drawH = wallRaw.Height * fitScale;
+        var dstRect = new SKRect((stageW - drawW) * 0.5f, (stageH - drawH) * 0.5f, (stageW + drawW) * 0.5f, (stageH + drawH) * 0.5f);
+        sc.DrawImage(wallRaw, dstRect, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+        using var stageBg = stageSurface.Snapshot();
 
-        using var wallBmp = new Bitmap(Path.GetFullPath(wallpaperPath));
-        var stage = new Window
-        {
-            Title = "Winstinct Showcase Stage",
-            Width = stageDipW,
-            Height = stageDipH,
-            Position = new PixelPoint(stageX, stageY),
-            CanResize = false,
-            WindowDecorations = WindowDecorations.None,
-            ShowInTaskbar = false,
-            ShowActivated = false,
-            Content = new Image
-            {
-                Source = wallBmp,
-                Stretch = Stretch.UniformToFill,
-            },
-        };
-        stage.Show();
-        await Task.Delay(350);
-
-        // Center the palette inside the studio stage and capture the live wallpaper pixels behind it BEFORE showing!
         var panelW = (int)Math.Round(PaletteTheme.Size.PanelWidth * scale);
         var panelH = (int)Math.Round(PaletteTheme.Size.PanelHeight * scale);
-        var panelX = stageX + (stageW - panelW) / 2;
-        var panelY = stageY + (stageH - panelH) / 2;
-        _behindCapture.CaptureScreenRect(panelX, panelY, panelW, panelH, scale);
+        var panelX = (stageW - panelW) / 2;
+        var panelY = (stageH - panelH) / 2;
+        using (var panelBackdrop = stageBg.Subset(new SKRectI(panelX, panelY, panelX + panelW, panelY + panelH)))
+        {
+            if (panelBackdrop is not null) _behindCapture.SetFromSourceImage(panelBackdrop, scale);
+        }
 
         // Build clean, privacy-safe showcase rows from real installed Windows apps + built-in commands.
         var curated = BuildShowcaseRows(isEnglish);
-        _anchor = (new PixelPoint(panelX, panelY), scale, dpi);
+        _anchor = (new PixelPoint(0, 0), scale, 96u);
         _appliedHeight = 0;
         _isVisible = true;
         _forceExpanded = true;
@@ -465,24 +449,60 @@ public sealed partial class PaletteWindow
         List.ItemsSource = _rows.ToList();
         EmptyText.IsVisible = false;
         SearchBox.Text = "";
+        NoticePill.IsVisible = false;
         UpdatePrompt();
         UpdateFooter();
         ApplyFrame();
 
-        ShowActivated = true;
+        // Keep window off-screen/unactivated while realizing Avalonia layout & genuine shell icons.
+        ShowActivated = false;
         Show();
-        Activate();
-        if (_hwnd != IntPtr.Zero) Win32.SetForegroundWindow(_hwnd);
-        await Task.Delay(650);
+        await Task.Delay(550);
         _dissolve.Refresh();
         GlassPanel.InvalidateVisual();
         InvalidateGlassOverlays();
         await Task.Delay(250);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
 
-        // Capture the live composited desktop pixels of the stage (true 26px G2 squircle + refraction + shadows).
-        await CaptureScreenRectAsync(stageX, stageY, stageW, stageH, outputPath);
+        var dipW = OuterGutter.Bounds.Width > 0 ? OuterGutter.Bounds.Width : Width;
+        var dipH = OuterGutter.Bounds.Height > 0 ? OuterGutter.Bounds.Height : Height;
+        var pxW = Math.Max(1, (int)Math.Round(dipW * scale));
+        var pxH = Math.Max(1, (int)Math.Round(dipH * scale));
+        using var rtb = new RenderTargetBitmap(new PixelSize(pxW, pxH), new Vector(96 * scale, 96 * scale));
+        rtb.Render(OuterGutter);
 
-        stage.Close();
+        using var ms = new MemoryStream();
+        rtb.Save(ms, new PngBitmapEncoderOptions());
+        ms.Position = 0;
+        using var fgImage = SKImage.FromEncodedData(ms);
+
+        // Soft studio ambient + contact shadow directly under the 26px G2 squircle panel on the wallpaper.
+        using (var squircle = UI.LiquidGlass.LiquidGlassPanel.BuildSquirclePath(panelW, panelH, (float)PaletteTheme.Radius.Panel))
+        {
+            sc.Save();
+            sc.Translate(panelX, panelY + 18f);
+            using var ambientBlur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 28f);
+            using var ambientPaint = new SKPaint { IsAntialias = true, Color = new SKColor(0, 0, 0, 128), MaskFilter = ambientBlur };
+            sc.DrawPath(squircle, ambientPaint);
+            sc.Restore();
+
+            sc.Save();
+            sc.Translate(panelX, panelY + 5f);
+            using var contactBlur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 8f);
+            using var contactPaint = new SKPaint { IsAntialias = true, Color = new SKColor(0, 0, 0, 96), MaskFilter = contactBlur };
+            sc.DrawPath(squircle, contactPaint);
+            sc.Restore();
+        }
+
+        var gutterPx = (int)Math.Round(PaletteTheme.Size.ShadowGutter * scale);
+        if (fgImage is not null)
+        {
+            sc.DrawImage(fgImage, panelX - gutterPx, panelY - gutterPx);
+        }
+
+        using var finalImg = stageSurface.Snapshot();
+        using var encoded = finalImg.Encode(SKEncodedImageFormat.Png, 100);
+        await File.WriteAllBytesAsync(outputPath, encoded.ToArray());
     }
 
     /// <summary>
