@@ -1,0 +1,150 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Core Tests
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Run unit tests
+        run: dotnet test --project tests/Spotright.Core.Tests -c Release
+
+  package:
+    name: Package (${{ matrix.rid }})
+    needs: test
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            platform: x64
+          - rid: win-arm64
+            platform: ARM64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Resolve release version
+        id: version
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          if (-not $tag.StartsWith("v")) { $tag = "v$tag" }
+          $semver = $tag.TrimStart("v")
+          $numeric = ($semver -split '-')[0]
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "semver=$semver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "numeric=$numeric" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Publish Spotright (${{ matrix.rid }})
+        shell: pwsh
+        run: |
+          $outDir = "dist/Spotright"
+          dotnet publish src/Spotright/Spotright.csproj `
+            -c Release `
+            -r ${{ matrix.rid }} `
+            -p:Platform=${{ matrix.platform }} `
+            --self-contained true `
+            -p:Version=${{ steps.version.outputs.semver }} `
+            -p:AssemblyVersion=${{ steps.version.outputs.numeric }}.0 `
+            -p:FileVersion=${{ steps.version.outputs.numeric }}.0 `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -o $outDir
+          Copy-Item LICENSE, NOTICE.md, README.md -Destination $outDir
+
+      - name: Archive package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          $zipName = "Spotright-${{ steps.version.outputs.tag }}-${{ matrix.rid }}.zip"
+          $zipPath = Join-Path (Resolve-Path artifacts) $zipName
+          if (Get-Command 7z -ErrorAction SilentlyContinue) {
+            7z a -tzip -mx=9 $zipPath ".\dist\Spotright\*"
+          } else {
+            Compress-Archive -Path ".\dist\Spotright\*" -DestinationPath $zipPath -CompressionLevel Optimal
+          }
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: spotright-${{ matrix.rid }}
+          path: artifacts/Spotright-*.zip
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub Release
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve tag
+        id: meta
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          if [[ "$TAG" != v* ]]; then TAG="v$TAG"; fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if [[ "$TAG" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        working-directory: release-assets
+        run: |
+          sha256sum Spotright-*.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Spotright ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          generate_release_notes: true
+          body: |
+            ## Spotright ${{ steps.meta.outputs.tag }}
+
+            Self-contained portable builds for Windows 10 (1903+) and Windows 11 — no separate .NET or Windows App Runtime installation required.
+
+            ### Installation
+            1. Download the archive for your architecture (`win-x64` for most PCs, `win-arm64` for ARM devices).
+            2. Extract it to a folder of your choice and run `Spotright.exe`.
+            3. Press `Alt+Space` to summon the palette.
+            4. *(Optional)* Run [voidtools Everything](https://www.voidtools.com/) 1.4+ for instant file search.
+          files: |
+            release-assets/Spotright-*.zip
+            release-assets/SHA256SUMS.txt

@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Spotright.Core/Spotright.Core.csproj" />
+    <Project Path="src/Spotright/Spotright.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Spotright.Core.Tests/Spotright.Core.Tests.csproj" />
+  </Folder>
+</Solution>
