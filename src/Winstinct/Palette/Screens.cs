@@ -27,6 +27,10 @@ public interface IPaletteHost
     void OpenSettings(string? tabId = null);
     void PushScreen(IPaletteScreen screen, string query = "");
     bool PopScreen();
+    void PopOrDismiss()
+    {
+        if (!PopScreen()) Dismiss();
+    }
     void ShowNotice(string text, bool isError = false);
     void ShowStatusNotice(string glyph, string title, string? subtitle = null, bool isError = false);
     void ShowVolumeNotice(double level, bool isMuted, bool isMic);

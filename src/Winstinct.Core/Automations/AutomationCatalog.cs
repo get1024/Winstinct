@@ -460,23 +460,10 @@ public sealed class AutomationCatalog
             ? _entries.Where(e => e.Kind == kind).ToList()
             : _entries;
 
-        var parsedQuery = new LauncherOrder.Query(query ?? string.Empty);
-        if (parsedQuery.IsEmpty)
-        {
-            return pool.Take(limit).ToList();
-        }
-
-        return LauncherOrder.Ranked(
-            pool,
-            parsedQuery,
-            sensitivity,
-            limit,
+        return LauncherOrder.SearchCatalog(
+            pool, query, sensitivity, limit,
             e => _profiles.TryGetValue(e.Id, out var profile) ? profile : BuildProfile(e),
-            e => new LauncherOrder.Signals(
-                Alias: null,
-                Usage: LauncherUsage.Unused,
-                Priority: 0,
-                Title: e.Name));
+            e => LauncherOrder.Signals.ForCatalog(e.Name, 0));
     }
 
     internal static int CompareDisplayOrder(AutomationEntry left, AutomationEntry right)

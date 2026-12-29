@@ -29,9 +29,7 @@ public sealed class CreateEventScreen : IPaletteScreen
     private readonly IPaletteHost _host;
     private readonly Action<CalendarEvent>? _onCreated;
 
-    private readonly ScrollViewer _body;
-    private readonly TextBlock _headerTitle;
-    private readonly TextBlock _headerHint;
+    private readonly PaletteEditorForm _form;
     private readonly List<TextBlock> _fieldLabels = [];
     private readonly TextBox _titleBox;
     private readonly TextBox _dateBox;
@@ -43,18 +41,14 @@ public sealed class CreateEventScreen : IPaletteScreen
     private readonly TextBlock _detectedProviderText;
     private readonly TextBox _locationBox;
     private readonly TextBox _notesBox;
-    private readonly ContentControl _errorHost;
-    private readonly Button _cancelButton;
-    private readonly Button _saveButton;
 
-    private string? _errorMessage;
     private PaletteTheme _theme;
 
     public string Placeholder => string.Empty;
     public bool ShowSearchBox => false;
     public bool UsesSplitPane => false;
     public IReadOnlyList<Row> Rows => [];
-    public Control? CustomBody => _body;
+    public Control? CustomBody => _form.Body;
     public string? CustomPrimaryTitle => L.Save;
 
     public event Action? RowsChanged { add { } remove { } }
@@ -74,37 +68,8 @@ public sealed class CreateEventScreen : IPaletteScreen
 
         var defaultStart = ComputeNextSlot(DateTime.Now);
 
-        var root = new StackPanel
-        {
-            Spacing = 10,
-            Margin = new Thickness(18, 4, 18, 10),
-        };
-
-        // Header
-        var header = new Grid { ColumnSpacing = 8 };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        _headerTitle = new TextBlock
-        {
-            Text = L.CreateEvent,
-            FontSize = 17,
-            FontWeight = FontWeight.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        _headerHint = new TextBlock
-        {
-            Text = L.T("Ctrl+S to save · Esc to cancel", "Ctrl+S 保存 · Esc 取消"),
-            FontSize = 11.5,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        Grid.SetColumn(_headerHint, 1);
-        header.Children.Add(_headerTitle);
-        header.Children.Add(_headerHint);
-        root.Children.Add(header);
-
-        _errorHost = new ContentControl { IsVisible = false };
-        root.Children.Add(_errorHost);
+        _form = new PaletteEditorForm(
+            host, L.CreateEvent, Save, L.T("Create Event", "创建日程"));
 
         // Title field
         var titleStack = new StackPanel { Spacing = 4 };
@@ -113,7 +78,7 @@ public sealed class CreateEventScreen : IPaletteScreen
             L.T("e.g. Weekly Product Sync", "例如：每周产品同步会"));
         titleStack.Children.Add(CreateFieldLabel(L.T("Event Title", "事件标题")));
         titleStack.Children.Add(PreviewUi.CreateFormField(_titleBox));
-        root.Children.Add(titleStack);
+        _form.AddField(titleStack);
 
         // Date + Time + Duration row
         var scheduleGrid = new Grid { ColumnSpacing = 10 };
@@ -149,7 +114,7 @@ public sealed class CreateEventScreen : IPaletteScreen
         Grid.SetColumn(durStack, 2);
         scheduleGrid.Children.Add(durStack);
 
-        root.Children.Add(scheduleGrid);
+        _form.AddField(scheduleGrid);
 
         // Quick preset chips (start time + duration)
         var presetsWrap = new WrapPanel { Orientation = Orientation.Horizontal };
@@ -164,7 +129,7 @@ public sealed class CreateEventScreen : IPaletteScreen
                 L.T($"{minutes}m", $"{minutes}分钟"),
                 () => _durationBox.Text = minutes.ToString(CultureInfo.InvariantCulture)));
         }
-        root.Children.Add(presetsWrap);
+        _form.AddField(presetsWrap);
 
         // Meeting URL + Location side by side
         var linkLocGrid = new Grid { ColumnSpacing = 10 };
@@ -213,7 +178,7 @@ public sealed class CreateEventScreen : IPaletteScreen
         locStack.Children.Add(PreviewUi.CreateFormField(_locationBox));
         Grid.SetColumn(locStack, 1);
         linkLocGrid.Children.Add(locStack);
-        root.Children.Add(linkLocGrid);
+        _form.AddField(linkLocGrid);
 
         // Notes
         var notesStack = new StackPanel { Spacing = 4 };
@@ -225,36 +190,12 @@ public sealed class CreateEventScreen : IPaletteScreen
         _notesBox.MaxHeight = 86;
         _notesBox.TextChanged += (_, _) =>
         {
-            ClearError();
+            _form.Error.Clear();
             UpdateDetectedProviderBadge();
         };
         notesStack.Children.Add(CreateFieldLabel(L.T("Notes", "备注")));
         notesStack.Children.Add(PreviewUi.CreateFormField(_notesBox, padding: new Thickness(10, 8)));
-        root.Children.Add(notesStack);
-
-        // Footer: Cancel / Save
-        var footer = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 2, 0, 0),
-        };
-
-        _cancelButton = PreviewUi.CreateModalButton(L.Cancel, ModalButtonRole.Cancel, Cancel);
-        _saveButton = PreviewUi.CreateModalButton(L.T("Create Event", "创建日程"), ModalButtonRole.Primary, Save);
-        footer.Children.Add(_cancelButton);
-        footer.Children.Add(_saveButton);
-
-        root.Children.Add(footer);
-
-        _body = new ScrollViewer
-        {
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            Content = root,
-        };
-        EdgeDissolve.AttachToScrollViewer(_body, topBand: 32, bottomBand: 28);
+        _form.AddField(notesStack);
 
         ApplyTheme(_theme);
     }
@@ -281,18 +222,10 @@ public sealed class CreateEventScreen : IPaletteScreen
         {
             Shortcut = new Chord(VirtualKey.S, Control: true),
         },
-        new(L.Cancel, "\uE711", Cancel),
+        new(L.Cancel, "\uE711", _host.PopOrDismiss),
     ];
 
-    public bool HandleKeyDown(KeyEventArgs e)
-    {
-        if (e.KeyModifiers == KeyModifiers.Control && e.Key is Key.S or Key.Enter)
-        {
-            Save();
-            return true;
-        }
-        return false;
-    }
+    public bool HandleKeyDown(KeyEventArgs e) => _form.HandleKeyDown(e);
 
     public void OnThemeChanged(PaletteTheme theme)
     {
@@ -305,21 +238,21 @@ public sealed class CreateEventScreen : IPaletteScreen
         var title = (_titleBox.Text ?? string.Empty).Trim();
         if (title.Length == 0)
         {
-            ShowError(L.T("Event title is required.", "请输入事件标题。"));
+            _form.Error.Show(L.T("Event title is required.", "请输入事件标题。"));
             _titleBox.Focus();
             return;
         }
 
         if (!TryParseDate(_dateBox.Text, out var date))
         {
-            ShowError(L.T("Enter a valid date (YYYY-MM-DD).", "请输入有效日期（YYYY-MM-DD）。"));
+            _form.Error.Show(L.T("Enter a valid date (YYYY-MM-DD).", "请输入有效日期（YYYY-MM-DD）。"));
             _dateBox.Focus();
             return;
         }
 
         if (!TryParseTime(_timeBox.Text, out var time))
         {
-            ShowError(L.T("Enter a valid start time (HH:mm).", "请输入有效开始时间（HH:mm）。"));
+            _form.Error.Show(L.T("Enter a valid start time (HH:mm).", "请输入有效开始时间（HH:mm）。"));
             _timeBox.Focus();
             return;
         }
@@ -329,7 +262,7 @@ public sealed class CreateEventScreen : IPaletteScreen
             || durationMinutes < 1
             || durationMinutes > 24 * 60)
         {
-            ShowError(L.T("Duration must be between 1 and 1440 minutes.", "时长必须在 1 到 1440 分钟之间。"));
+            _form.Error.Show(L.T("Duration must be between 1 and 1440 minutes.", "时长必须在 1 到 1440 分钟之间。"));
             _durationBox.Focus();
             return;
         }
@@ -357,20 +290,12 @@ public sealed class CreateEventScreen : IPaletteScreen
             CalendarFeature.GetSyncService(_core)?.NotifyEventsChanged();
             _onCreated?.Invoke(created);
             _host.ShowNotice(L.T($"Created “{created.Title}”", $"已创建“{created.Title}”"));
-            Cancel();
+            _host.PopOrDismiss();
         }
         catch (Exception ex)
         {
-            ShowError(ex.Message);
+            _form.Error.Show(ex.Message);
             _host.ShowNotice(ex.Message, isError: true);
-        }
-    }
-
-    private void Cancel()
-    {
-        if (!_host.PopScreen())
-        {
-            _host.Dismiss();
         }
     }
 
@@ -378,7 +303,7 @@ public sealed class CreateEventScreen : IPaletteScreen
     {
         _dateBox.Text = localTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         _timeBox.Text = localTime.ToString("HH:mm", CultureInfo.InvariantCulture);
-        ClearError();
+        _form.Error.Clear();
     }
 
     private void UpdateDetectedProviderBadge()
@@ -398,32 +323,9 @@ public sealed class CreateEventScreen : IPaletteScreen
         _detectedProviderPill.IsVisible = true;
     }
 
-    private void ShowError(string message)
-    {
-        _errorMessage = message;
-        _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", message, NoticeBannerTone.Danger, _theme);
-        _errorHost.IsVisible = true;
-    }
-
-    private void ClearError()
-    {
-        if (_errorHost.IsVisible)
-        {
-            _errorHost.IsVisible = false;
-            _errorHost.Content = null;
-            _errorMessage = null;
-        }
-    }
-
     private void ApplyTheme(PaletteTheme theme)
     {
-        _headerTitle.Foreground = theme.TextPrimary;
-        _headerHint.Foreground = theme.TextTertiary;
-
-        if (_errorHost.IsVisible && !string.IsNullOrEmpty(_errorMessage))
-        {
-            _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", _errorMessage, NoticeBannerTone.Danger, theme);
-        }
+        _form.ApplyTheme(theme);
 
         foreach (var label in _fieldLabels)
         {
@@ -471,7 +373,7 @@ public sealed class CreateEventScreen : IPaletteScreen
             fontSize: monospace ? 13 : 13.5);
         box.TextChanged += (_, _) =>
         {
-            ClearError();
+            _form.Error.Clear();
             onTextChanged?.Invoke();
         };
         return box;

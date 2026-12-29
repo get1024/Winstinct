@@ -7,6 +7,7 @@ namespace Winstinct.Services;
 public sealed class TrayIcon : IDisposable
 {
     private readonly IntPtr _hwnd;
+    private readonly bool _ownsIcon;
     private Win32.NOTIFYICONDATA _data;
     private bool _added;
 
@@ -17,7 +18,8 @@ public sealed class TrayIcon : IDisposable
         _hwnd = hwnd;
         var icon = Win32.LoadImage(IntPtr.Zero, Path.Combine(AppContext.BaseDirectory, "Assets", "Winstinct.ico"),
             1 /* IMAGE_ICON */, 16, 16, 0x10 /* LR_LOADFROMFILE */);
-        if (icon == IntPtr.Zero) icon = Win32.LoadIcon(IntPtr.Zero, 32512 /* IDI_APPLICATION */);
+        _ownsIcon = icon != IntPtr.Zero;
+        if (!_ownsIcon) icon = Win32.LoadIcon(IntPtr.Zero, 32512 /* IDI_APPLICATION */);
         _data = new Win32.NOTIFYICONDATA
         {
             cbSize = Marshal.SizeOf<Win32.NOTIFYICONDATA>(),
@@ -36,7 +38,7 @@ public sealed class TrayIcon : IDisposable
     /// <summary>Explorer restarts drop every icon; TaskbarCreated is the cue to add it back.</summary>
     public void Add()
     {
-        if (_hwnd == IntPtr.Zero) return;
+        if (_hwnd == IntPtr.Zero || _data.hIcon == IntPtr.Zero) return;
         _added = Win32.Shell_NotifyIcon(Win32.NIM_ADD, ref _data);
         if (!_added) return;
         _data.uVersion = 4;
@@ -80,7 +82,9 @@ public sealed class TrayIcon : IDisposable
 
     public void Dispose()
     {
-        if (_added) Win32.Shell_NotifyIcon(Win32.NIM_DELETE, ref _data);
-        _added = false;
+        SetVisible(false);
+        // LoadImage without LR_SHARED transfers ownership. LoadIcon returns a shared handle.
+        if (_ownsIcon && _data.hIcon != IntPtr.Zero) Win32.DestroyIcon(_data.hIcon);
+        _data.hIcon = IntPtr.Zero;
     }
 }

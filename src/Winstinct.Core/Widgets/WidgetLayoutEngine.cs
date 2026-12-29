@@ -1,6 +1,3 @@
-using System.Text.Json;
-using Winstinct.Core.Launcher;
-
 namespace Winstinct.Core.Widgets;
 
 /// <summary>
@@ -572,36 +569,24 @@ public sealed class WidgetLayoutStore
 
     private IReadOnlyList<WidgetSlot> LoadFromDiskOrDefault()
     {
-        if (_filePath is null || !File.Exists(_filePath))
+        var doc = JsonFile.ReadOrDefault<PersistedLayoutDocument>(_filePath, CoreJsonOptions.IndentedWithEnums);
+        if (doc?.Slots is { Count: > 0 } loaded)
         {
-            return DefaultSlots();
-        }
-
-        try
-        {
-            var doc = JsonSerializer.Deserialize<PersistedLayoutDocument>(File.ReadAllText(_filePath), CoreJsonOptions.IndentedWithEnums);
-            if (doc?.Slots is { Count: > 0 } loaded)
+            if (WidgetLayoutEngine.Validate(loaded))
             {
-                if (WidgetLayoutEngine.Validate(loaded))
-                {
-                    return loaded.ToArray();
-                }
-
-                // Gracefully repair slightly out-of-sum persisted files if IDs are valid.
-                var uniqueValid = loaded
-                    .Where(static s => s is not null && !string.IsNullOrWhiteSpace(s.Id))
-                    .GroupBy(static s => s.Id, StringComparer.Ordinal)
-                    .Select(static g => g.First())
-                    .ToArray();
-                if (uniqueValid.Length > 0)
-                {
-                    return WidgetLayoutEngine.Rebalance(uniqueValid);
-                }
+                return loaded.ToArray();
             }
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
-        {
-            // Fall back to default slots when persisted file is unreadable or corrupt.
+
+            // Gracefully repair slightly out-of-sum persisted files if IDs are valid.
+            var uniqueValid = loaded
+                .Where(static s => s is not null && !string.IsNullOrWhiteSpace(s.Id))
+                .GroupBy(static s => s.Id, StringComparer.Ordinal)
+                .Select(static g => g.First())
+                .ToArray();
+            if (uniqueValid.Length > 0)
+            {
+                return WidgetLayoutEngine.Rebalance(uniqueValid);
+            }
         }
 
         return DefaultSlots();
@@ -621,6 +606,6 @@ public sealed class WidgetLayoutStore
             Slots = [.. _slots],
         };
 
-        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, CoreJsonOptions.IndentedWithEnums));
+        JsonFile.TryWrite(_filePath, doc, CoreJsonOptions.IndentedWithEnums);
     }
 }

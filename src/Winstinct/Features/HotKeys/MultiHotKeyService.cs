@@ -197,7 +197,7 @@ public sealed class MultiHotKeyService : IDisposable
                 }
             }
 
-            if (TryResolveCommandId(targetId, out var commandId))
+            if (CommandNames.TryHotKey(targetId, out var commandId))
             {
                 ExecuteCommand(commandId, string.Empty);
                 return;
@@ -321,52 +321,6 @@ public sealed class MultiHotKeyService : IDisposable
         }
         rest = string.Empty;
         return false;
-    }
-
-    private static bool TryResolveCommandId(string targetId, out CommandId command)
-    {
-        var raw = targetId.Trim();
-        if (TryStripPrefix(raw, "command:", out var stripped))
-        {
-            raw = stripped;
-        }
-
-        var compact = raw.Replace("-", string.Empty, StringComparison.Ordinal)
-                         .Replace("_", string.Empty, StringComparison.Ordinal)
-                         .Replace(" ", string.Empty, StringComparison.Ordinal);
-
-        if (Enum.TryParse(compact, ignoreCase: true, out command))
-        {
-            return true;
-        }
-
-        switch (compact.ToLowerInvariant())
-        {
-            case "clipboard":
-                command = CommandId.ClipboardHistory;
-                return true;
-            case "snippets":
-                command = CommandId.SearchSnippets;
-                return true;
-            case "quicklinks":
-                command = CommandId.SearchQuicklinks;
-                return true;
-            case "emoji" or "symbols":
-                command = CommandId.SearchEmoji;
-                return true;
-            case "calculator" or "calc":
-                command = CommandId.CalculatorHistory;
-                return true;
-            case "files" or "filesearch":
-                command = CommandId.SearchFiles;
-                return true;
-            case "supportspotright":
-                command = CommandId.SupportWinstinct;
-                return true;
-            default:
-                command = default;
-                return false;
-        }
     }
 
     private static HotKeyChord? ParseChord(string? text, bool hyperIncludesShift) =>

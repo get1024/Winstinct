@@ -35,12 +35,6 @@ public static class GitHubReleaseParser
 {
     public const string ChecksumsFileName = "SHA256SUMS.txt";
 
-    private static readonly JsonDocumentOptions ParseOptions = new()
-    {
-        CommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
-
     /// <summary>Parses a GitHub release JSON payload for <paramref name="architectureRid"/> (e.g. <c>win-x64</c>, <c>win-arm64</c>).</summary>
     public static UpdateReleaseManifest Parse(string releaseJson, string architectureRid)
     {
@@ -76,7 +70,7 @@ public static class GitHubReleaseParser
         JsonDocument doc;
         try
         {
-            doc = JsonDocument.Parse(releaseJson, ParseOptions);
+            doc = JsonDocument.Parse(releaseJson, CoreJsonOptions.LenientDocument);
         }
         catch (JsonException ex)
         {

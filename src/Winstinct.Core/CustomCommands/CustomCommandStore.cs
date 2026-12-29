@@ -1,6 +1,4 @@
-using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Winstinct.Core.Launcher;
 using Winstinct.Core.Search;
 
@@ -19,24 +17,6 @@ public sealed class CustomCommandStorageException(string message, Exception? inn
 /// </summary>
 public sealed class CustomCommandStore
 {
-    private static readonly JsonDocumentOptions ParseDocumentOptions = new()
-    {
-        CommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-        Converters = { new JsonStringEnumConverter(allowIntegerValues: true) },
-    };
-
     private readonly string? _filePath;
     private readonly Func<DateTimeOffset> _clock;
     private readonly List<CustomCommandEntry> _entries = [];
@@ -231,7 +211,7 @@ public sealed class CustomCommandStore
     public string ExportJson()
     {
         var archive = new CustomCommandArchive(1, _entries);
-        return JsonSerializer.Serialize(archive, JsonOptions);
+        return JsonSerializer.Serialize(archive, CoreJsonOptions.IndentedWithEnumsIgnoreNull);
     }
 
     /// <summary>Searches custom commands using <see cref="Winstinct.Core.Search"/> fuzzy + Pinyin ranking and alias matching.</summary>
@@ -247,23 +227,10 @@ public sealed class CustomCommandStore
             ? _entries.ToList()
             : _entries.Where(e => e.IsEnabled).ToList();
 
-        var parsedQuery = new LauncherOrder.Query(query ?? string.Empty);
-        if (parsedQuery.IsEmpty)
-        {
-            return eligible.Take(limit).ToList();
-        }
-
-        return LauncherOrder.Ranked(
-            eligible,
-            parsedQuery,
-            sensitivity,
-            limit,
+        return LauncherOrder.SearchCatalog(
+            eligible, query, sensitivity, limit,
             e => _profiles.TryGetValue(e.Id, out var profile) ? profile : BuildProfile(e),
-            e => new LauncherOrder.Signals(
-                e.EffectiveAlias is { } alias ? new SearchText(alias, transliterated: false) : null,
-                LauncherUsage.Unused,
-                e.IsPinned ? 3 : 2,
-                e.Name));
+            e => LauncherOrder.Signals.ForCatalog(e.Name, e.IsPinned ? 3 : 2, e.EffectiveAlias));
     }
 
     /// <summary>Curated opt-in starter custom command examples for Winstinct.</summary>
@@ -445,28 +412,8 @@ public sealed class CustomCommandStore
     private static string? TrimOrNull(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    private static IReadOnlyList<CustomCommandEntry> DecodeEntries(string json)
-    {
-        using var doc = JsonDocument.Parse(json, ParseDocumentOptions);
-
-        if (doc.RootElement.ValueKind == JsonValueKind.Array)
-        {
-            return doc.RootElement.Deserialize<List<CustomCommandEntry>>(JsonOptions) ?? [];
-        }
-
-        if (doc.RootElement.ValueKind == JsonValueKind.Object)
-        {
-            if (doc.RootElement.TryGetProperty("commands", out var prop)
-                || doc.RootElement.TryGetProperty("Commands", out prop))
-            {
-                return prop.Deserialize<List<CustomCommandEntry>>(JsonOptions) ?? [];
-            }
-
-            throw new JsonException("Expected a JSON array or an object with a 'commands' property.");
-        }
-
-        throw new JsonException("Expected a JSON object or array for custom commands.");
-    }
+    private static IReadOnlyList<CustomCommandEntry> DecodeEntries(string json) =>
+        JsonArchive.ReadEntries<CustomCommandEntry>(json, nameof(CustomCommandArchive.Commands), CoreJsonOptions.IndentedWithEnumsIgnoreNull);
 
     private void Commit()
     {
@@ -474,7 +421,7 @@ public sealed class CustomCommandStore
         Revision++;
         if (_filePath is not null)
         {
-            AtomicFile.WriteAllText(_filePath, ExportJson());
+            FileSystemSafety.TryWriteTextAtomically(_filePath, ExportJson());
         }
     }
 

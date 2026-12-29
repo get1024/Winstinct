@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Text.Json;
 using Winstinct.Core;
 
@@ -21,95 +20,82 @@ public static class SecretVault
         if (string.IsNullOrWhiteSpace(key)) return null;
         lock (Gate)
         {
-            var map = LoadLocked();
-            return map.TryGetValue(key.Trim(), out var val) && !string.IsNullOrEmpty(val) ? val : null;
+            return LoadLocked(VaultPath)?.GetValueOrDefault(key.Trim()) is { Length: > 0 } value ? value : null;
         }
     }
 
     public static void Set(string key, string? value)
     {
-        if (string.IsNullOrWhiteSpace(key)) return;
+        if (!TrySet(VaultPath, key, value)) Log.Write("Could not update the secret vault. Existing data was preserved.");
+    }
+
+    internal static bool TrySet(string path, string key, string? value)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return true;
         lock (Gate)
         {
-            var map = LoadLocked();
-            var k = key.Trim();
-            if (string.IsNullOrEmpty(value)) map.Remove(k);
-            else map[k] = value;
-            SaveLocked(map);
+            if (LoadLocked(path) is not { } map) return false;
+            if (string.IsNullOrEmpty(value)) map.Remove(key.Trim());
+            else map[key.Trim()] = value;
+            try { SaveLocked(path, map); return true; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
         }
     }
 
     public static void Remove(string key) => Set(key, null);
 
-    /// <summary>
-    /// Merges DPAPI-encrypted secrets from a legacy Spotright <c>secrets.dpapi</c> file into the
-    /// current vault, preserving any keys already saved in Winstinct.
-    /// </summary>
+    /// <summary>Keep target keys and propagate failures so migration can retry without writing a success marker.</summary>
     public static void MergeFromLegacyFile(string legacyVaultPath, string targetVaultPath)
     {
-        if (string.IsNullOrWhiteSpace(legacyVaultPath) || !File.Exists(legacyVaultPath)) return;
         lock (Gate)
         {
-            var legacyMap = LoadFromPathLocked(legacyVaultPath);
-            if (legacyMap.Count == 0) return;
-
-            var targetMap = LoadFromPathLocked(targetVaultPath);
+            var legacy = LoadLocked(legacyVaultPath) ?? throw new IOException("Cannot read the legacy secret vault.");
+            if (legacy.Count == 0) return;
+            var target = LoadLocked(targetVaultPath) ?? throw new IOException("Cannot read the target secret vault.");
             var changed = false;
-            foreach (var (k, v) in legacyMap)
+            foreach (var (key, value) in legacy)
             {
-                if (!targetMap.TryGetValue(k, out var existing) || string.IsNullOrEmpty(existing))
-                {
-                    targetMap[k] = v;
-                    changed = true;
-                }
+                if (!string.IsNullOrEmpty(target.GetValueOrDefault(key))) continue;
+                target[key] = value;
+                changed = true;
             }
-
-            if (changed)
-            {
-                SaveToPathLocked(targetVaultPath, targetMap);
-            }
+            if (changed) SaveLocked(targetVaultPath, target);
         }
     }
 
-    private static Dictionary<string, string> LoadLocked() => LoadFromPathLocked(VaultPath);
-
-    private static Dictionary<string, string> LoadFromPathLocked(string path)
+    // A missing vault may be created. An unreadable vault must never be replaced.
+    private static Dictionary<string, string>? LoadLocked(string path)
     {
         try
         {
-            if (!File.Exists(path)) return new(StringComparer.OrdinalIgnoreCase);
-            var protectedBytes = File.ReadAllBytes(path);
-            if (protectedBytes.Length == 0) return new(StringComparer.OrdinalIgnoreCase);
-            var plain = Unprotect(protectedBytes);
-            if (plain is null) return new(StringComparer.OrdinalIgnoreCase);
-            var json = Encoding.UTF8.GetString(plain);
-            Array.Clear(plain);
-            var parsed = JsonSerializer.Deserialize<Dictionary<string, string>>(json);
-            return parsed is null
-                ? new(StringComparer.OrdinalIgnoreCase)
-                : new(parsed, StringComparer.OrdinalIgnoreCase);
+            var encrypted = File.ReadAllBytes(path);
+            if (encrypted.Length == 0 || Transform(encrypted, protect: false) is not { } plain) return null;
+            try
+            {
+                var parsed = JsonSerializer.Deserialize<Dictionary<string, string>>(plain);
+                return parsed is null ? null : new(parsed, StringComparer.OrdinalIgnoreCase);
+            }
+            finally { Array.Clear(plain); }
         }
-        catch
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
             return new(StringComparer.OrdinalIgnoreCase);
         }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or JsonException)
+        {
+            return null;
+        }
     }
 
-    private static void SaveLocked(Dictionary<string, string> map) => SaveToPathLocked(VaultPath, map);
-
-    private static void SaveToPathLocked(string path, Dictionary<string, string> map)
+    private static void SaveLocked(string path, Dictionary<string, string> map)
     {
-        var plain = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(map));
+        var plain = JsonSerializer.SerializeToUtf8Bytes(map);
         try
         {
-            var encrypted = Protect(plain);
-            if (encrypted is null) return;
+            var encrypted = Transform(plain, protect: true) ?? throw new IOException("Cannot protect the secret vault.");
             FileSystemSafety.WriteBytesAtomically(path, encrypted);
         }
-        finally
-        {
-            Array.Clear(plain);
-        }
+        finally { Array.Clear(plain); }
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -145,10 +131,6 @@ public static class SecretVault
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr LocalFree(IntPtr hMem);
-
-    private static byte[]? Protect(byte[] plain) => Transform(plain, protect: true);
-
-    private static byte[]? Unprotect(byte[] encrypted) => Transform(encrypted, protect: false);
 
     private static byte[]? Transform(byte[] data, bool protect)
     {

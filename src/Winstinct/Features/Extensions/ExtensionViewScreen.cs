@@ -342,7 +342,7 @@ public sealed class ExtensionViewScreen : IPaletteScreen
                 padding: new Thickness(12, 10)));
         }
 
-        return MakeScrollViewer(stack, new Thickness(16, 10, 16, 14));
+        return PreviewUi.WrapScroll(stack);
     }
 
     public bool HandleKeyDown(KeyEventArgs e)
@@ -738,7 +738,7 @@ public sealed class ExtensionViewScreen : IPaletteScreen
             NoteMarkdownRenderer.Build(md, theme, compact: false),
             padding: new Thickness(16, 14)));
 
-        return MakeScrollViewer(stack, new Thickness(20, 8, 20, 14));
+        return PreviewUi.WrapScroll(stack, new Thickness(20, 8, 20, 14));
     }
 
     private Control BuildFormBody(ExtViewTree tree, PaletteTheme theme)
@@ -899,7 +899,7 @@ public sealed class ExtensionViewScreen : IPaletteScreen
         }
         form.Children.Add(footer);
 
-        return MakeScrollViewer(form, new Thickness(22, 8, 22, 16));
+        return PreviewUi.WrapScroll(form, new Thickness(22, 8, 22, 16));
     }
 
     private Control BuildGridBody(ExtViewTree tree, PaletteTheme theme, bool preserveSelection)
@@ -1046,7 +1046,7 @@ public sealed class ExtensionViewScreen : IPaletteScreen
                 _gridTileBorders.Add(card);
             }
 
-            root.Children.Add(MakeScrollViewer(grid, new Thickness(16, 6, 16, 10)));
+            root.Children.Add(PreviewUi.WrapScroll(grid, new Thickness(16, 6, 16, 10)));
         }
 
         // Bottom detail strip
@@ -1269,20 +1269,6 @@ public sealed class ExtensionViewScreen : IPaletteScreen
         tree.Actions.Count > 0
             ? tree.Actions
             : [new ExtAction("submit", L.T("Submit", "提交"), "\uE73E", null)];
-
-    private static ScrollViewer MakeScrollViewer(Control content, Thickness padding)
-    {
-        var scroller = new ScrollViewer
-        {
-            Focusable = false,
-            Padding = padding,
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            Content = content,
-        };
-        EdgeDissolve.AttachToScrollViewer(scroller, topBand: 32, bottomBand: 28);
-        return scroller;
-    }
 
     private void CancelPendingWork()
     {

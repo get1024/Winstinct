@@ -155,7 +155,7 @@ public sealed class DeepLinkConsentScreen : IPaletteScreen
         _cancelButton = PreviewUi.CreateModalButton(
             L.Cancel,
             ModalButtonRole.Cancel,
-            Cancel,
+            _host.PopOrDismiss,
             fillsWidth: true,
             tooltip: "Esc");
 
@@ -225,7 +225,7 @@ public sealed class DeepLinkConsentScreen : IPaletteScreen
         {
             Shortcut = new Chord(VirtualKey.Enter, Shift: true),
         },
-        new MenuItem(L.Cancel, "\uE711", Cancel) { StartsSection = true },
+        new MenuItem(L.Cancel, "\uE711", _host.PopOrDismiss) { StartsSection = true },
     ];
 
     public bool HandleKeyDown(KeyEventArgs e)
@@ -245,14 +245,6 @@ public sealed class DeepLinkConsentScreen : IPaletteScreen
     {
         _host.PopScreen();
         _onApprove(alwaysAllow);
-    }
-
-    private void Cancel()
-    {
-        if (!_host.PopScreen())
-        {
-            _host.Dismiss();
-        }
     }
 
     private void ApplyTheme(PaletteTheme theme)

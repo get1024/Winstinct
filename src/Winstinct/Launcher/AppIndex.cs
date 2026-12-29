@@ -46,7 +46,7 @@ public sealed class AppIndex
         _settings = settings;
         _customization = customization;
         LoadLocalizedCatalogs();
-        RebuildCore();
+        Rebuild();
     }
 
     public IReadOnlyList<AppEntry> Applications => _apps;
@@ -78,11 +78,12 @@ public sealed class AppIndex
     /// <summary>Overlapping refreshes collapse: only the newest scan publishes.</summary>
     public async Task RefreshAsync()
     {
-        var generation = ++_scanGeneration;
+        var generation = Interlocked.Increment(ref _scanGeneration);
         var records = await AppCatalog.ScanAsync();
+        if (generation != Volatile.Read(ref _scanGeneration)) return;
         // Transliterating a CJK index is ICU work; it stays off the UI thread.
         var entries = await Task.Run(() => records.Select(CommandCatalog.FromApp).ToList());
-        if (generation != _scanGeneration) return;
+        if (generation != Volatile.Read(ref _scanGeneration)) return;
         _apps = entries;
         IsLoaded = true;
         Rebuild();
@@ -90,46 +91,28 @@ public sealed class AppIndex
 
     private void Rebuild()
     {
-        RebuildCore();
-        Changed?.Invoke();
-    }
-
-    private void RebuildCore()
-    {
-        var byId = new Dictionary<string, AppEntry>(_apps.Count + _commands.Count + _windowCommands.Count + _systemActions.Count + _winSettings.Count, StringComparer.OrdinalIgnoreCase);
-        void Index(IReadOnlyList<AppEntry> entries)
-        {
-            foreach (var e in entries) byId.TryAdd(e.Id, e);
-        }
-        Index(_apps);
-        Index(_commands);
-        Index(_windowCommands);
-        Index(_systemActions);
-        Index(_winSettings);
-        _byId = byId;
-        _all = RebuildVisibleList();
-    }
-
-    private List<AppEntry> RebuildVisibleList()
-    {
-        var list = new List<AppEntry>(_apps.Count + _commands.Count + _windowCommands.Count + _systemActions.Count + _winSettings.Count);
-        void AddVisible(IReadOnlyList<AppEntry> entries)
+        var capacity = _apps.Count + _commands.Count + _windowCommands.Count + _systemActions.Count + _winSettings.Count;
+        var byId = new Dictionary<string, AppEntry>(capacity, StringComparer.OrdinalIgnoreCase);
+        var visible = new List<AppEntry>(capacity);
+        // Hidden and disabled entries still resolve by id for preferences and hotkeys.
+        void Index(IReadOnlyList<AppEntry> entries, bool enabled = true)
         {
             foreach (var e in entries)
             {
-                if (!_customization.IsHidden(e.PreferenceKey)) list.Add(e);
+                byId.TryAdd(e.Id, e);
+                if (enabled && !_customization.IsHidden(e.PreferenceKey)
+                    && (e.Command is null || IsCommandEnabled(e.Command))) visible.Add(e);
             }
         }
 
-        AddVisible(_apps);
-        foreach (var e in _commands)
-        {
-            if (!_customization.IsHidden(e.PreferenceKey) && IsCommandEnabled(e.Command)) list.Add(e);
-        }
-        if (_settings.WindowManagement.Enabled && _settings.WindowManagement.ShowInLauncher) AddVisible(_windowCommands);
-        if (_settings.SystemActions.Enabled && _settings.SystemActions.ShowInLauncher && _settings.ShowSystemActions) AddVisible(_systemActions);
-        if (_settings.ShowWindowsSettings) AddVisible(_winSettings);
-        return list;
+        Index(_apps);
+        Index(_commands);
+        Index(_windowCommands, _settings.WindowManagement.Enabled && _settings.WindowManagement.ShowInLauncher);
+        Index(_systemActions, _settings.SystemActions.Enabled && _settings.SystemActions.ShowInLauncher && _settings.ShowSystemActions);
+        Index(_winSettings, _settings.ShowWindowsSettings);
+        _byId = byId;
+        _all = visible;
+        Changed?.Invoke();
     }
 
     private bool IsCommandEnabled(CommandId? command) => command switch

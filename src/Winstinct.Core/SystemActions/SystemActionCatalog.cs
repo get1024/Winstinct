@@ -137,20 +137,11 @@ public static class SystemActionCatalog
     public static IReadOnlyList<SystemActionInfo> Search(
         string? query,
         SearchSensitivity sensitivity = SearchSensitivity.Medium,
-        int limit = 32)
-    {
-        if (limit <= 0) return [];
-        var parsed = new LauncherOrder.Query(query ?? string.Empty);
-        if (parsed.IsEmpty) return All.Take(limit).ToList();
-
-        return LauncherOrder.Ranked(
-            All,
-            parsed,
-            sensitivity,
-            limit,
+        int limit = 32) =>
+        LauncherOrder.SearchCatalog(
+            All, query, sensitivity, limit,
             a => a.Profile,
-            a => new LauncherOrder.Signals(null, LauncherUsage.Unused, 1, a.Name));
-    }
+            a => LauncherOrder.Signals.ForCatalog(a.Name));
 
     private static SystemActionInfo Action(
         SystemActionId id,

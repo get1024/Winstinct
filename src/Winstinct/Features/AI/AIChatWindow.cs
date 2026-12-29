@@ -36,7 +36,7 @@ public sealed class AIChatWindow : Window
     private readonly Grid _windowRoot;
     private readonly Grid _titleBar;
     private readonly TextBlock _windowTitleText;
-    private readonly SubWindowGlassOverlay _glassOverlay;
+    private readonly LiquidGlassPanel _glassPanel;
 
     // Left sidebar (~232px)
     private readonly Border _sidebarHost;
@@ -118,7 +118,6 @@ public sealed class AIChatWindow : Window
         MinWidth = 700;
         MinHeight = 480;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        SubWindowChrome.ConfigureTranslucentWindow(this, titleBarHeight: 34);
 
         SubWindowChrome.ApplyWindowIcon(this);
 
@@ -348,6 +347,7 @@ public sealed class AIChatWindow : Window
         sidebarGrid.Children.Add(_usageCard);
 
         _sidebarHost = SubWindowChrome.CreateSidebar(sidebarGrid);
+        _sidebarHost.CornerRadius = new CornerRadius(0, 0, 0, 10);
         _sidebarHost.Padding = new Thickness(12, 6, 12, 12);
         mainSplit.Children.Add(_sidebarHost);
 
@@ -549,6 +549,7 @@ public sealed class AIChatWindow : Window
             Child = composerInner,
         };
         _composerCard = SubWindowChrome.CreateComposerSurface(composerClip);
+        _composerCard.UseLiveOverlay = true;
         composerOuter.Children.Add(_composerCard);
 
         _composerHintText = new TextBlock
@@ -570,25 +571,16 @@ public sealed class AIChatWindow : Window
         Grid.SetRow(mainSplit, 1);
         _windowRoot.Children.Add(mainSplit);
 
-        _glassOverlay = new SubWindowGlassOverlay
-        {
-            CornerRadiusValue = 8,
-            IsHitTestVisible = false,
-        };
-        Grid.SetRowSpan(_glassOverlay, 2);
-        _windowRoot.Children.Add(_glassOverlay);
-
-        Content = _windowRoot;
+        _glassPanel = SubWindowChrome.ConfigureTitledGlass(this, _windowRoot);
 
         WireEvents();
         SyncRequestedThemeFromSettings();
-        _theme = SubWindowChrome.ResolveWindowTheme(this);
+        ApplyTheme();
         LoadProvidersAndModels();
         LoadPresets();
         ReloadSessions(selectSessionId: null);
         RefreshUsageCard();
         UpdateMcpBadge();
-        ApplyTheme();
     }
 
     /// <summary>Opens and selects a persisted session by ID (or reloads the list if null).</summary>
@@ -608,6 +600,13 @@ public sealed class AIChatWindow : Window
     /// </summary>
     public static Task RenderPreviewPngAsync(AppCore core, string path, bool isDark)
     {
+        var win = CreatePreview(core, isDark);
+        win._composerCard.UseLiveOverlay = false;
+        return SubWindowChrome.CapturePreviewPngAsync(win, win._windowRoot, path, settleDelayMs: 320, win._glassPanel);
+    }
+
+    internal static AIChatWindow CreatePreview(AppCore core, bool isDark)
+    {
         ArgumentNullException.ThrowIfNull(core);
 
         var win = new AIChatWindow(core)
@@ -618,7 +617,7 @@ public sealed class AIChatWindow : Window
         };
 
         win.PrepareForPreviewCapture(isDark);
-        return SubWindowChrome.CapturePreviewPngAsync(win, win._windowRoot, path, settleDelayMs: 320);
+        return win;
     }
 
     private void PrepareForPreviewCapture(bool isDark)
@@ -627,7 +626,6 @@ public sealed class AIChatWindow : Window
         _syncingTheme = true;
         RequestedThemeVariant = isDark ? ThemeVariant.Dark : ThemeVariant.Light;
         _syncingTheme = false;
-        _theme = isDark ? PaletteTheme.Dark : PaletteTheme.Light;
 
         if (_sessions.Count == 0 || _activeSession is null || _activeSession.Messages.Count == 0)
         {
@@ -729,7 +727,6 @@ public sealed class AIChatWindow : Window
         ActualThemeVariantChanged += (_, _) =>
         {
             if (_syncingTheme) return;
-            _theme = SubWindowChrome.ResolveWindowTheme(this);
             ApplyTheme();
             RenderSessionList();
             RenderMessages(scrollToEndIfNearBottom: false);
@@ -806,7 +803,6 @@ public sealed class AIChatWindow : Window
             if (diff.Affects(SettingsSection.Appearance))
             {
                 SyncRequestedThemeFromSettings();
-                _theme = SubWindowChrome.ResolveWindowTheme(this);
                 ApplyTheme();
                 RenderSessionList();
                 RenderMessages(scrollToEndIfNearBottom: false);
@@ -1921,13 +1917,13 @@ public sealed class AIChatWindow : Window
         {
             _sendStopGlyph.Text = "\uE71A";
             _sendStopLabel.Text = L.T("Stop", "停止");
-            _sendStopButton.Background = _theme.Destructive;
+            _sendStopButton.Background = PaletteTheme.ActionBrush(IconTint.Red);
         }
         else
         {
             _sendStopGlyph.Text = "\uE724";
             _sendStopLabel.Text = L.T("Send", "发送");
-            _sendStopButton.Background = PaletteTheme.TileBrush(IconTint.Purple);
+            _sendStopButton.Background = _newChatButton.Background;
         }
     }
 
@@ -1954,10 +1950,8 @@ public sealed class AIChatWindow : Window
 
     private void ApplyTheme()
     {
+        _theme = SubWindowChrome.ApplyTitledGlass(this, _windowRoot, _glassPanel, _core.Settings.LiquidGlassIntensity);
         var theme = _theme;
-
-        _windowRoot.Background = SubWindowChrome.WindowCanvas(theme, _core.Settings.LiquidGlassIntensity);
-        _glassOverlay.IsDark = theme.IsDark;
         _windowTitleText.Foreground = theme.TextPrimary;
 
         _sidebarVerticalDivider.Fill = theme.Separator;
@@ -1965,7 +1959,7 @@ public sealed class AIChatWindow : Window
         _stageHeaderDivider.Fill = theme.Separator;
         _composerDivider.Fill = theme.Separator;
 
-        _newChatButton.Background = PaletteTheme.TileBrush(IconTint.Purple);
+        _newChatButton.Background = PaletteTheme.ActionBrush(IconTint.Purple);
 
         _presetLabel.Foreground = theme.TextTertiary;
 
@@ -1985,6 +1979,7 @@ public sealed class AIChatWindow : Window
         _settingsGlyph.Foreground = theme.TextSecondary;
 
         _composerCard.IsDark = theme.IsDark;
+        _composerCard.RefractionScale = _glassPanel.RefractionScale;
         _composerHintText.Foreground = theme.TextTertiary;
 
         UpdateSendStopButton();

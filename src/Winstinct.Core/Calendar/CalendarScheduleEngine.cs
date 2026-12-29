@@ -1,5 +1,3 @@
-using System.Text.Json;
-using Winstinct.Core.Launcher;
 using Winstinct.Core.Search;
 
 namespace Winstinct.Core.Calendar;
@@ -664,45 +662,16 @@ public sealed class LocalCalendarStore
 
     private void LoadFromDisk()
     {
-        if (_filePath is null || !File.Exists(_filePath))
+        var doc = JsonFile.ReadOrDefault<PersistedCalendarDocument>(_filePath, CoreJsonOptions.IndentedWithEnums);
+        foreach (var ev in doc?.Events ?? [])
         {
-            return;
+            if (ev is not null && !string.IsNullOrWhiteSpace(ev.Id))
+                _events.Add(ev with { Attendees = ev.Attendees ?? [] });
         }
-
-        try
+        foreach (var feed in doc?.Feeds ?? [])
         {
-            var doc = JsonSerializer.Deserialize<PersistedCalendarDocument>(File.ReadAllText(_filePath), CoreJsonOptions.IndentedWithEnums);
-            if (doc is null)
-            {
-                return;
-            }
-
-            if (doc.Events is not null)
-            {
-                foreach (var ev in doc.Events)
-                {
-                    if (ev is not null && !string.IsNullOrWhiteSpace(ev.Id))
-                    {
-                        _events.Add(ev with { Attendees = ev.Attendees ?? [] });
-                    }
-                }
-            }
-
-            if (doc.Feeds is not null)
-            {
-                foreach (var feed in doc.Feeds)
-                {
-                    if (feed is not null && !string.IsNullOrWhiteSpace(feed.Id) && !string.IsNullOrWhiteSpace(feed.Source))
-                    {
-                        _feeds.Add(feed);
-                    }
-                }
-            }
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
-        {
-            _events.Clear();
-            _feeds.Clear();
+            if (feed is not null && !string.IsNullOrWhiteSpace(feed.Id) && !string.IsNullOrWhiteSpace(feed.Source))
+                _feeds.Add(feed);
         }
     }
 
@@ -721,6 +690,6 @@ public sealed class LocalCalendarStore
             Feeds = [.. _feeds],
         };
 
-        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, CoreJsonOptions.IndentedWithEnums));
+        JsonFile.TryWrite(_filePath, doc, CoreJsonOptions.IndentedWithEnums);
     }
 }

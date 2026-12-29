@@ -202,16 +202,7 @@ public sealed class AppUninstallerScreen(AppCore core, IPaletteHost host) : IPal
             NoticeBannerTone.Info,
             theme));
 
-        var scroller = new ScrollViewer
-        {
-            Focusable = false,
-            Padding = new Thickness(16, 10, 16, 14),
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            Content = stack,
-        };
-        EdgeDissolve.AttachToScrollViewer(scroller, topBand: 32, bottomBand: 28);
-        return scroller;
+        return PreviewUi.WrapScroll(stack);
     }
 
     public void Deactivate() { }

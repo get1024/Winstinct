@@ -428,7 +428,7 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
             info.Children.Add(PreviewUi.MakeInfoRow(L.Where, manifest.DirectoryPath!, theme));
         }
         stack.Children.Add(info);
-        return WrapPreview(stack);
+        return PreviewUi.WrapScroll(stack);
     }
 
     private Control BuildDiagnosticPreview(ExtensionDiagnostic diag, PaletteTheme theme)
@@ -480,7 +480,7 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
             info.Children.Add(PreviewUi.MakeInfoRow("Manifest", diag.ManifestPath!, theme));
         }
         stack.Children.Add(info);
-        return WrapPreview(stack);
+        return PreviewUi.WrapScroll(stack);
     }
 
     private Control BuildCreateSamplePreview(PaletteTheme theme)
@@ -537,7 +537,7 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
         info.Children.Add(PreviewUi.MakeInfoRow(L.T("Target Folder", "目标路径"), Path.Combine(AppPaths.ExtensionsDir, ExtensionsFeature.SampleExtensionId), theme));
         info.Children.Add(PreviewUi.MakeInfoRow(L.T("Files", "生成文件"), "manifest.json, index.ps1", theme));
         stack.Children.Add(info);
-        return WrapPreview(stack);
+        return PreviewUi.WrapScroll(stack);
     }
 
     // MARK: - Actions
@@ -664,20 +664,6 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
         ExtensionPermission.AI => "AI",
         _ => perm.ToString(),
     };
-
-    private static ScrollViewer WrapPreview(Control content)
-    {
-        var scroller = new ScrollViewer
-        {
-            Focusable = false,
-            Padding = new Thickness(16, 10, 16, 14),
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            Content = content,
-        };
-        EdgeDissolve.AttachToScrollViewer(scroller, topBand: 32, bottomBand: 28);
-        return scroller;
-    }
 
     private static Border MakePill(string text, PaletteTheme theme)
     {

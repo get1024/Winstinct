@@ -55,24 +55,11 @@ public static class WindowSwitchOrder
 
         if (eligible.Count == 0) return [];
 
-        var parsed = new LauncherOrder.Query(query ?? string.Empty);
-        if (parsed.IsEmpty)
-        {
-            return eligible.Take(limit).ToList();
-        }
-
         // Map priority so ties in fuzzy match score fall back to non-minimized + most recently active (lowest ZOrder).
-        return LauncherOrder.Ranked(
-            eligible,
-            parsed,
-            sensitivity,
-            limit,
+        return LauncherOrder.SearchCatalog(
+            eligible, query, sensitivity, limit,
             BuildProfile,
-            w => new LauncherOrder.Signals(
-                Alias: null,
-                Usage: LauncherUsage.Unused,
-                Priority: PriorityFor(w),
-                Title: w.Title.Trim()));
+            w => LauncherOrder.Signals.ForCatalog(w.Title.Trim(), PriorityFor(w)));
     }
 
     public static SearchProfile BuildProfile(WindowInfo window)

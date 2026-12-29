@@ -16,6 +16,7 @@ using Winstinct.Features.AI;
 using Winstinct.Launcher;
 using Winstinct.Services;
 using Winstinct.UI;
+using Winstinct.UI.LiquidGlass;
 
 namespace Winstinct.Features.QuickActions;
 
@@ -37,7 +38,7 @@ public sealed class QuickActionDiffWindow : Window
     private readonly Grid _windowRoot;
     private readonly Grid _titleBar;
     private readonly TextBlock _windowTitleText;
-    private readonly SubWindowGlassOverlay _glassOverlay;
+    private readonly LiquidGlassPanel _glassPanel;
     private readonly TextBlock _actionTitleText;
     private readonly TextBlock _modelText;
     private readonly Border _statsPill;
@@ -70,6 +71,9 @@ public sealed class QuickActionDiffWindow : Window
     private int _tokensOut;
 
     public bool IsOpen { get; private set; } = true;
+#if DEBUG
+    internal TextBlock FooterHint => _statusText;
+#endif
 
     public QuickActionDiffWindow(
         AppCore core,
@@ -92,7 +96,6 @@ public sealed class QuickActionDiffWindow : Window
         MinWidth = 480;
         MinHeight = 340;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        SubWindowChrome.ConfigureTranslucentWindow(this, titleBarHeight: 34);
         Topmost = true;
 
         SubWindowChrome.ApplyWindowIcon(this);
@@ -256,19 +259,21 @@ public sealed class QuickActionDiffWindow : Window
         {
             FontSize = 11.5,
             VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.Wrap,
         };
         footerGrid.Children.Add(_statusText);
 
         _closeButton = MakeButton("\uE711", L.T("Close", "关闭"), "modal-cancel", out _);
         _regenerateButton = MakeButton("\uE72C", L.T("Regenerate", "重新生成"), "modal-secondary", out _);
-        _copyButton = MakeButton("\uE8C8", L.T("Copy Result", "复制结果"), "modal-secondary", out _copyLabel);
+        _copyButton = MakeButton("\uE8C8", L.T("Copy", "复制结果"), "modal-secondary", out _copyLabel);
+        ToolTip.SetTip(_copyButton, L.T("Copy Result (Ctrl+C)", "复制结果 (Ctrl+C)"));
         _copyResetTimer.Tick += (_, _) =>
         {
             _copyResetTimer.Stop();
-            _copyLabel.Text = L.T("Copy Result", "复制结果");
+            _copyLabel.Text = L.T("Copy", "复制结果");
         };
-        _replaceButton = MakeButton("\uE77F", L.T("Replace Selection", "替换选区"), "glass-accent", out _, isPrimary: true);
+        _replaceButton = MakeButton("\uE77F", L.T("Replace", "替换选区"), "glass-accent", out _, isPrimary: true);
+        ToolTip.SetTip(_replaceButton, L.T("Replace Selection (Enter)", "替换选区 (Enter)"));
 
         var buttons = new StackPanel
         {
@@ -283,19 +288,10 @@ public sealed class QuickActionDiffWindow : Window
         Grid.SetRow(footerGrid, 5);
         _windowRoot.Children.Add(footerGrid);
 
-        _glassOverlay = new SubWindowGlassOverlay
-        {
-            CornerRadiusValue = 8,
-            IsHitTestVisible = false,
-        };
-        Grid.SetRowSpan(_glassOverlay, 6);
-        _windowRoot.Children.Add(_glassOverlay);
-
-        Content = _windowRoot;
+        _glassPanel = SubWindowChrome.ConfigureTitledGlass(this, _windowRoot);
 
         WireEvents();
         SyncRequestedThemeFromSettings();
-        _theme = SubWindowChrome.ResolveWindowTheme(this);
         ApplyTheme();
 
         if (autoRun && string.IsNullOrWhiteSpace(initialError))
@@ -311,6 +307,12 @@ public sealed class QuickActionDiffWindow : Window
 
     /// <summary>Renders an off-activation verification PNG of the Quick Actions Diff Panel without network calls.</summary>
     public static Task RenderPreviewPngAsync(AppCore core, string path, bool isDark)
+    {
+        var win = CreatePreview(core, isDark);
+        return SubWindowChrome.CapturePreviewPngAsync(win, win._windowRoot, path, settleDelayMs: 300, win._glassPanel);
+    }
+
+    internal static QuickActionDiffWindow CreatePreview(AppCore core, bool isDark)
     {
         ArgumentNullException.ThrowIfNull(core);
 
@@ -329,14 +331,13 @@ public sealed class QuickActionDiffWindow : Window
         win._syncingTheme = true;
         win.RequestedThemeVariant = isDark ? ThemeVariant.Dark : ThemeVariant.Light;
         win._syncingTheme = false;
-        win._theme = isDark ? PaletteTheme.Dark : PaletteTheme.Light;
         win._resultBuilder.Clear();
         win._resultBuilder.Append(sampleImproved);
         win.ApplyTheme();
         win.RenderDiffStage();
         win.UpdateButtonStates();
 
-        return SubWindowChrome.CapturePreviewPngAsync(win, win._windowRoot, path, settleDelayMs: 300);
+        return win;
     }
 
     private void WireEvents()
@@ -353,7 +354,6 @@ public sealed class QuickActionDiffWindow : Window
         ActualThemeVariantChanged += (_, _) =>
         {
             if (_syncingTheme) return;
-            _theme = SubWindowChrome.ResolveWindowTheme(this);
             ApplyTheme();
             RenderDiffStage();
         };
@@ -390,7 +390,6 @@ public sealed class QuickActionDiffWindow : Window
         {
             if (!IsOpen) return;
             SyncRequestedThemeFromSettings();
-            _theme = SubWindowChrome.ResolveWindowTheme(this);
             ApplyTheme();
             RenderDiffStage();
         });
@@ -705,7 +704,9 @@ public sealed class QuickActionDiffWindow : Window
             ? L.T("Streaming response…", "正在流式生成…")
             : !string.IsNullOrWhiteSpace(_errorMessage)
                 ? L.T("Action failed", "操作失败")
-                : L.T("Enter to replace · Ctrl+C copy · Esc close", "Enter 替换 · Ctrl+C 复制 · Esc 关闭");
+                // Keep each shortcut with its action and wrap between pairs in narrow windows.
+                : L.T("Enter\u00A0replace\u2003Ctrl+C\u00A0copy\u2003Esc\u00A0close",
+                      "Enter\u00A0替换\u2003Ctrl+C\u00A0复制\u2003Esc\u00A0关闭");
     }
 
     private void CancelStreamCore()
@@ -732,9 +733,8 @@ public sealed class QuickActionDiffWindow : Window
 
     private void ApplyTheme()
     {
+        _theme = SubWindowChrome.ApplyTitledGlass(this, _windowRoot, _glassPanel, _core.Settings.LiquidGlassIntensity);
         var theme = _theme;
-        _windowRoot.Background = SubWindowChrome.WindowCanvas(theme, _core.Settings.LiquidGlassIntensity);
-        _glassOverlay.IsDark = theme.IsDark;
 
         _windowTitleText.Foreground = theme.TextPrimary;
         _actionTitleText.Foreground = theme.TextPrimary;
@@ -743,7 +743,7 @@ public sealed class QuickActionDiffWindow : Window
         _footerDivider.Fill = theme.Separator;
         _statusText.Foreground = theme.TextTertiary;
 
-        _replaceButton.Background = PaletteTheme.TileBrush(QuickActionsFeature.ResolveTint(_action));
+        _replaceButton.Background = PaletteTheme.ActionBrush(QuickActionsFeature.ResolveTint(_action));
     }
 
     private static Button MakeButton(string glyph, string label, string styleClass, out TextBlock textBlock, bool isPrimary = false)

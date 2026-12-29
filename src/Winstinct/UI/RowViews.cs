@@ -43,6 +43,7 @@ public sealed class RowFactory : IRecyclingDataTemplate
     public required Action<Row> OpenActions { get; init; }
     /// <summary>File screens select on a click and open on a double click; the launcher opens on a click.</summary>
     public bool ClickSelects { get; set; }
+    internal bool TransientIconsVisible { get; set; } = true;
 
     public bool Match(object? data) => data is Row;
 
@@ -275,7 +276,8 @@ public sealed class ItemView : SelectableView
         Margin = new Thickness(PaletteTheme.Spacing.Lg, 0, 0, 0),
     };
     private readonly KeyCaps _slot = new() { Margin = new Thickness(PaletteTheme.Spacing.Lg, 0, 0, 0) };
-    private string? _iconKey;
+    private long _artworkRevision;
+    private string? _transientIcon;
 
     public ItemView(RowFactory factory) : base(factory)
     {
@@ -451,7 +453,8 @@ public sealed class ItemView : SelectableView
 
     private void HideAllArtwork()
     {
-        _iconKey = null;
+        _artworkRevision++;
+        _transientIcon = null;
         _iconPlaceholder.IsVisible = false;
         _image.Source = null;
         _image.IsVisible = false;
@@ -506,7 +509,7 @@ public sealed class ItemView : SelectableView
         var scale = Factory.RasterizationScale();
         var pixels = Math.Clamp((int)Math.Round(MinimalArtworkSize * scale * 2.0, MidpointRounding.AwayFromZero), 48, 96);
         var key = "thumb|" + imagePath.ToLowerInvariant() + "|" + pixels;
-        _iconKey = key;
+        var revision = _artworkRevision;
 
         _thumbStroke.BorderBrush = theme.CardStroke;
         var cached = RowThumbnailCache.GetCached(key);
@@ -528,7 +531,7 @@ public sealed class ItemView : SelectableView
         }
 
         var bitmap = await RowThumbnailCache.LoadAsync(imagePath, pixels, key);
-        if (_iconKey != key || bitmap is null) return;
+        if (revision != _artworkRevision || bitmap is null) return;
 
         _minimalTile.IsVisible = false;
         _tile.IsVisible = false;
@@ -536,21 +539,30 @@ public sealed class ItemView : SelectableView
         _thumbHost.IsVisible = true;
     }
 
-    /// <summary>Paints an IconPlaceholder tile at once; the decode lands only if the row still shows the same item.</summary>
+    internal void RefreshTransientIcon()
+    {
+        if (_transientIcon is { } path) ShowIcon(path, transient: true);
+    }
+
+    /// <summary>Only the current binding may install its image, even after a quick reopen of the same path.</summary>
     private async void ShowIcon(string shellPath, bool transient)
     {
         HideAllArtwork();
+        if (transient)
+        {
+            _transientIcon = shellPath;
+            if (!Factory.TransientIconsVisible) return;
+        }
         _image.IsVisible = true;
         var scale = Factory.RasterizationScale();
         var pixels = Math.Max(16, (int)Math.Round(PaletteTheme.Size.ResultRowIcon * scale, MidpointRounding.AwayFromZero));
-        var key = "icon|" + shellPath + "|" + pixels;
-        _iconKey = key;
+        var revision = _artworkRevision;
         var cached = Factory.Icons.Cached(shellPath, pixels);
         _image.Source = cached;
         if (cached is not null) return;
         _iconPlaceholder.IsVisible = true;
         var image = await Factory.Icons.GetAsync(shellPath, pixels, transient);
-        if (_iconKey == key)
+        if (revision == _artworkRevision)
         {
             _image.Source = image;
             _iconPlaceholder.IsVisible = image is null;

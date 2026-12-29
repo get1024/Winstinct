@@ -1,7 +1,6 @@
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -337,16 +336,7 @@ public sealed class SnippetsScreen : IPaletteScreen
             theme));
         stack.Children.Add(infoSection);
 
-        var scroller = new ScrollViewer
-        {
-            Focusable = false,
-            Padding = new Thickness(16, 10, 16, 14),
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Content = stack,
-        };
-        EdgeDissolve.AttachToScrollViewer(scroller, topBand: 32, bottomBand: 28);
-        return scroller;
+        return PreviewUi.WrapScroll(stack);
     }
 
     public void Deactivate()

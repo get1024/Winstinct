@@ -241,12 +241,6 @@ public static partial class RaycastImporter
 
     private static readonly byte[] Raycfg3Magic = "RAYCFG3\n"u8.ToArray();
 
-    private static readonly JsonDocumentOptions ParseJsonOptions = new()
-    {
-        CommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
-
     /// <summary>Reads and parses a plain JSON or encrypted <c>.rayconfig</c> file from disk.</summary>
     public static RaycastImportResult ImportFromFile(string filePath, string? password = null, DateTimeOffset? now = null)
     {
@@ -311,7 +305,7 @@ public static partial class RaycastImporter
         JsonDocument doc;
         try
         {
-            doc = JsonDocument.Parse(json, ParseJsonOptions);
+            doc = JsonDocument.Parse(json, CoreJsonOptions.LenientDocument);
         }
         catch (JsonException ex)
         {
@@ -479,7 +473,7 @@ public static partial class RaycastImporter
             ? GunzipBounded(headerSlice, MaxHeaderDecompressedBytes)
             : headerSlice.ToArray();
 
-        using var headerDoc = JsonDocument.Parse(headerJsonBytes, ParseJsonOptions);
+        using var headerDoc = JsonDocument.Parse(headerJsonBytes, CoreJsonOptions.LenientDocument);
         var headerRoot = headerDoc.RootElement;
         if (headerRoot.ValueKind != JsonValueKind.Object)
         {
@@ -514,7 +508,7 @@ public static partial class RaycastImporter
     private static bool TryDecryptJsonEnvelope(string json, string? password, out string decryptedJson)
     {
         decryptedJson = string.Empty;
-        using var doc = JsonDocument.Parse(json, ParseJsonOptions);
+        using var doc = JsonDocument.Parse(json, CoreJsonOptions.LenientDocument);
         var root = doc.RootElement;
         if (root.ValueKind != JsonValueKind.Object) return false;
 

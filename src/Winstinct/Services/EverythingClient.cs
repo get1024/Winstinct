@@ -12,7 +12,7 @@ public sealed record EverythingAnswer(EverythingStatus Status, IReadOnlyList<Fil
 /// <summary>
 /// File search through voidtools Everything's IPC, via its MIT-licensed SDK DLL. Everything keeps the
 /// NTFS index current in real time from the USN journal.
-/// The SDK keeps global state, so every call is serialized on one worker thread.
+/// The SDK keeps process-wide state. Queries and run-count updates share one gate across all clients.
 /// </summary>
 public sealed class EverythingClient
 {
@@ -20,33 +20,29 @@ public sealed class EverythingClient
     private const uint SortNameAscending = 1, SortDateModifiedDescending = 14;
     private const uint ErrorIpc = 2;
 
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private static readonly SemaphoreSlim Gate = new(1, 1);
 
     public Task<EverythingAnswer> SearchAsync(string search, int max, bool newestFirst, CancellationToken token) =>
-        Task.Run(async () =>
-        {
-            await _gate.WaitAsync(token).ConfigureAwait(false);
-            try
-            {
-                token.ThrowIfCancellationRequested();
-                return Query(search, max, newestFirst);
-            }
-            finally
-            {
-                _gate.Release();
-            }
-        }, token);
+        RunSerializedAsync(() => Query(search, max, newestFirst, token), token);
 
     /// <summary>Tells Everything a file was opened, so its own Run Count sort learns too.</summary>
-    public void RecordRun(string path) => _ = Task.Run(async () =>
+    public void RecordRun(string path) => _ = RunSerializedAsync(() =>
     {
-        await _gate.WaitAsync().ConfigureAwait(false);
-        try { Native.Everything_IncRunCountFromFileNameW(path); }
-        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { }
-        finally { _gate.Release(); }
-    });
+        try { return Native.Everything_IncRunCountFromFileNameW(path); }
+        catch (Exception e) when (IsSdkUnavailable(e)) { return 0u; }
+    }, CancellationToken.None);
 
-    private static EverythingAnswer Query(string search, int max, bool newestFirst)
+    private static async Task<T> RunSerializedAsync<T>(Func<T> action, CancellationToken token)
+    {
+        await Gate.WaitAsync(token).ConfigureAwait(false);
+        try { return await Task.Run(action, token).ConfigureAwait(false); }
+        finally { Gate.Release(); }
+    }
+
+    private static bool IsSdkUnavailable(Exception e) =>
+        e is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException;
+
+    private static EverythingAnswer Query(string search, int max, bool newestFirst, CancellationToken token)
     {
         try
         {
@@ -67,8 +63,17 @@ public sealed class EverythingClient
             var buffer = new StringBuilder(1024);
             for (uint i = 0; i < count; i++)
             {
+                token.ThrowIfCancellationRequested();
                 buffer.Clear();
-                Native.Everything_GetResultFullPathNameW(i, buffer, (uint)buffer.Capacity);
+                var written = Native.Everything_GetResultFullPathNameW(i, buffer, (uint)buffer.Capacity);
+                // Never pass a truncated path to a file action.
+                while (written >= buffer.Capacity - 1 && buffer.Capacity < 32768)
+                {
+                    buffer.Clear();
+                    buffer.EnsureCapacity(Math.Min(buffer.Capacity * 2, 32768));
+                    written = Native.Everything_GetResultFullPathNameW(i, buffer, (uint)buffer.Capacity);
+                }
+                if (written >= buffer.Capacity - 1) continue;
                 var path = buffer.ToString();
                 if (path.Length == 0) continue;
                 long? size = Native.Everything_GetResultSize(i, out var bytes) && bytes >= 0 ? bytes : null;
@@ -78,7 +83,7 @@ public sealed class EverythingClient
             }
             return new EverythingAnswer(EverythingStatus.Ready, results);
         }
-        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+        catch (Exception e) when (IsSdkUnavailable(e))
         {
             return new EverythingAnswer(EverythingStatus.Failed, []);
         }
@@ -123,6 +128,6 @@ public sealed class EverythingClient
         [DllImport(Dll)] public static extern bool Everything_GetResultSize(uint index, out long size);
         [DllImport(Dll)] public static extern bool Everything_GetResultDateModified(uint index, out long fileTime);
         [DllImport(Dll)] public static extern void Everything_Reset();
-        [DllImport(Dll, CharSet = CharSet.Unicode)] public static extern bool Everything_IncRunCountFromFileNameW(string path);
+        [DllImport(Dll, CharSet = CharSet.Unicode)] public static extern uint Everything_IncRunCountFromFileNameW(string path);
     }
 }

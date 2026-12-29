@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Winstinct.Core.Launcher;
 using Winstinct.Core.Search;
 
 namespace Winstinct.Core.Calculator;
@@ -250,24 +249,12 @@ public sealed class CalculatorHistoryStore
         return ordered;
     }
 
-    private static List<CalculatorHistoryEntry> LoadFromDisk(string? path)
-    {
-        if (path is null || !File.Exists(path)) return [];
-        try
-        {
-            var json = File.ReadAllText(path);
-            return JsonSerializer.Deserialize<List<CalculatorHistoryEntry>>(json, JsonOptions) ?? [];
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
-        {
-            return [];
-        }
-    }
+    private static List<CalculatorHistoryEntry> LoadFromDisk(string? path) =>
+        JsonFile.ReadOrDefault<List<CalculatorHistoryEntry>>(path, JsonOptions) ?? [];
 
     private void Persist()
     {
         if (_filePath is null) return;
-        var json = JsonSerializer.Serialize(_entries, JsonOptions);
-        AtomicFile.WriteAllText(_filePath, json);
+        JsonFile.TryWrite(_filePath, _entries, JsonOptions);
     }
 }

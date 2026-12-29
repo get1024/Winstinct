@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Winstinct.Palette;
@@ -32,6 +33,20 @@ public enum NoticeBannerTone
 /// </summary>
 internal static class PreviewUi
 {
+    public static ScrollViewer WrapScroll(Control content, Thickness? padding = null)
+    {
+        var scroller = new ScrollViewer
+        {
+            Focusable = false,
+            Padding = padding ?? new Thickness(16, 10, 16, 14),
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = content,
+        };
+        EdgeDissolve.AttachToScrollViewer(scroller, topBand: 32, bottomBand: 28);
+        return scroller;
+    }
+
     public static Control BuildEmptyPreview(string message, PaletteTheme theme) =>
         new Border
         {

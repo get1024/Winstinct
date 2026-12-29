@@ -90,7 +90,7 @@ public sealed class NoteStore
             Directory.CreateDirectory(DirectoryPath);
             var (id, targetPath) = AllocateUniqueNoteUnsafe(now);
 
-            AtomicFile.WriteAllText(targetPath, content);
+            FileSystemSafety.TryWriteTextAtomically(targetPath, content);
             TryApplyTimestamps(targetPath, now, setCreationTime: true);
 
             return BuildEntry(id, content, now, now, targetPath);
@@ -128,7 +128,7 @@ public sealed class NoteStore
                 ? entry.CreatedAt
                 : (existed ? ReadCreationTimeUtc(targetPath, now) : now);
 
-            AtomicFile.WriteAllText(targetPath, content);
+            FileSystemSafety.TryWriteTextAtomically(targetPath, content);
             TryApplyTimestamps(targetPath, now, setCreationTime: !existed, createdAtOverride: createdAt);
 
             return BuildEntry(id, content, createdAt, now, targetPath);

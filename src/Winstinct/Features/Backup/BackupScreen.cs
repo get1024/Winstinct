@@ -78,19 +78,8 @@ internal static class BackupUiHelpers
     public static Border MakeInputFrame(TextBox box) =>
         PreviewUi.CreateFormField(box);
 
-    public static ScrollViewer WrapScrollRoot(Control content)
-    {
-        var scroller = new ScrollViewer
-        {
-            Focusable = false,
-            Padding = new Thickness(22, 8, 22, 16),
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            Content = content,
-        };
-        EdgeDissolve.AttachToScrollViewer(scroller, topBand: 32, bottomBand: 28);
-        return scroller;
-    }
+    public static ScrollViewer WrapScrollRoot(Control content) =>
+        PreviewUi.WrapScroll(content, new Thickness(22, 8, 22, 16));
 
     public static void PopulateCategoryGrid(
         Grid grid,

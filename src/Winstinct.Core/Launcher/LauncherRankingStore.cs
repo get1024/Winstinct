@@ -1,10 +1,16 @@
-using System.Text.Json;
 using Winstinct.Core.Search;
 
 namespace Winstinct.Core.Launcher;
 
 /// <summary>One entry's usage: a decaying score, and the terms it was last opened by.</summary>
-public sealed record LauncherVisit(DateTimeOffset Anchor, DateTimeOffset OpenedAt, IReadOnlyList<string> SearchTerms);
+public sealed record LauncherVisit(DateTimeOffset Anchor, DateTimeOffset OpenedAt, IReadOnlyList<string> SearchTerms)
+{
+    // Earlier files can omit the collection or contain null array elements.
+    internal LauncherVisit NormalizeTerms() =>
+        SearchTerms is not null && !SearchTerms.Any(string.IsNullOrWhiteSpace)
+            ? this
+            : this with { SearchTerms = SearchTerms?.Where(t => !string.IsNullOrWhiteSpace(t)).ToArray() ?? [] };
+}
 
 /// <summary>Learns what the user opens, and by which query, as bounded on-device frecency data.</summary>
 /// <remarks>
@@ -115,20 +121,11 @@ public sealed class LauncherRankingStore
 
     /// <summary>A passed anchor scores 1 with its terms gated off, which is exactly an entry never opened.</summary>
     private static Dictionary<string, LauncherVisit> Live(Dictionary<string, LauncherVisit> table, DateTimeOffset now) =>
-        table.Where(kv => kv.Key.Length > 0 && kv.Value.Anchor > now).ToDictionary(kv => kv.Key, kv => kv.Value);
+        table.Where(kv => kv.Key.Length > 0 && kv.Value?.Anchor > now)
+            .ToDictionary(kv => kv.Key, kv => kv.Value.NormalizeTerms());
 
-    private static Dictionary<string, LauncherVisit> Stored(string? path)
-    {
-        if (path is null || !File.Exists(path)) return [];
-        try
-        {
-            return JsonSerializer.Deserialize<Dictionary<string, LauncherVisit>>(File.ReadAllText(path)) ?? [];
-        }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
-        {
-            return [];
-        }
-    }
+    private static Dictionary<string, LauncherVisit> Stored(string? path) =>
+        JsonFile.ReadOrDefault<Dictionary<string, LauncherVisit>>(path) ?? [];
 
     private void DidMutate()
     {
@@ -143,28 +140,8 @@ public sealed class LauncherRankingStore
             _writeTask = Task.Run(async () =>
             {
                 await previous.ConfigureAwait(false);
-                AtomicFile.WriteAllText(path, JsonSerializer.Serialize(snapshot));
+                JsonFile.TryWrite(path, snapshot);
             });
-        }
-    }
-}
-
-/// <summary>Writes beside the final name and renames into place, so a crash never leaves half a file.</summary>
-public static class AtomicFile
-{
-    public static void WriteAllText(string path, string contents)
-    {
-        try
-        {
-            var directory = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-            var temp = path + ".tmp";
-            File.WriteAllText(temp, contents);
-            File.Move(temp, path, overwrite: true);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            // Learned ranking is best effort; the next visit writes again.
         }
     }
 }

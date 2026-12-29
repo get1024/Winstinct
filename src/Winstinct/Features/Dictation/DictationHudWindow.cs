@@ -44,7 +44,7 @@ public sealed partial class DictationHudWindow : Window
     private readonly double[] _displayBands = new double[AudioSpectrumAnalyzer.BandCount];
     private DateTime _lastAudioUtc = DateTime.MinValue;
 
-    private readonly BehindWindowCapture _capture = new();
+    private LiveGlassBackdrop? _liveGlass;
     private readonly DispatcherTimer _animTimer;
     private readonly Border _outerRoot;
     private readonly LiquidGlassPanel _glassPanel;
@@ -169,7 +169,6 @@ public sealed partial class DictationHudWindow : Window
 
         _outerRoot = SubWindowChrome.CreateFloatingBackdropHost(
             contentGrid,
-            _capture,
             CapsuleWidth,
             CapsuleHeight,
             out _glassPanel,
@@ -192,12 +191,10 @@ public sealed partial class DictationHudWindow : Window
             HideHud();
         };
 
-        Closed += (_, _) => _capture.Dispose();
-
         ApplyChromeTheme(PaletteTheme.Dark);
     }
 
-    /// <summary>Adjusts SkSL Snell refraction &amp; dispersion strength to match <see cref="LiquidGlassIntensity"/>.</summary>
+    /// <summary>Adjusts rim intensity to match <see cref="LiquidGlassIntensity"/>.</summary>
     public void SetGlassIntensity(LiquidGlassIntensity intensity)
     {
         _glassPanel.RefractionScale = intensity switch
@@ -235,9 +232,10 @@ public sealed partial class DictationHudWindow : Window
         Position = new PixelPoint(winX, winY);
 
         var firstShow = !_isShown;
+        _liveGlass ??= new LiveGlassBackdrop(this, _glassPanel, ShadowGutter);
+        _liveGlass.UpdateClip(scale);
         if (firstShow)
         {
-            CaptureBehindWindow(winX, winY, scale, theme.IsDark);
             ShowActivated = false;
             Show();
         }
@@ -321,7 +319,6 @@ public sealed partial class DictationHudWindow : Window
         _animTimer.Stop();
         _isShown = false;
         Hide();
-        _capture.Clear();
     }
 
     /// <summary>Permanently shuts down and closes the HUD window.</summary>
@@ -354,7 +351,9 @@ public sealed partial class DictationHudWindow : Window
 
         var (winX, winY, _, _, initialScale) = ResolveCursorMonitorFrame();
         win.Position = new PixelPoint(winX, winY);
-        win._capture.SetProceduralBackdrop(
+        using var capture = new BehindWindowCapture();
+        win._glassPanel.AttachCapture(capture);
+        capture.SetProceduralBackdrop(
             Math.Max(1, (int)Math.Round(CapsuleWidth * initialScale)),
             Math.Max(1, (int)Math.Round(CapsuleHeight * initialScale)),
             isDark,
@@ -368,7 +367,7 @@ public sealed partial class DictationHudWindow : Window
             var scale = win.RenderScaling > 0 ? win.RenderScaling : initialScale;
             var capPxW = Math.Max(1, (int)Math.Round(CapsuleWidth * scale));
             var capPxH = Math.Max(1, (int)Math.Round(CapsuleHeight * scale));
-            win._capture.SetProceduralBackdrop(capPxW, capPxH, isDark, scale);
+            capture.SetProceduralBackdrop(capPxW, capPxH, isDark, scale);
             win._glassPanel.InvalidateVisual();
 
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
@@ -397,7 +396,7 @@ public sealed partial class DictationHudWindow : Window
 
             using var outSurface = SKSurface.Create(new SKImageInfo(outW, outH, SKColorType.Bgra8888, SKAlphaType.Premul));
             var canvas = outSurface.Canvas;
-            DrawPreviewStudioBackdrop(canvas, outW, outH, isDark, scale);
+            BehindWindowCapture.DrawStudioBackdrop(canvas, outW, outH, isDark, scale);
 
             // Soft ambient + contact drop shadows matching the exact 24px G² squircle capsule silhouette.
             using (var squircle = LiquidGlassPanel.BuildSquirclePath(capPxW, capPxH, (float)(CapsuleRadius * scale)))
@@ -440,71 +439,6 @@ public sealed partial class DictationHudWindow : Window
         {
             win.Close();
         }
-    }
-
-    private void CaptureBehindWindow(int winX, int winY, double scale, bool isDark)
-    {
-        var gutterPx = (int)Math.Round(ShadowGutter * scale);
-        var capW = Math.Max(1, (int)Math.Round(CapsuleWidth * scale));
-        var capH = Math.Max(1, (int)Math.Round(CapsuleHeight * scale));
-        if (!_capture.CaptureScreenRect(winX + gutterPx, winY + gutterPx, capW, capH, scale))
-        {
-            _capture.SetProceduralBackdrop(capW, capH, isDark, scale);
-        }
-    }
-
-    private static void DrawPreviewStudioBackdrop(SKCanvas canvas, int width, int height, bool isDark, double scale)
-    {
-        canvas.Clear(isDark ? new SKColor(10, 13, 21) : new SKColor(214, 226, 244));
-        using var bgShader = SKShader.CreateLinearGradient(
-            new SKPoint(0, 0),
-            new SKPoint(width, height),
-            isDark
-                ? [new SKColor(18, 26, 46), new SKColor(12, 16, 28), new SKColor(8, 12, 22)]
-                : [new SKColor(224, 236, 252), new SKColor(206, 222, 246), new SKColor(232, 238, 250)],
-            [0f, 0.55f, 1f],
-            SKShaderTileMode.Clamp);
-        using var bgPaint = new SKPaint { Shader = bgShader };
-        canvas.DrawRect(0, 0, width, height, bgPaint);
-
-        using var waveBlur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, (float)(42 * scale));
-        using var waveShader = SKShader.CreateLinearGradient(
-            new SKPoint(0, height * 0.1f),
-            new SKPoint(width, height * 0.85f),
-            isDark
-                ? [new SKColor(112, 178, 255, 195), new SKColor(72, 134, 255, 165), new SKColor(156, 120, 255, 130)]
-                : [new SKColor(124, 178, 255, 110), new SKColor(175, 152, 255, 95), new SKColor(120, 204, 248, 100)],
-            [0f, 0.55f, 1f],
-            SKShaderTileMode.Clamp);
-        using var wavePaint = new SKPaint
-        {
-            IsAntialias = true,
-            BlendMode = isDark ? SKBlendMode.Screen : SKBlendMode.SrcOver,
-            MaskFilter = waveBlur,
-            Shader = waveShader,
-            Style = SKPaintStyle.Stroke,
-            StrokeWidth = (float)(64 * scale),
-            StrokeCap = SKStrokeCap.Round,
-        };
-        using var path = new SKPath();
-        path.MoveTo(-width * 0.08f, height * 0.16f);
-        path.CubicTo(width * 0.30f, height * 0.44f, width * 0.58f, height * 0.78f, width * 1.08f, height * 0.54f);
-        canvas.DrawPath(path, wavePaint);
-
-        using var wave2Blur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, (float)(32 * scale));
-        using var wave2 = new SKPaint
-        {
-            IsAntialias = true,
-            BlendMode = isDark ? SKBlendMode.Screen : SKBlendMode.SrcOver,
-            MaskFilter = wave2Blur,
-            Color = isDark ? new SKColor(82, 156, 255, 140) : new SKColor(100, 166, 255, 85),
-            Style = SKPaintStyle.Stroke,
-            StrokeWidth = (float)(40 * scale),
-        };
-        using var path2 = new SKPath();
-        path2.MoveTo(-width * 0.05f, height * 0.86f);
-        path2.CubicTo(width * 0.34f, height * 0.74f, width * 0.70f, height * 0.68f, width * 1.06f, height * 0.76f);
-        canvas.DrawPath(path2, wave2);
     }
 
     private void ApplyPreviewState(PaletteTheme theme)

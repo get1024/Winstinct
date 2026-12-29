@@ -47,9 +47,8 @@ public sealed class BackdropSnapshot
 }
 
 /// <summary>
-/// Captures the exact physical desktop pixels behind the palette anchor rect immediately before
-/// the window shows, and prepares paired blurred + rim-clarity <see cref="BackdropSnapshot"/>s
-/// for <see cref="LiquidGlassShaders.Backdrop"/>. Zero yellow WGC borders, zero capture exclusion.
+/// Prepares paired blur and rim textures for offline previews and optical verification.
+/// Interactive windows use <see cref="LiveGlassBackdrop"/> instead of capturing the screen.
 /// </summary>
 public sealed class BehindWindowCapture : IDisposable
 {
@@ -66,7 +65,7 @@ public sealed class BehindWindowCapture : IDisposable
     }
 
     /// <summary>
-    /// Captures a screen rectangle via GDI BitBlt (typically ~1–2 ms for a 750×475 palette)
+    /// Captures a screen rectangle via GDI BitBlt
     /// and pre-blurs it into paired Liquid Glass optical layers.
     /// </summary>
     public bool CaptureScreenRect(int x, int y, int width, int height, double scale)
@@ -90,8 +89,13 @@ public sealed class BehindWindowCapture : IDisposable
         width = Math.Max(64, width);
         height = Math.Max(64, height);
         using var surface = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
-        var canvas = surface.Canvas;
+        DrawStudioBackdrop(surface.Canvas, width, height, isDark, scale);
+        using var snapshot = surface.Snapshot();
+        SetFromSourceImage(snapshot, scale);
+    }
 
+    internal static void DrawStudioBackdrop(SKCanvas canvas, int width, int height, bool isDark, double scale)
+    {
         // Deep studio base + luminous diagonal light waves so glass refraction & dispersion read unmistakably.
         canvas.Clear(isDark ? new SKColor(10, 13, 21) : new SKColor(214, 226, 244));
 
@@ -144,9 +148,6 @@ public sealed class BehindWindowCapture : IDisposable
         path2.MoveTo(-width * 0.05f, height * 0.86f);
         path2.CubicTo(width * 0.34f, height * 0.74f, width * 0.70f, height * 0.68f, width * 1.06f, height * 0.76f);
         canvas.DrawPath(path2, wave2);
-
-        using var snapshot = surface.Snapshot();
-        SetFromSourceImage(snapshot, scale);
     }
 
     internal void SetFromSourceImage(SKImage source, double scale)
@@ -163,7 +164,13 @@ public sealed class BehindWindowCapture : IDisposable
 
         var safeScale = scale > 0 ? scale : 1.0;
         var nextBlur = RenderFiltered(source, halfW, halfH, blurSigma);
-        var nextRim = RenderFiltered(source, w, h, rimSigma);
+        SKImage nextRim;
+        try { nextRim = RenderFiltered(source, w, h, rimSigma); }
+        catch
+        {
+            nextBlur.Dispose();
+            throw;
+        }
         SwapSnapshot(new BackdropSnapshot(nextBlur, nextRim, w / safeScale, h / safeScale));
     }
 
@@ -197,8 +204,9 @@ public sealed class BehindWindowCapture : IDisposable
         return surface.Snapshot();
     }
 
-    private static SKImage? GrabDesktopImage(int x, int y, int width, int height)
+    internal static SKImage? GrabDesktopImage(int x, int y, int width, int height)
     {
+        if (width <= 0 || height <= 0) return null;
         var screenDc = Win32.GetDC(IntPtr.Zero);
         if (screenDc == IntPtr.Zero) return null;
         var memDc = Win32.CreateCompatibleDC(screenDc);
@@ -206,8 +214,11 @@ public sealed class BehindWindowCapture : IDisposable
         var old = bmp != IntPtr.Zero ? Win32.SelectObject(memDc, bmp) : IntPtr.Zero;
         try
         {
-            if (bmp == IntPtr.Zero || !Win32.BitBlt(memDc, 0, 0, width, height, screenDc, x, y, Win32.SRCCOPY)) return null;
+            if (old == IntPtr.Zero || !Win32.BitBlt(memDc, 0, 0, width, height, screenDc, x, y, Win32.SRCCOPY)) return null;
 
+            // GetDIBits requires a bitmap that is no longer selected into the DC.
+            if (Win32.SelectObject(memDc, old) == IntPtr.Zero) return null;
+            old = IntPtr.Zero;
             var header = new Win32.BITMAPINFOHEADER
             {
                 biSize = Marshal.SizeOf<Win32.BITMAPINFOHEADER>(),
@@ -216,8 +227,8 @@ public sealed class BehindWindowCapture : IDisposable
                 biPlanes = 1,
                 biBitCount = 32,
             };
-            var pixels = new byte[width * height * 4];
-            if (Win32.GetDIBits(memDc, bmp, 0, (uint)height, pixels, ref header, 0) == 0) return null;
+            var pixels = new byte[checked(width * height * 4)];
+            if (Win32.GetDIBits(memDc, bmp, 0, (uint)height, pixels, ref header, 0) != height) return null;
 
             // GDI BitBlt leaves desktop alpha bytes undefined/zero; desktop backdrop is always opaque.
             for (var i = 3; i < pixels.Length; i += 4) pixels[i] = 255;

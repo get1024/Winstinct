@@ -32,11 +32,10 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
     private readonly TextBlock _subtitleBlock;
     private readonly TextBlock _previewLabel;
     private readonly SelectableTextBlock _previewText;
-    private readonly ContentControl _errorHost = new() { IsVisible = false };
+    private readonly FormErrorBanner _error;
     private readonly Button _cancelButton;
     private readonly Button _submitButton;
 
-    private string? _errorMessage;
     private PaletteTheme _theme;
 
     public string Placeholder => string.Empty;
@@ -90,7 +89,8 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
         header.Children.Add(_subtitleBlock);
         root.Children.Add(header);
 
-        root.Children.Add(_errorHost);
+        _error = new FormErrorBanner(_theme);
+        root.Children.Add(_error.View);
 
         var fieldsPanel = new StackPanel { Spacing = 10 };
         for (var i = 0; i < arguments.Count; i++)
@@ -117,7 +117,7 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
                 text: arg.DefaultValue);
             box.TextChanged += (_, _) =>
             {
-                ClearError();
+                _error.Clear();
                 UpdatePreview();
             };
             box.KeyDown += (_, e) =>
@@ -189,7 +189,7 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
             HorizontalAlignment = HorizontalAlignment.Right,
         };
 
-        _cancelButton = PreviewUi.CreateModalButton(L.Cancel, ModalButtonRole.Cancel, Cancel);
+        _cancelButton = PreviewUi.CreateModalButton(L.Cancel, ModalButtonRole.Cancel, _host.PopOrDismiss);
         _submitButton = PreviewUi.CreateModalButton(_paste ? L.Paste : L.Copy, ModalButtonRole.Primary, () => Submit(_paste));
         footer.Children.Add(_cancelButton);
         footer.Children.Add(_submitButton);
@@ -236,7 +236,7 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
         {
             Shortcut = new Chord(VirtualKey.C, Control: true, Shift: true),
         },
-        new PaletteMenuItem(L.Cancel, "\uE711", Cancel)
+        new PaletteMenuItem(L.Cancel, "\uE711", _host.PopOrDismiss)
         {
             StartsSection = true,
         },
@@ -298,7 +298,7 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
         {
             if (!arg.IsOptional && string.IsNullOrWhiteSpace(input.Text))
             {
-                ShowError(L.T($"Please enter a value for “{arg.Name}”.", $"请填写“{arg.Name}”。"));
+                _error.Show(L.T($"Please enter a value for “{arg.Name}”.", $"请填写“{arg.Name}”。"));
                 input.Focus();
                 return;
             }
@@ -312,31 +312,6 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
         SnippetTemplateHelper.ExecuteExpanded(_core, _host, expanded, paste);
     }
 
-    private void ShowError(string message)
-    {
-        _errorMessage = message;
-        _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", message, NoticeBannerTone.Danger, _theme);
-        _errorHost.IsVisible = true;
-    }
-
-    private void ClearError()
-    {
-        if (_errorHost.IsVisible)
-        {
-            _errorHost.IsVisible = false;
-            _errorHost.Content = null;
-            _errorMessage = null;
-        }
-    }
-
-    private void Cancel()
-    {
-        if (!_host.PopScreen())
-        {
-            _host.Dismiss();
-        }
-    }
-
     private void ApplyTheme(PaletteTheme theme)
     {
         _theme = theme;
@@ -345,10 +320,7 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
         _previewLabel.Foreground = theme.TextSecondary;
         _previewText.Foreground = theme.TextPrimary;
 
-        if (_errorHost.IsVisible && !string.IsNullOrEmpty(_errorMessage))
-        {
-            _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", _errorMessage, NoticeBannerTone.Danger, theme);
-        }
+        _error.ApplyTheme(theme);
 
         foreach (var (_, _, label, chips) in _fields)
         {

@@ -108,6 +108,10 @@ internal static partial class Win32
     [LibraryImport("user32.dll", EntryPoint = "LoadIconW")]
     public static partial IntPtr LoadIcon(IntPtr hinst, IntPtr name);
 
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool DestroyIcon(IntPtr icon);
+
     [LibraryImport("user32.dll", EntryPoint = "RegisterWindowMessageW", StringMarshalling = StringMarshalling.Utf16)]
     public static partial uint RegisterWindowMessage(string name);
 
@@ -124,6 +128,9 @@ internal static partial class Win32
     public static partial int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
     [LibraryImport("dwmapi.dll")]
+    public static partial int DwmFlush();
+
+    [LibraryImport("dwmapi.dll")]
     public static partial int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out RECT rect, int size);
 
     [LibraryImport("user32.dll")]
@@ -133,6 +140,7 @@ internal static partial class Win32
     public const int DWMWA_NCRENDERING_POLICY = 2;
     public const int DWMNCRP_DISABLED = 1;
     public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+    public const int DWMWA_CLOAK = 13;
     public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     public const int DWMWA_BORDER_COLOR = 34;
     public const int DWMWA_COLOR_NONE = unchecked((int)0xFFFFFFFE);
@@ -207,9 +215,6 @@ internal static partial class Win32
     [DllImport("shell32.dll")]
     public static extern int SHOpenFolderAndSelectItems(IntPtr folder, uint count, IntPtr[]? items, uint flags);
 
-    [DllImport("ole32.dll")]
-    public static extern void CoTaskMemFree(IntPtr pointer);
-
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     public struct NOTIFYICONDATA
     {
@@ -236,7 +241,7 @@ internal static partial class Win32
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     public static extern bool Shell_NotifyIcon(uint message, ref NOTIFYICONDATA data);
 
-    // GDI, for shell icon bitmaps and pre-show behind-window desktop capture.
+    // GDI, for shell icon bitmaps and desktop verification.
 
     [StructLayout(LayoutKind.Sequential)]
     public struct BITMAP
@@ -418,7 +423,7 @@ internal static partial class Win32
     private static extern bool SetInformationJobObject(
         IntPtr hJob,
         uint jobObjectInfoClass,
-        IntPtr lpJobObjectInfo,
+        ref JOBOBJECT_EXTENDED_LIMIT_INFORMATION lpJobObjectInfo,
         uint cbJobObjectInfoLength);
 
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -439,11 +444,9 @@ internal static partial class Win32
         };
 
         var size = (uint)Marshal.SizeOf<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>();
-        var ptr = Marshal.AllocHGlobal((int)size);
         try
         {
-            Marshal.StructureToPtr(info, ptr, fDeleteOld: false);
-            if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, ptr, size)
+            if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, ref info, size)
                 || !AssignProcessToJobObject(job, process.Handle))
             {
                 CloseHandle(job);
@@ -455,10 +458,6 @@ internal static partial class Win32
         {
             CloseHandle(job);
             return IntPtr.Zero;
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(ptr);
         }
     }
 

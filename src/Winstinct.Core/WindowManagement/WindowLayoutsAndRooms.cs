@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Winstinct.Core.Launcher;
 
 namespace Winstinct.Core.WindowManagement;
 
@@ -546,7 +545,7 @@ public sealed class WindowLayoutStore
         Revision++;
         if (!string.IsNullOrWhiteSpace(_filePath))
         {
-            AtomicFile.WriteAllText(_filePath, ExportJson());
+            FileSystemSafety.TryWriteTextAtomically(_filePath, ExportJson());
         }
     }
 }
@@ -761,6 +760,6 @@ public sealed class RoomParkingLedger
     {
         if (string.IsNullOrWhiteSpace(_filePath)) return;
         var json = JsonSerializer.Serialize(new LedgerDocument(1, OrderedLocked()), CoreJsonOptions.IndentedIgnoreNull);
-        AtomicFile.WriteAllText(_filePath, json);
+        FileSystemSafety.TryWriteTextAtomically(_filePath, json);
     }
 }

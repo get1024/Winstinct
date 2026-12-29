@@ -1,6 +1,3 @@
-using System.Text.Json;
-using Winstinct.Core.Launcher;
-
 namespace Winstinct.Core.CloudSync;
 
 /// <summary>
@@ -289,52 +286,48 @@ public sealed class SyncStateStore
         }
     }
 
+    // Migration must be able to inspect either file without generating or saving a new identity.
+    internal static bool HasSyncHistory(string path)
+    {
+        var doc = JsonFile.ReadRequired<PersistedDocument>(path, CoreJsonOptions.IndentedWithCamelEnums);
+        if (doc.KnownDevices is null || doc.SyncedKeys is null)
+            throw new System.Text.Json.JsonException("Unexpected null collection in sync state.");
+        return doc.LastSyncUtc.HasValue || doc.KnownDevices.Count != 0 || doc.SyncedKeys.Count != 0;
+    }
+
     public SyncStateStore(string? filePath = null, string? initialDeviceId = null)
     {
         _filePath = filePath;
         _deviceId = string.Empty;
 
-        if (!string.IsNullOrWhiteSpace(filePath) && File.Exists(filePath))
+        var doc = JsonFile.ReadOrDefault<PersistedDocument>(filePath, CoreJsonOptions.IndentedWithCamelEnums);
+        if (doc is not null)
         {
-            try
+            if (!string.IsNullOrWhiteSpace(doc.DeviceId))
             {
-                var doc = JsonSerializer.Deserialize<PersistedDocument>(File.ReadAllText(filePath), CoreJsonOptions.IndentedWithCamelEnums);
-                if (doc is not null)
+                _deviceId = doc.DeviceId.Trim();
+            }
+
+            _lastSyncUtc = doc.LastSyncUtc?.ToUniversalTime();
+
+            if (doc.KnownDevices is not null)
+            {
+                foreach (var device in doc.KnownDevices)
                 {
-                    if (!string.IsNullOrWhiteSpace(doc.DeviceId))
-                    {
-                        _deviceId = doc.DeviceId.Trim();
-                    }
-
-                    _lastSyncUtc = doc.LastSyncUtc?.ToUniversalTime();
-
-                    if (doc.KnownDevices is not null)
-                    {
-                        foreach (var device in doc.KnownDevices)
-                        {
-                            if (device is null || string.IsNullOrWhiteSpace(device.DeviceId)) continue;
-                            var normalized = NormalizeDevice(device);
-                            _devices[normalized.DeviceId] = normalized;
-                        }
-                    }
-
-                    if (doc.SyncedKeys is not null)
-                    {
-                        foreach (var entry in doc.SyncedKeys)
-                        {
-                            if (entry is null || string.IsNullOrWhiteSpace(entry.Key) || entry.Category == SyncCategory.None) continue;
-                            var normalized = NormalizeKeyState(entry);
-                            _keyStates[new StoreKey(normalized.Category, normalized.Key)] = normalized;
-                        }
-                    }
+                    if (device is null || string.IsNullOrWhiteSpace(device.DeviceId)) continue;
+                    var normalized = NormalizeDevice(device);
+                    _devices[normalized.DeviceId] = normalized;
                 }
             }
-            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+
+            if (doc.SyncedKeys is not null)
             {
-                _deviceId = string.Empty;
-                _lastSyncUtc = null;
-                _devices.Clear();
-                _keyStates.Clear();
+                foreach (var entry in doc.SyncedKeys)
+                {
+                    if (entry is null || string.IsNullOrWhiteSpace(entry.Key) || entry.Category == SyncCategory.None) continue;
+                    var normalized = NormalizeKeyState(entry);
+                    _keyStates[new StoreKey(normalized.Category, normalized.Key)] = normalized;
+                }
             }
         }
 
@@ -344,8 +337,8 @@ public sealed class SyncStateStore
                 ? initialDeviceId.Trim()
                 : Guid.NewGuid().ToString("N");
 
-            // Persist newly generated DeviceId immediately so restarts reuse the exact same identity.
-            if (!string.IsNullOrWhiteSpace(_filePath))
+            // A read failure must not replace the original file with a temporary identity.
+            if (!string.IsNullOrWhiteSpace(_filePath) && (doc is not null || !File.Exists(_filePath)))
             {
                 CommitUnsafe();
             }
@@ -498,6 +491,6 @@ public sealed class SyncStateStore
             KnownDevices = BuildSortedDevicesUnsafe(),
             SyncedKeys = BuildSortedKeysUnsafe(),
         };
-        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, CoreJsonOptions.IndentedWithCamelEnums));
+        JsonFile.TryWrite(_filePath, doc, CoreJsonOptions.IndentedWithCamelEnums);
     }
 }

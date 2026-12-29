@@ -1,11 +1,9 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Winstinct.Launcher;
-using Winstinct.Palette;
 using Winstinct.UI;
 
 namespace Winstinct.Features.WindowManagement;
@@ -27,20 +25,6 @@ internal static class WindowManagementUi
             borderBrush: accentTint is { } strokeTint ? theme.TintedBorder(strokeTint) : null);
         pill.Margin = new Thickness(0, 0, 6, 4);
         return pill;
-    }
-
-    public static ScrollViewer WrapPreviewScroll(Control content)
-    {
-        var scroller = new ScrollViewer
-        {
-            Focusable = false,
-            Padding = new Thickness(16, 10, 16, 14),
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = content,
-        };
-        EdgeDissolve.AttachToScrollViewer(scroller, topBand: 32, bottomBand: 28);
-        return scroller;
     }
 
     public static Control BuildEmptyPreview(string glyph, string message, PaletteTheme theme) => new StackPanel
@@ -94,19 +78,6 @@ internal static class WindowManagementUi
         };
     }
 
-    public static void SetErrorBanner(ContentControl host, string? message, PaletteTheme theme)
-    {
-        if (string.IsNullOrEmpty(message))
-        {
-            host.IsVisible = false;
-            host.Content = null;
-            return;
-        }
-
-        host.Content = PreviewUi.CreateNoticeBanner("\uEA39", message, NoticeBannerTone.Danger, theme);
-        host.IsVisible = true;
-    }
-
     public static StackPanel CreateFormActionButtons(
         string saveText,
         double topMargin,
@@ -145,14 +116,6 @@ internal static class WindowManagementUi
             return true;
         }
         return false;
-    }
-
-    public static void PopOrDismiss(IPaletteHost host)
-    {
-        if (!host.PopScreen())
-        {
-            host.Dismiss();
-        }
     }
 
     public static string NextUniqueName(IEnumerable<string> existingNames, int count, string prefix)

@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   test:
-    name: Core Tests
+    name: Core and desktop tests
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -26,6 +26,9 @@ jobs:
 
       - name: Run unit tests
         run: dotnet test --project tests/Winstinct.Core.Tests -c Release
+
+      - name: Run desktop service and headless optical tests
+        run: dotnet test --project tests/Winstinct.Desktop.Tests -c Debug -p:Platform=x64
 
   build:
     name: Build (${{ matrix.platform }})

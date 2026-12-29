@@ -242,21 +242,42 @@ internal static class SettingsUiKit
         double width = 210,
         double fontSize = 12.5)
     {
-        var input = CreateTextInput(initialText, placeholder, width, fontSize);
-        if (string.IsNullOrWhiteSpace(buttonLabel))
+        if (!string.IsNullOrWhiteSpace(buttonLabel))
         {
-            input.LostFocus += (_, _) => onSubmit(input.Text?.Trim() ?? "");
-            input.KeyDown += (_, e) =>
-            {
-                if (e.Key == Key.Enter)
-                {
-                    onSubmit(input.Text?.Trim() ?? "");
-                    e.Handled = true;
-                }
-            };
-            return Row(title, subtitle, input, theme);
+            var panel = InlineTextAction(initialText, placeholder, width, fontSize, buttonLabel, onSubmit, theme);
+            return Row(title, subtitle, panel, theme);
         }
 
+        var input = CreateTextInput(initialText, placeholder, width, fontSize);
+        input.LostFocus += (_, _) => onSubmit(input.Text?.Trim() ?? "");
+        input.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Enter) return;
+            onSubmit(input.Text?.Trim() ?? "");
+            e.Handled = true;
+        };
+        return Row(title, subtitle, input, theme);
+    }
+
+    public static TextBlock EmptyNote(string text, PaletteTheme theme, double verticalMargin = 12) => new()
+    {
+        Text = text,
+        FontSize = 12.5,
+        Foreground = theme.TextSecondary,
+        TextWrapping = TextWrapping.Wrap,
+        Margin = new Thickness(14, verticalMargin),
+    };
+
+    public static StackPanel InlineTextAction(
+        string initialText,
+        string placeholder,
+        double width,
+        double fontSize,
+        string buttonLabel,
+        Action<string> onSubmit,
+        PaletteTheme theme)
+    {
+        var input = CreateTextInput(initialText, placeholder, width, fontSize);
         var panel = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -265,7 +286,7 @@ internal static class SettingsUiKit
         };
         panel.Children.Add(input);
         panel.Children.Add(PillButton(buttonLabel, () => onSubmit(input.Text?.Trim() ?? ""), theme, accent: true));
-        return Row(title, subtitle, panel, theme);
+        return panel;
     }
 
     public static Button PillButton(

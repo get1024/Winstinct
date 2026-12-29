@@ -61,20 +61,11 @@ public sealed record ExtViewTree(
     public IReadOnlyList<ExtListItem> SearchItems(
         string query,
         SearchSensitivity sensitivity = SearchSensitivity.Medium,
-        int limit = 100)
-    {
-        if (limit <= 0 || Items.Count == 0) return [];
-        var parsed = new LauncherOrder.Query(query ?? string.Empty);
-        if (parsed.IsEmpty) return Items.Take(limit).ToList();
-
-        return LauncherOrder.Ranked(
-            Items,
-            parsed,
-            sensitivity,
-            limit,
+        int limit = 100) =>
+        LauncherOrder.SearchCatalog(
+            Items, query, sensitivity, limit,
             BuildItemProfile,
-            item => new LauncherOrder.Signals(null, LauncherUsage.Unused, 1, item.Title));
-    }
+            item => LauncherOrder.Signals.ForCatalog(item.Title));
 
     private static SearchProfile BuildItemProfile(ExtListItem item)
     {

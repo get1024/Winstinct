@@ -61,19 +61,11 @@ public static class WindowsSettingsCatalog
     public static IReadOnlyList<WindowsSettingsEntry> Search(
         string? query,
         SearchSensitivity sensitivity = SearchSensitivity.Medium,
-        int limit = 25)
-    {
-        var parsed = new LauncherOrder.Query(query ?? string.Empty);
-        if (parsed.IsEmpty) return All.Take(limit).ToList();
-
-        return LauncherOrder.Ranked(
-            All,
-            parsed,
-            sensitivity,
-            limit,
+        int limit = 25) =>
+        LauncherOrder.SearchCatalog(
+            All, query, sensitivity, limit,
             ProfileFor,
-            e => new LauncherOrder.Signals(null, LauncherUsage.Unused, 1, e.Name));
-    }
+            e => LauncherOrder.Signals.ForCatalog(e.Name));
 
     private static SearchProfile BuildProfile(WindowsSettingsEntry e) =>
         EntryNaming.Profile(new EntryNaming.Sources(e.Name)

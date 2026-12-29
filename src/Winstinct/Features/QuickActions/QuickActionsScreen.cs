@@ -269,16 +269,7 @@ public sealed class QuickActionsScreen : IPaletteScreen
         btns.Children.Add(editBtn);
         stack.Children.Add(btns);
 
-        var scroller = new ScrollViewer
-        {
-            Focusable = false,
-            Padding = new Thickness(14, 10, 14, 14),
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            Content = stack,
-        };
-        EdgeDissolve.AttachToScrollViewer(scroller, topBand: 32, bottomBand: 28);
-        return scroller;
+        return PreviewUi.WrapScroll(stack, new Thickness(14, 10, 14, 14));
     }
 
     public void Deactivate() { }
@@ -465,9 +456,7 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
     private readonly QuickActionEntry? _existing;
     private readonly Action<QuickActionEntry>? _onSaved;
 
-    private readonly ScrollViewer _body;
-    private readonly TextBlock _headerTitle;
-    private readonly TextBlock _headerHint;
+    private readonly PaletteEditorForm _form;
     private readonly TextBlock _nameLabel;
     private readonly TextBox _nameBox;
     private readonly TextBlock _aliasLabel;
@@ -479,18 +468,12 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
     private readonly TextBlock _promptLabel;
     private readonly TextBox _promptBox;
     private readonly Button _langChip;
-    private readonly ContentControl _errorHost;
-    private readonly Button _cancelButton;
-    private readonly Button _saveButton;
-
-    private string? _errorMessage;
-    private PaletteTheme _theme;
 
     public string Placeholder => string.Empty;
     public bool ShowSearchBox => false;
     public bool UsesSplitPane => false;
     public IReadOnlyList<Row> Rows => [];
-    public Control? CustomBody => _body;
+    public Control? CustomBody => _form.Body;
     public string? CustomPrimaryTitle => L.Save;
 
     public event Action? RowsChanged { add { } remove { } }
@@ -507,39 +490,12 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
         _host = host;
         _existing = existing;
         _onSaved = onSaved;
-        _theme = host.CurrentTheme;
 
-        var root = new StackPanel
-        {
-            Spacing = 10,
-            Margin = new Thickness(18, 4, 18, 12),
-        };
-
-        var header = new Grid { ColumnSpacing = 8 };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        _headerTitle = new TextBlock
-        {
-            Text = existing is null
+        _form = new PaletteEditorForm(
+            host, existing is null
                 ? L.T("Create Custom Quick Action", "新建自定义 AI 快捷操作")
                 : L.T("Edit Quick Action", "编辑 AI 快捷操作"),
-            FontSize = 17,
-            FontWeight = FontWeight.SemiBold,
-        };
-        _headerHint = new TextBlock
-        {
-            Text = L.T("Ctrl+S to save · Esc to cancel", "Ctrl+S 保存 · Esc 取消"),
-            FontSize = 11.5,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        Grid.SetColumn(_headerHint, 1);
-        header.Children.Add(_headerTitle);
-        header.Children.Add(_headerHint);
-        root.Children.Add(header);
-
-        _errorHost = new ContentControl { IsVisible = false };
-        root.Children.Add(_errorHost);
+            Save, bottomMargin: 12);
 
         // Name + Alias
         var topFields = new Grid { ColumnSpacing = 12 };
@@ -550,7 +506,7 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
         _nameBox = PreviewUi.CreateFormTextBox(
             watermark: L.T("e.g. Make Concise", "例如：精简措辞"),
             text: existing?.Name);
-        _nameBox.TextChanged += (_, _) => ClearError();
+        _nameBox.TextChanged += (_, _) => _form.Error.Clear();
         topFields.Children.Add(new StackPanel { Spacing = 4, Children = { _nameLabel, PreviewUi.CreateFormField(_nameBox) } });
 
         _aliasLabel = MakeLabel(L.T("Alias (optional)", "快捷别名（可选）"));
@@ -562,7 +518,7 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
         var aliasStack = new StackPanel { Spacing = 4, Children = { _aliasLabel, PreviewUi.CreateFormField(_aliasBox) } };
         Grid.SetColumn(aliasStack, 1);
         topFields.Children.Add(aliasStack);
-        root.Children.Add(topFields);
+        _form.AddField(topFields);
 
         // Mode + Model Override
         var secondRow = new Grid { ColumnSpacing = 12 };
@@ -593,7 +549,7 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
         var modelStack = new StackPanel { Spacing = 4, Children = { _modelLabel, PreviewUi.CreateFormField(_modelBox) } };
         Grid.SetColumn(modelStack, 1);
         secondRow.Children.Add(modelStack);
-        root.Children.Add(secondRow);
+        _form.AddField(secondRow);
 
         // Prompt Template
         var promptHeader = new Grid();
@@ -626,33 +582,10 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
             fontSize: 12.8);
         _promptBox.MinHeight = 96;
         _promptBox.MaxHeight = 124;
-        _promptBox.TextChanged += (_, _) => ClearError();
-        root.Children.Add(new StackPanel { Spacing = 4, Children = { promptHeader, PreviewUi.CreateFormField(_promptBox, padding: new Thickness(10, 8)) } });
+        _promptBox.TextChanged += (_, _) => _form.Error.Clear();
+        _form.AddField(new StackPanel { Spacing = 4, Children = { promptHeader, PreviewUi.CreateFormField(_promptBox, padding: new Thickness(10, 8)) } });
 
-        // Footer
-        var footer = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 2, 0, 0),
-        };
-
-        _cancelButton = PreviewUi.CreateModalButton(L.Cancel, ModalButtonRole.Cancel, Cancel);
-        _saveButton = PreviewUi.CreateModalButton(L.Save, ModalButtonRole.Primary, Save);
-        footer.Children.Add(_cancelButton);
-        footer.Children.Add(_saveButton);
-        root.Children.Add(footer);
-
-        _body = new ScrollViewer
-        {
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            Content = root,
-        };
-        EdgeDissolve.AttachToScrollViewer(_body, topBand: 32, bottomBand: 28);
-
-        ApplyTheme(_theme);
+        ApplyTheme(host.CurrentTheme);
     }
 
     public void Update(string query)
@@ -673,18 +606,10 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
     public IReadOnlyList<PaletteMenuItem>? CustomActions() =>
     [
         new(L.Save, "\uE74E", Save) { Shortcut = new Chord(VirtualKey.S, Control: true) },
-        new(L.Cancel, "\uE711", Cancel),
+        new(L.Cancel, "\uE711", _host.PopOrDismiss),
     ];
 
-    public bool HandleKeyDown(KeyEventArgs e)
-    {
-        if (e.KeyModifiers == KeyModifiers.Control && e.Key is Key.S or Key.Enter)
-        {
-            Save();
-            return true;
-        }
-        return false;
-    }
+    public bool HandleKeyDown(KeyEventArgs e) => _form.HandleKeyDown(e);
 
     public void OnThemeChanged(PaletteTheme theme) => ApplyTheme(theme);
 
@@ -702,7 +627,7 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
         var name = (_nameBox.Text ?? string.Empty).Trim();
         if (name.Length == 0)
         {
-            ShowError(L.T("Action name is required.", "请输入操作名称。"));
+            _form.Error.Show(L.T("Action name is required.", "请输入操作名称。"));
             _nameBox.Focus();
             return;
         }
@@ -710,7 +635,7 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
         var prompt = (_promptBox.Text ?? string.Empty).Trim();
         if (prompt.Length == 0)
         {
-            ShowError(L.T("Prompt template cannot be empty.", "提示词模板不能为空。"));
+            _form.Error.Show(L.T("Prompt template cannot be empty.", "提示词模板不能为空。"));
             _promptBox.Focus();
             return;
         }
@@ -751,41 +676,17 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
 
             _onSaved?.Invoke(saved);
             _host.ShowNotice(L.T($"Saved Quick Action “{saved.Name}”", $"已保存快捷操作「{saved.Name}」"));
-            if (!_host.PopScreen()) _host.Dismiss();
+            _host.PopOrDismiss();
         }
         catch (Exception ex)
         {
-            ShowError(ex.Message);
-        }
-    }
-
-    private void Cancel()
-    {
-        if (!_host.PopScreen()) _host.Dismiss();
-    }
-
-    private void ShowError(string msg)
-    {
-        _errorMessage = msg;
-        _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", msg, NoticeBannerTone.Danger, _theme);
-        _errorHost.IsVisible = true;
-    }
-
-    private void ClearError()
-    {
-        if (_errorHost.IsVisible)
-        {
-            _errorHost.IsVisible = false;
-            _errorHost.Content = null;
-            _errorMessage = null;
+            _form.Error.Show(ex.Message);
         }
     }
 
     private void ApplyTheme(PaletteTheme theme)
     {
-        _theme = theme;
-        _headerTitle.Foreground = theme.TextPrimary;
-        _headerHint.Foreground = theme.TextTertiary;
+        _form.ApplyTheme(theme);
         _nameLabel.Foreground = theme.TextSecondary;
         _aliasLabel.Foreground = theme.TextSecondary;
         _modeLabel.Foreground = theme.TextSecondary;
@@ -793,11 +694,6 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
         _promptLabel.Foreground = theme.TextSecondary;
 
         if (_langChip.Content is TextBlock chipText) chipText.Foreground = theme.TextSecondary;
-
-        if (_errorHost.IsVisible && !string.IsNullOrEmpty(_errorMessage))
-        {
-            _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", _errorMessage, NoticeBannerTone.Danger, theme);
-        }
     }
 
     private static TextBlock MakeLabel(string text) => new()

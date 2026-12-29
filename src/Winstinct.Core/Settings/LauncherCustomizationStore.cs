@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Winstinct.Core.Launcher;
 
 namespace Winstinct.Core.Settings;
 
@@ -55,28 +54,25 @@ public sealed class LauncherCustomizationStore
     public IReadOnlyDictionary<string, string> EntryHotkeys => _hotkeys;
 
     public LauncherCustomizationStore(string? filePath = null)
+        : this(filePath, JsonFile.ReadOrDefault<PersistedDocument>(filePath, CoreJsonOptions.Indented)) { }
+
+    internal static LauncherCustomizationStore ReadRequired(string path) =>
+        new(path, JsonFile.ReadRequired<PersistedDocument>(path, CoreJsonOptions.Indented));
+
+    private LauncherCustomizationStore(string? filePath, PersistedDocument? doc)
     {
         _filePath = filePath;
-        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return;
+        if (doc is null) return;
 
-        try
+        LoadTrimmedMap(doc.Aliases, _aliases);
+        if (doc.HiddenEntries is not null)
         {
-            var doc = JsonSerializer.Deserialize<PersistedDocument>(File.ReadAllText(filePath), CoreJsonOptions.Indented);
-            if (doc is null) return;
-
-            LoadTrimmedMap(doc.Aliases, _aliases);
-            if (doc.HiddenEntries is not null)
+            foreach (var id in doc.HiddenEntries)
             {
-                foreach (var id in doc.HiddenEntries)
-                {
-                    if (!string.IsNullOrWhiteSpace(id)) _hidden.Add(id.Trim());
-                }
+                if (!string.IsNullOrWhiteSpace(id)) _hidden.Add(id.Trim());
             }
-            LoadTrimmedMap(doc.EntryHotkeys, _hotkeys);
         }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
-        {
-        }
+        LoadTrimmedMap(doc.EntryHotkeys, _hotkeys);
     }
 
     public string? GetAlias(string entryId) =>
@@ -199,17 +195,33 @@ public sealed class LauncherCustomizationStore
         return string.Join('+', mods.Append(key));
     }
 
+    // Write one complete document during migration. An I/O failure must reach the
+    // migration runner so it can retry without marking the operation complete.
+    internal void ImportMissing(LauncherCustomizationStore source, Func<string, string> mapId)
+    {
+        var changed = false;
+        foreach (var (id, alias) in source.Aliases) changed |= _aliases.TryAdd(mapId(id), alias);
+        foreach (var id in source.HiddenEntries) changed |= _hidden.Add(mapId(id));
+        foreach (var (id, chord) in source.EntryHotkeys) changed |= _hotkeys.TryAdd(mapId(id), chord);
+        if (!changed) return;
+
+        Revision++;
+        if (!string.IsNullOrWhiteSpace(_filePath))
+            FileSystemSafety.WriteTextAtomically(_filePath, JsonSerializer.Serialize(Document(), CoreJsonOptions.Indented));
+    }
+
+    private PersistedDocument Document() => new()
+    {
+        Aliases = new Dictionary<string, string>(_aliases, StringComparer.OrdinalIgnoreCase),
+        HiddenEntries = _hidden.OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList(),
+        EntryHotkeys = new Dictionary<string, string>(_hotkeys, StringComparer.OrdinalIgnoreCase),
+    };
+
     private void Commit()
     {
         Revision++;
         if (string.IsNullOrWhiteSpace(_filePath)) return;
 
-        var doc = new PersistedDocument
-        {
-            Aliases = new Dictionary<string, string>(_aliases, StringComparer.OrdinalIgnoreCase),
-            HiddenEntries = _hidden.OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList(),
-            EntryHotkeys = new Dictionary<string, string>(_hotkeys, StringComparer.OrdinalIgnoreCase),
-        };
-        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, CoreJsonOptions.Indented));
+        JsonFile.TryWrite(_filePath, Document(), CoreJsonOptions.Indented);
     }
 }

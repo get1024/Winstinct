@@ -36,14 +36,13 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
     private readonly ScrollViewer _root;
     private readonly TextBlock _titleText;
     private readonly TextBlock _subtitleText;
-    private readonly ContentControl _errorHost;
+    private readonly FormErrorBanner _error;
     private readonly TextBlock _previewHeading;
     private readonly Border _previewKindPill;
     private readonly TextBlock _previewKindText;
     private readonly SelectableTextBlock _previewUrlText;
     private readonly TextBlock _openWithHint;
 
-    private string? _errorMessage;
     private PaletteTheme _theme;
     private bool _initialized;
 
@@ -95,8 +94,8 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
         stack.Children.Add(headerGrid);
 
         // Inline validation banner.
-        _errorHost = new ContentControl { IsVisible = false };
-        stack.Children.Add(_errorHost);
+        _error = new FormErrorBanner(_theme);
+        stack.Children.Add(_error.View);
 
         // One clean labeled TextBox per declared argument.
         var arguments = QuicklinkTemplate.ExtractArguments(entry.Link);
@@ -136,7 +135,7 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
                 fontSize: 14);
             textBox.TextChanged += (_, _) =>
             {
-                ClearError();
+                _error.Clear();
                 UpdatePreview();
             };
 
@@ -255,7 +254,7 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
         {
             Shortcut = new Chord(VirtualKey.C, Control: true, Shift: true),
         },
-        new MenuItem(L.Cancel, "\uE711", Cancel) { StartsSection = true },
+        new MenuItem(L.Cancel, "\uE711", _host.PopOrDismiss) { StartsSection = true },
     ];
 
     public bool HandleKeyDown(KeyEventArgs e)
@@ -297,7 +296,7 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
             var value = (field.Input.Text ?? "").Trim();
             if (field.Placeholder.IsRequired && value.Length == 0)
             {
-                ShowError(L.T(
+                _error.Show(L.T(
                     $"Please enter a value for \"{field.Placeholder.Name}\".",
                     $"请填写“{field.Placeholder.Name}”。"));
                 field.Input.Focus();
@@ -307,23 +306,6 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
 
         var resolved = ResolveCurrent(freshClipboard: true);
         QuicklinksFeature.LaunchResolved(_host, _entry, resolved);
-    }
-
-    private void ShowError(string message)
-    {
-        _errorMessage = message;
-        _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", message, NoticeBannerTone.Danger, _theme);
-        _errorHost.IsVisible = true;
-    }
-
-    private void ClearError()
-    {
-        if (_errorHost.IsVisible)
-        {
-            _errorHost.IsVisible = false;
-            _errorHost.Content = null;
-            _errorMessage = null;
-        }
     }
 
     private void CopyResolvedLink()
@@ -343,14 +325,6 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
         catch (Exception ex)
         {
             _host.ShowNotice(ex.Message, isError: true);
-        }
-    }
-
-    private void Cancel()
-    {
-        if (!_host.PopScreen())
-        {
-            _host.Dismiss();
         }
     }
 
@@ -428,10 +402,7 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
         _previewUrlText.Foreground = theme.InlineCodeInk;
         _openWithHint.Foreground = theme.TextTertiary;
 
-        if (_errorHost.IsVisible && !string.IsNullOrEmpty(_errorMessage))
-        {
-            _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", _errorMessage, NoticeBannerTone.Danger, theme);
-        }
+        _error.ApplyTheme(theme);
 
         foreach (var field in _fields)
         {

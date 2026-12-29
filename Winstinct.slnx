@@ -13,6 +13,7 @@
     </Project>
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Winstinct.Desktop.Tests/Winstinct.Desktop.Tests.csproj" />
     <Project Path="tests/Winstinct.Core.Tests/Winstinct.Core.Tests.csproj">
       <Platform Project="AnyCPU" />
     </Project>

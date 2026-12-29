@@ -1,11 +1,21 @@
 using Winstinct.Core.Files;
 using Winstinct.Core.Launcher;
+using Winstinct.Core.Search;
 
 namespace Winstinct.Core.Tests;
 
 public class RankingTests
 {
     private static readonly DateTimeOffset Start = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public void EmptyCatalogSearchPreservesDisplayOrderWithoutScoring()
+    {
+        var result = LauncherOrder.SearchCatalog(
+            new[] { "Z", "B", "A" }, "  ", SearchSensitivity.Medium, 2,
+            _ => throw new InvalidOperationException(), _ => throw new InvalidOperationException());
+        Assert.Equal(["Z", "B"], result);
+    }
 
     [Fact]
     public void AVisitAddsAHundredAndHalvesEveryTenDays()

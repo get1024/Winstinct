@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   test:
-    name: Core Tests & Signing Preflight
+    name: Core and desktop tests & signing preflight
     runs-on: windows-latest
     outputs:
       signpath_enabled: ${{ steps.signpath-check.outputs.enabled }}
@@ -32,6 +32,9 @@ jobs:
 
       - name: Run unit tests
         run: dotnet test --project tests/Winstinct.Core.Tests -c Release
+
+      - name: Run desktop service and headless optical tests
+        run: dotnet test --project tests/Winstinct.Desktop.Tests -c Debug -p:Platform=x64
 
       - name: Check SignPath configuration
         id: signpath-check

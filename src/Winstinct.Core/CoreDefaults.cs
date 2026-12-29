@@ -9,6 +9,15 @@ namespace Winstinct.Core;
 /// <summary>Shared JSON serialization presets so Core and UI stores never diverge on encoding or tolerance.</summary>
 public static class CoreJsonOptions
 {
+    internal static readonly JsonDocumentOptions LenientDocument = new()
+    {
+        CommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+    };
+
+    internal static readonly JsonSerializerOptions IndentedWithEnumsIgnoreNull = Create(
+        writeIndented: true, includeEnumConverter: true, ignoreNull: true);
+
     public static readonly JsonSerializerOptions Indented = Create(writeIndented: true);
 
     public static readonly JsonSerializerOptions IndentedWithEnums = Create(writeIndented: true, enumPolicy: null, includeEnumConverter: true);
@@ -145,5 +154,19 @@ public static class FileSystemSafety
     {
         var enc = encoding ?? Utf8NoBom;
         WriteBytesAtomically(path, enc.GetBytes(contents));
+    }
+
+    /// <summary>For best-effort stores only. Migration must propagate write failures for retry.</summary>
+    internal static bool TryWriteTextAtomically(string path, string contents)
+    {
+        try
+        {
+            WriteTextAtomically(path, contents);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 }

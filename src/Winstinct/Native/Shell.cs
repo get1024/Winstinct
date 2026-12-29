@@ -101,17 +101,16 @@ internal static class Shell
         [PreserveSig] int GetImage(SIZE size, SIIGBF flags, out IntPtr bitmap);
     }
 
-    public static string? DisplayName(IShellItem item, SIGDN sigdn)
-    {
-        if (item.GetDisplayName(sigdn, out var pointer) != 0 || pointer == IntPtr.Zero) return null;
-        try { return Marshal.PtrToStringUni(pointer); }
-        finally { Win32.CoTaskMemFree(pointer); }
-    }
+    public static string? DisplayName(IShellItem item, SIGDN sigdn) =>
+        ReadString(item.GetDisplayName(sigdn, out var pointer), pointer);
 
-    public static string? StringProperty(IShellItem2 item, PROPERTYKEY key)
+    public static string? StringProperty(IShellItem2 item, PROPERTYKEY key) =>
+        ReadString(item.GetString(ref key, out var pointer), pointer);
+
+    private static string? ReadString(int result, IntPtr pointer)
     {
-        if (item.GetString(ref key, out var pointer) != 0 || pointer == IntPtr.Zero) return null;
+        if (result != 0 || pointer == IntPtr.Zero) return null;
         try { return Marshal.PtrToStringUni(pointer); }
-        finally { Win32.CoTaskMemFree(pointer); }
+        finally { Marshal.FreeCoTaskMem(pointer); }
     }
 }

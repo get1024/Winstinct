@@ -31,7 +31,7 @@ public static class AppLauncher
             return;
         }
         try { Win32.SHOpenFolderAndSelectItems(pidl, 0, null, 0); }
-        finally { Win32.CoTaskMemFree(pidl); }
+        finally { Marshal.FreeCoTaskMem(pidl); }
     }
 
     /// <summary>

@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Winstinct.Core.Search;
 
 namespace Winstinct.Core.Launcher;
@@ -33,7 +34,23 @@ public static class LauncherOrder
     public sealed record Signals(SearchText? Alias, LauncherUsage Usage, int Priority, string Title)
     {
         /// <summary>Queries this entry wins until the user opens a rival more.</summary>
-        public IReadOnlySet<string> BoostedTerms { get; init; } = new HashSet<string>();
+        public IReadOnlySet<string> BoostedTerms { get; init; } = FrozenSet<string>.Empty;
+
+        internal static Signals ForCatalog(string title, int priority = 1, string? alias = null) =>
+            new(string.IsNullOrWhiteSpace(alias) ? null : new SearchText(alias, transliterated: false),
+                LauncherUsage.Unused, priority, title);
+    }
+
+    /// <summary>Feature catalogs retain their display order until a query needs ranking.</summary>
+    internal static List<T> SearchCatalog<T>(
+        IReadOnlyList<T> items, string? text, SearchSensitivity sensitivity, int limit,
+        Func<T, SearchProfile> profile, Func<T, Signals> signals)
+    {
+        if (limit <= 0 || items.Count == 0) return [];
+        var query = new Query(text ?? string.Empty);
+        return query.IsEmpty
+            ? items.Take(limit).ToList()
+            : Ranked(items, query, sensitivity, limit, profile, signals);
     }
 
     public static List<T> Ranked<T>(

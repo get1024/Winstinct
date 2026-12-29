@@ -124,23 +124,10 @@ public static class MenuSearchEngine
             ? items
             : items.Where(i => i.IsEnabled).ToList();
 
-        var parsed = new LauncherOrder.Query(query ?? string.Empty);
-        if (parsed.IsEmpty)
-        {
-            return eligible.Take(limit).ToList();
-        }
-
-        return LauncherOrder.Ranked(
-            eligible,
-            parsed,
-            sensitivity,
-            limit,
+        return LauncherOrder.SearchCatalog(
+            eligible, query, sensitivity, limit,
             BuildSearchProfile,
-            item => new LauncherOrder.Signals(
-                Alias: null,
-                Usage: LauncherUsage.Unused,
-                Priority: item.IsEnabled ? 1 : 0,
-                Title: item.Title));
+            item => LauncherOrder.Signals.ForCatalog(item.Title, item.IsEnabled ? 1 : 0));
     }
 
     /// <summary>Convenience overload that flattens <paramref name="roots"/> and searches them directly.</summary>

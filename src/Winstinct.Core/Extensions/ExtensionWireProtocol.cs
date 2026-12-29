@@ -919,19 +919,10 @@ public sealed class ExtensionRegistryStore
             ? snapshot
             : snapshot.Where(e => e.IsEnabled).ToList();
 
-        var parsed = new LauncherOrder.Query(query ?? string.Empty);
-        if (parsed.IsEmpty)
-        {
-            return eligible.Take(limit).ToList();
-        }
-
-        return LauncherOrder.Ranked(
-            eligible,
-            parsed,
-            sensitivity,
-            limit,
+        return LauncherOrder.SearchCatalog(
+            eligible, query, sensitivity, limit,
             BuildExtensionSearchProfile,
-            ext => new LauncherOrder.Signals(null, LauncherUsage.Unused, ext.IsDevMode ? 2 : 1, ext.Manifest.Name));
+            ext => LauncherOrder.Signals.ForCatalog(ext.Manifest.Name, ext.IsDevMode ? 2 : 1));
     }
 
     private void ScanUnsafe()
@@ -1029,46 +1020,37 @@ public sealed class ExtensionRegistryStore
     private void LoadStateUnsafe()
     {
         _states.Clear();
-        if (StateFilePath is null || !File.Exists(StateFilePath)) return;
+        var doc = JsonFile.ReadOrDefault<PersistedStateDocument>(StateFilePath, CoreJsonOptions.Indented);
+        if (doc?.Extensions is null) return;
 
-        try
+        foreach (var (id, record) in doc.Extensions)
         {
-            var doc = JsonSerializer.Deserialize<PersistedStateDocument>(File.ReadAllText(StateFilePath), CoreJsonOptions.Indented);
-            if (doc?.Extensions is null) return;
+            if (string.IsNullOrWhiteSpace(id) || record is null) continue;
 
-            foreach (var (id, record) in doc.Extensions)
+            var perms = ExtensionPermission.None;
+            if (record.GrantedPermissions is not null)
             {
-                if (string.IsNullOrWhiteSpace(id) || record is null) continue;
-
-                var perms = ExtensionPermission.None;
-                if (record.GrantedPermissions is not null)
+                foreach (var token in record.GrantedPermissions)
                 {
-                    foreach (var token in record.GrantedPermissions)
+                    if (ExtensionManifestCodec.TryParseSinglePermission(token, out var single))
                     {
-                        if (ExtensionManifestCodec.TryParseSinglePermission(token, out var single))
-                        {
-                            perms |= single;
-                        }
-                    }
-                    perms &= ExtensionPermissionPolicy.AllKnown;
-                }
-
-                var prefs = new Dictionary<string, string>(StringComparer.Ordinal);
-                if (record.Preferences is not null)
-                {
-                    foreach (var (k, v) in record.Preferences)
-                    {
-                        if (string.IsNullOrWhiteSpace(k)) continue;
-                        prefs[k.Trim()] = v ?? string.Empty;
+                        perms |= single;
                     }
                 }
-
-                _states[id.Trim()] = new ExtensionState(record.Enabled, perms, prefs);
+                perms &= ExtensionPermissionPolicy.AllKnown;
             }
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
-        {
-            _states.Clear();
+
+            var prefs = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (record.Preferences is not null)
+            {
+                foreach (var (k, v) in record.Preferences)
+                {
+                    if (string.IsNullOrWhiteSpace(k)) continue;
+                    prefs[k.Trim()] = v ?? string.Empty;
+                }
+            }
+
+            _states[id.Trim()] = new ExtensionState(record.Enabled, perms, prefs);
         }
     }
 
@@ -1090,7 +1072,7 @@ public sealed class ExtensionRegistryStore
             };
         }
 
-        AtomicFile.WriteAllText(StateFilePath, JsonSerializer.Serialize(doc, CoreJsonOptions.Indented));
+        JsonFile.TryWrite(StateFilePath, doc, CoreJsonOptions.Indented);
     }
 
     private ExtensionState GetStateCopyUnsafe(string extensionId)

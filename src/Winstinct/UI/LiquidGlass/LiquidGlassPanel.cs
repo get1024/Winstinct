@@ -5,17 +5,21 @@ using Avalonia.Platform;
 using Avalonia.Rendering.SceneGraph;
 using Avalonia.Skia;
 using SkiaSharp;
+using Winstinct.Core.Rendering;
 
 namespace Winstinct.UI.LiquidGlass;
 
 /// <summary>
 /// Renders Winstinct's top-level Liquid Glass panel (palette or floating sibling panels such as
 /// Notes, Camera, Quick Actions, and HUDs): a clean G2-continuous superellipse squircle (or full
-/// capsule in compact mode) refracting real behind-window desktop pixels via SkSL under Tinycast's
-/// neutral panel scrim.
+/// capsule in compact mode). Live windows transmit the system backdrop through an optical
+/// overlay. Offline studio renders can supply an explicit pair of Skia textures instead.
 /// </summary>
 public sealed class LiquidGlassPanel : Control
 {
+#if DEBUG
+    internal static int LiveDrawCount;
+#endif
     public static readonly StyledProperty<double> CornerRadiusValueProperty =
         AvaloniaProperty.Register<LiquidGlassPanel, double>(nameof(CornerRadiusValue), 26.0);
 
@@ -32,6 +36,10 @@ public sealed class LiquidGlassPanel : Control
         AvaloniaProperty.Register<LiquidGlassPanel, double>(nameof(RefractionScale), 1.0);
 
     private BehindWindowCapture? _capture;
+    internal bool HasStudioBackdrop => _capture is not null;
+    // Long-form text needs a stronger floor against a white (dark mode)
+    // or black (light mode) desktop. Keep the palette and HUD unchanged.
+    internal float TextScrim { get; init; }
 
     static LiquidGlassPanel()
     {
@@ -69,7 +77,7 @@ public sealed class LiquidGlassPanel : Control
         set => SetValue(CaptureHeightProperty, value);
     }
 
-    /// <summary>Scales Snell refraction and dispersion for Regular / Subtle / Reduced intensity.</summary>
+    /// <summary>Scales live rim reflection and studio refraction for Regular / Subtle / Reduced intensity.</summary>
     public double RefractionScale
     {
         get => GetValue(RefractionScaleProperty);
@@ -98,7 +106,26 @@ public sealed class LiquidGlassPanel : Control
             (float)CornerRadiusValue,
             IsDark,
             (float)Math.Clamp(RefractionScale, 0.0, 1.5),
+            TextScrim,
+            !HasStudioBackdrop,
             _capture?.AcquireSnapshot()));
+    }
+
+    internal static void DrawLive(SKCanvas canvas, SKRuntimeEffect overlay, float w, float h,
+        float r, bool isDark, float refractionScale, float textScrim)
+    {
+        using var uniforms = new SKRuntimeEffectUniforms(overlay)
+        {
+            ["u_pixel"] = 1f / Math.Max(0.25f, Math.Abs(canvas.TotalMatrix.ScaleX)),
+            ["u_size"] = new[] { w, h },
+            ["u_radius"] = r,
+            ["u_isDark"] = isDark ? 1.0f : 0.0f,
+            ["u_strength"] = refractionScale,
+            ["u_textScrim"] = textScrim,
+        };
+        using var shader = overlay.ToShader(uniforms);
+        using var paint = new SKPaint { Shader = shader };
+        canvas.DrawRect(0, 0, w, h, paint);
     }
 
     private sealed class BackdropDrawOp(
@@ -108,6 +135,8 @@ public sealed class LiquidGlassPanel : Control
         float radius,
         bool isDark,
         float refractionScale,
+        float textScrim,
+        bool live,
         BackdropSnapshot? snapshot) : ICustomDrawOperation
     {
         private BackdropSnapshot? _snapshot = snapshot;
@@ -132,6 +161,15 @@ public sealed class LiquidGlassPanel : Control
             var w = panelSize.Width;
             var h = panelSize.Height;
             var r = Math.Min(radius, Math.Min(w, h) * 0.5f);
+
+            if (live && LiquidGlassShaders.Live is { } overlay)
+            {
+#if DEBUG
+                Interlocked.Increment(ref LiveDrawCount);
+#endif
+                DrawLive(canvas, overlay, w, h, r, isDark, refractionScale, textScrim);
+                return;
+            }
 
             // Real SkSL optical Liquid Glass (G2 squircle / full capsule SDF + Snell rim refraction + neutral panelScrim + Fresnel rim).
             var snap = Volatile.Read(ref _snapshot);
@@ -163,6 +201,7 @@ public sealed class LiquidGlassPanel : Control
                     ["u_bevel"] = h < 80 ? 14.0f : 18.0f,
                     ["u_refraction"] = (h < 80 ? 11.5f : 15.5f) * refractionScale,
                     ["u_dispersion"] = 0.18f * refractionScale,
+                    ["u_textScrim"] = textScrim,
                 };
                 using var shader = effect.ToShader(uniforms, children);
                 using var paint = new SKPaint { Shader = shader, IsAntialias = true };
@@ -202,33 +241,52 @@ public sealed class LiquidGlassPanel : Control
     public static SKPath BuildSquirclePath(float w, float h, float radius) =>
         BuildUnevenSquirclePath(w, h, radius, radius, radius, radius);
 
-    /// <summary>Builds a smooth G2-like continuous squircle SKPath with independent per-corner radii.</summary>
+    /// <summary>Trace the shader's superellipse, including its transition to a capsule.</summary>
     public static SKPath BuildUnevenSquirclePath(float w, float h, float rTL, float rTR, float rBR, float rBL)
     {
         var path = new SKPath();
-        var minHalf = Math.Min(w, h) * 0.5f;
+        var half = Math.Min(w, h) * 0.5f;
+        if (half < 0.5f) return path;
 
-        float K(float r) => Math.Min(Math.Clamp(r, 0.5f, minHalf) * 1.24f, minHalf);
-        var kTL = K(rTL);
-        var kTR = K(rTR);
-        var kBR = K(rBR);
-        var kBL = K(rBL);
+        // Split each quadrant on its diagonal. For slope u in [0,1], the outline
+        // is (u,1) / (1+u^n)^(1/n). Its analytic tangent gives the cubic handles.
+        // Three segments per octant keep the error below 0.012 DIP at k = 32.24.
+        const int steps = 3;
+        void Corner(float x, float y, int nx, int ny, float radius)
+        {
+            var (k, n) = GlassCorner.FromRadius(half, radius);
+            // Rotate the same arc into each corner. (nx,ny) is the initial outward normal.
+            SKPoint Point(double a, double b) => new(
+                (float)(x + nx * (b - k) - ny * (a - k)),
+                (float)(y + ny * (b - k) + nx * (a - k)));
 
-        // Cubic Bezier control-point factor approximating superellipse n = 3.2 continuity.
-        var cTL = kTL * 0.52f;
-        var cTR = kTR * 0.52f;
-        var cBR = kBR * 0.52f;
-        var cBL = kBL * 0.52f;
+            SKPoint outgoing = default;
+            for (var i = 0; i <= steps * 2; i++)
+            {
+                var u = Math.Min(i, 2 * steps - i) / (double)steps;
+                var f = 1 + Math.Pow(u, n);
+                var b = k * Math.Pow(f, -1 / n);
+                var a = u * b;
+                var da = b / (3 * steps * f);
+                var db = -da * Math.Pow(u, n - 1);
+                if (i > steps)
+                {
+                    (a, b) = (b, a);
+                    (da, db) = (-db, -da);
+                }
 
-        path.MoveTo(kTL, 0);
-        path.LineTo(w - kTR, 0);
-        path.CubicTo(w - cTR, 0, w, cTR, w, kTR);
-        path.LineTo(w, h - kBR);
-        path.CubicTo(w, h - cBR, w - cBR, h, w - kBR, h);
-        path.LineTo(kBL, h);
-        path.CubicTo(cBL, h, 0, h - cBL, 0, h - kBL);
-        path.LineTo(0, kTL);
-        path.CubicTo(0, cTL, cTL, 0, kTL, 0);
+                var point = Point(a, b);
+                if (i != 0) path.CubicTo(outgoing, Point(a - da, b - db), point);
+                else if (path.IsEmpty) path.MoveTo(point);
+                else path.LineTo(point);
+                outgoing = Point(a + da, b + db);
+            }
+        }
+
+        Corner(w, 0, 0, -1, rTR);
+        Corner(w, h, 1, 0, rBR);
+        Corner(0, h, 0, 1, rBL);
+        Corner(0, 0, -1, 0, rTL);
         path.Close();
         return path;
     }

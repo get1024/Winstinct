@@ -1,5 +1,3 @@
-using System.Text.Json;
-using Winstinct.Core.Launcher;
 using Winstinct.Core.SystemActions;
 
 namespace Winstinct.Core.Dictation;
@@ -54,7 +52,7 @@ public sealed class DictationVolumeLedger
 
         lock (_gate)
         {
-            AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, CoreJsonOptions.Indented));
+            JsonFile.TryWrite(_filePath, doc, CoreJsonOptions.Indented);
         }
     }
 
@@ -69,24 +67,12 @@ public sealed class DictationVolumeLedger
 
         lock (_gate)
         {
-            if (!File.Exists(_filePath)) return false;
+            var doc = JsonFile.ReadOrDefault<LedgerDocument>(_filePath, CoreJsonOptions.Indented);
+            if (doc is null || !doc.PendingRestore || !double.IsFinite(doc.VolumeLevel)) return false;
 
-            try
-            {
-                var doc = JsonSerializer.Deserialize<LedgerDocument>(File.ReadAllText(_filePath), CoreJsonOptions.Indented);
-                if (doc is null || !doc.PendingRestore || !double.IsFinite(doc.VolumeLevel))
-                {
-                    return false;
-                }
-
-                level = VolumeLevel.Clamp(doc.VolumeLevel);
-                wasMuted = doc.WasMuted;
-                return true;
-            }
-            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
-            {
-                return false;
-            }
+            level = VolumeLevel.Clamp(doc.VolumeLevel);
+            wasMuted = doc.WasMuted;
+            return true;
         }
     }
 
@@ -114,7 +100,7 @@ public sealed class DictationVolumeLedger
                     WasMuted = false,
                     SavedAtUtc = _clock().ToUniversalTime(),
                 };
-                AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(cleared, CoreJsonOptions.Indented));
+                JsonFile.TryWrite(_filePath, cleared, CoreJsonOptions.Indented);
             }
         }
     }

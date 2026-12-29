@@ -1,6 +1,5 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -35,9 +34,7 @@ public sealed class SnippetEditorScreen : IPaletteScreen
     private readonly SnippetEntry? _existing;
     private readonly Action<SnippetEntry>? _onSaved;
 
-    private readonly ScrollViewer _body;
-    private readonly TextBlock _headerTitle;
-    private readonly TextBlock _headerShortcutHint;
+    private readonly PaletteEditorForm _form;
     private readonly TextBlock _nameLabel;
     private readonly TextBox _nameBox;
     private readonly TextBlock _keywordLabel;
@@ -49,17 +46,11 @@ public sealed class SnippetEditorScreen : IPaletteScreen
     private readonly TextBox _contentBox;
     private readonly TextBlock _chipsLabel;
     private readonly List<Button> _chipButtons = [];
-    private readonly ContentControl _errorHost;
-    private readonly Button _cancelButton;
-    private readonly Button _saveButton;
-
-    private string? _errorMessage;
-    private PaletteTheme _theme;
 
     public string Placeholder => string.Empty;
     public bool ShowSearchBox => false;
     public IReadOnlyList<Row> Rows => [];
-    public Control? CustomBody => _body;
+    public Control? CustomBody => _form.Body;
     public string? CustomPrimaryTitle => L.Save;
 
     public event Action? RowsChanged { add { } remove { } }
@@ -77,41 +68,9 @@ public sealed class SnippetEditorScreen : IPaletteScreen
         _host = host;
         _existing = existing;
         _onSaved = onSaved;
-        _theme = host.CurrentTheme;
 
-        var root = new StackPanel
-        {
-            Spacing = 10,
-            Margin = new Thickness(18, 4, 18, 10),
-        };
-
-        // Header row
-        var header = new Grid { ColumnSpacing = 8 };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        _headerTitle = new TextBlock
-        {
-            Text = existing is null
-                ? L.CreateSnippet
-                : L.T("Edit Snippet", "编辑文本片段"),
-            FontSize = 17,
-            FontWeight = FontWeight.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        _headerShortcutHint = new TextBlock
-        {
-            Text = L.T("Ctrl+S to save · Esc to cancel", "Ctrl+S 保存 · Esc 取消"),
-            FontSize = 11.5,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        Grid.SetColumn(_headerShortcutHint, 1);
-        header.Children.Add(_headerTitle);
-        header.Children.Add(_headerShortcutHint);
-        root.Children.Add(header);
-
-        _errorHost = new ContentControl { IsVisible = false };
-        root.Children.Add(_errorHost);
+        _form = new PaletteEditorForm(
+            host, existing is null ? L.CreateSnippet : L.T("Edit Snippet", "编辑文本片段"), Save);
 
         // Name + Keyword side by side
         var topFields = new Grid { ColumnSpacing = 12 };
@@ -128,7 +87,7 @@ public sealed class SnippetEditorScreen : IPaletteScreen
         _nameBox = PreviewUi.CreateFormTextBox(
             watermark: L.T("e.g. Email Signature", "例如：邮件签名"),
             text: existing?.Name);
-        _nameBox.TextChanged += (_, _) => ClearError();
+        _nameBox.TextChanged += (_, _) => _form.Error.Clear();
         nameStack.Children.Add(_nameLabel);
         nameStack.Children.Add(PreviewUi.CreateFormField(_nameBox));
         topFields.Children.Add(nameStack);
@@ -145,12 +104,12 @@ public sealed class SnippetEditorScreen : IPaletteScreen
             text: existing?.Keyword,
             monospace: true,
             fontSize: 13);
-        _keywordBox.TextChanged += (_, _) => ClearError();
+        _keywordBox.TextChanged += (_, _) => _form.Error.Clear();
         keywordStack.Children.Add(_keywordLabel);
         keywordStack.Children.Add(PreviewUi.CreateFormField(_keywordBox));
         Grid.SetColumn(keywordStack, 1);
         topFields.Children.Add(keywordStack);
-        root.Children.Add(topFields);
+        _form.AddField(topFields);
 
         // Auto-expand option row
         var optionRow = new Grid { ColumnSpacing = 8 };
@@ -182,7 +141,7 @@ public sealed class SnippetEditorScreen : IPaletteScreen
             Grid.SetColumn(_globalAutoExpandHint, 1);
             optionRow.Children.Add(_globalAutoExpandHint);
         }
-        root.Children.Add(optionRow);
+        _form.AddField(optionRow);
 
         // Multi-line Content editor
         var contentSection = new StackPanel { Spacing = 4 };
@@ -218,7 +177,7 @@ public sealed class SnippetEditorScreen : IPaletteScreen
         _contentBox.MaxHeight = 126;
         _contentBox.TextChanged += (_, _) =>
         {
-            ClearError();
+            _form.Error.Clear();
             UpdateContentStats();
         };
         _nameBox.KeyDown += (_, e) =>
@@ -238,7 +197,7 @@ public sealed class SnippetEditorScreen : IPaletteScreen
             }
         };
         contentSection.Children.Add(PreviewUi.CreateFormField(_contentBox, padding: new Thickness(10, 8)));
-        root.Children.Add(contentSection);
+        _form.AddField(contentSection);
 
         // Clickable placeholder insertion chips
         var chipWrap = new WrapPanel { Orientation = Orientation.Horizontal };
@@ -270,34 +229,10 @@ public sealed class SnippetEditorScreen : IPaletteScreen
             _chipButtons.Add(chip);
             chipWrap.Children.Add(chip);
         }
-        root.Children.Add(chipWrap);
-
-        // Footer: Cancel / Save capsule buttons
-        var footer = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 2, 0, 0),
-        };
-
-        _cancelButton = PreviewUi.CreateModalButton(L.Cancel, ModalButtonRole.Cancel, Cancel);
-        _saveButton = PreviewUi.CreateModalButton(L.Save, ModalButtonRole.Primary, Save);
-        footer.Children.Add(_cancelButton);
-        footer.Children.Add(_saveButton);
-
-        root.Children.Add(footer);
-
-        _body = new ScrollViewer
-        {
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Content = root,
-        };
-        EdgeDissolve.AttachToScrollViewer(_body, topBand: 32, bottomBand: 28);
+        _form.AddField(chipWrap);
 
         UpdateContentStats();
-        ApplyTheme(_theme);
+        ApplyTheme(host.CurrentTheme);
     }
 
     public void Update(string query)
@@ -324,7 +259,7 @@ public sealed class SnippetEditorScreen : IPaletteScreen
             {
                 Shortcut = new Chord(VirtualKey.S, Control: true),
             },
-            new(L.Cancel, "\uE711", Cancel),
+            new(L.Cancel, "\uE711", _host.PopOrDismiss),
         };
 
         if (_existing is not null)
@@ -340,15 +275,7 @@ public sealed class SnippetEditorScreen : IPaletteScreen
         return items;
     }
 
-    public bool HandleKeyDown(KeyEventArgs e)
-    {
-        if (e.KeyModifiers == KeyModifiers.Control && e.Key is Key.S or Key.Enter)
-        {
-            Save();
-            return true;
-        }
-        return false;
-    }
+    public bool HandleKeyDown(KeyEventArgs e) => _form.HandleKeyDown(e);
 
     public void OnThemeChanged(PaletteTheme theme) => ApplyTheme(theme);
 
@@ -377,7 +304,7 @@ public sealed class SnippetEditorScreen : IPaletteScreen
         var name = (_nameBox.Text ?? string.Empty).Trim();
         if (name.Length == 0)
         {
-            ShowError(L.T("Snippet name is required.", "请输入文本片段名称。"));
+            _form.Error.Show(L.T("Snippet name is required.", "请输入文本片段名称。"));
             _nameBox.Focus();
             return;
         }
@@ -386,7 +313,7 @@ public sealed class SnippetEditorScreen : IPaletteScreen
         var normalizedContent = rawContent.Replace("\r\n", "\n", StringComparison.Ordinal);
         if (normalizedContent.Length == 0)
         {
-            ShowError(L.T("Snippet content cannot be empty.", "片段内容不能为空。"));
+            _form.Error.Show(L.T("Snippet content cannot be empty.", "片段内容不能为空。"));
             _contentBox.Focus();
             return;
         }
@@ -418,11 +345,11 @@ public sealed class SnippetEditorScreen : IPaletteScreen
             SnippetsFeature.NotifySnippetsChanged(_core);
             _onSaved?.Invoke(saved);
             _host.ShowNotice(L.T("Snippet saved", "文本片段已保存"));
-            CloseScreen();
+            _host.PopOrDismiss();
         }
         catch (Exception ex)
         {
-            ShowError(ex.Message);
+            _form.Error.Show(ex.Message);
             _host.ShowNotice(ex.Message, isError: true);
         }
     }
@@ -436,39 +363,12 @@ public sealed class SnippetEditorScreen : IPaletteScreen
             {
                 SnippetsFeature.NotifySnippetsChanged(_core);
                 _host.ShowNotice(L.T("Snippet deleted", "文本片段已删除"));
-                CloseScreen();
+                _host.PopOrDismiss();
             }
         }
         catch (Exception ex)
         {
             _host.ShowNotice(ex.Message, isError: true);
-        }
-    }
-
-    private void Cancel() => CloseScreen();
-
-    private void CloseScreen()
-    {
-        if (!_host.PopScreen())
-        {
-            _host.Dismiss();
-        }
-    }
-
-    private void ShowError(string message)
-    {
-        _errorMessage = message;
-        _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", message, NoticeBannerTone.Danger, _theme);
-        _errorHost.IsVisible = true;
-    }
-
-    private void ClearError()
-    {
-        if (_errorHost.IsVisible)
-        {
-            _errorHost.IsVisible = false;
-            _errorHost.Content = null;
-            _errorMessage = null;
         }
     }
 
@@ -481,9 +381,7 @@ public sealed class SnippetEditorScreen : IPaletteScreen
 
     private void ApplyTheme(PaletteTheme theme)
     {
-        _theme = theme;
-        _headerTitle.Foreground = theme.TextPrimary;
-        _headerShortcutHint.Foreground = theme.TextTertiary;
+        _form.ApplyTheme(theme);
         _nameLabel.Foreground = theme.TextSecondary;
         _keywordLabel.Foreground = theme.TextSecondary;
         _contentLabel.Foreground = theme.TextSecondary;
@@ -498,11 +396,6 @@ public sealed class SnippetEditorScreen : IPaletteScreen
         foreach (var chip in _chipButtons)
         {
             if (chip.Content is TextBlock tb) tb.Foreground = theme.TextSecondary;
-        }
-
-        if (_errorHost.IsVisible && !string.IsNullOrEmpty(_errorMessage))
-        {
-            _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", _errorMessage, NoticeBannerTone.Danger, theme);
         }
     }
 }

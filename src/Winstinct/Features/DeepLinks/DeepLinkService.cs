@@ -245,7 +245,7 @@ public static class DeepLinkService
             return;
         }
 
-        if (!TryResolveCommandId(slug, out var commandId))
+        if (!CommandNames.TryDeepLink(slug, out var commandId))
         {
             NotifyError(core, host, L.T($"Unknown command '{slug}'.", $"未知命令“{slug}”。"));
             return;
@@ -288,37 +288,6 @@ public static class DeepLinkService
                 break;
             }
         }
-    }
-
-    private static bool TryResolveCommandId(string slug, out CommandId commandId)
-    {
-        var normalized = slug.Replace("-", "", StringComparison.Ordinal).Replace("_", "", StringComparison.Ordinal);
-        if (Enum.TryParse(normalized, ignoreCase: true, out commandId))
-        {
-            return true;
-        }
-
-        CommandId? alias = slug.ToLowerInvariant() switch
-        {
-            "emoji" => CommandId.SearchEmoji,
-            "file-search" => CommandId.SearchFiles,
-            "dictionary" => CommandId.DefineWord,
-            "window-switcher" => CommandId.SwitchWindows,
-            "notes" => CommandId.ShowNotes,
-            "custom-commands" => CommandId.SearchCustomCommands,
-            "uninstall" => CommandId.UninstallApplications,
-            "automations" => CommandId.WindowsAutomations,
-            _ => null,
-        };
-
-        if (alias is { } resolved)
-        {
-            commandId = resolved;
-            return true;
-        }
-
-        commandId = default;
-        return false;
     }
 
     private static IPaletteHost EnsurePaletteHost(AppCore core, IPaletteHost? host)

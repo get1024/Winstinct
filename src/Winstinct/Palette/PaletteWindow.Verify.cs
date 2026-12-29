@@ -28,12 +28,28 @@ using Winstinct.Launcher;
 using Winstinct.Native;
 using Winstinct.UI;
 using Winstinct.UI.LiquidGlass;
+using Winstinct.Verification;
 using Path = System.IO.Path;
 
 namespace Winstinct.Palette;
 
 public sealed partial class PaletteWindow
 {
+    // Only deterministic, offscreen verification uses precomputed desktop textures.
+    private readonly BehindWindowCapture _behindCapture = new();
+
+    private void UseStudioBackdrop()
+    {
+        GlassPanel.AttachCapture(_behindCapture);
+        Closed += (_, _) => _behindCapture.Dispose();
+    }
+
+    private static string? VerificationSuite => Environment.GetEnvironmentVariable("WINSTINCT_VERIFY_SUITE")?.Trim().ToLowerInvariant();
+
+    internal static bool IsBackdropVerification =>
+        Environment.GetCommandLineArgs().Contains("--verify", StringComparer.OrdinalIgnoreCase) &&
+        VerificationSuite is "summon" or "live" or "ai-glass";
+
     private enum StudioBackdropStyle
     {
         DarkDefault,
@@ -47,16 +63,30 @@ public sealed partial class PaletteWindow
     /// squircle behind-window refraction, outer drop shadow, and in-app refracting capsules),
     /// executes deterministic CPU Skia optical self-tests across both SkSL and live backdrop-layer
     /// paths, and records frame geometry, optical telemetry, and index metrics.
-    /// Set <c>WINSTINCT_VERIFY_SUITE=light</c> to run only the Light Mode QA suite + optical tests.
+    /// Set <c>WINSTINCT_VERIFY_SUITE</c> to light, summon (reopens), live (moving background), or ai-glass.
     /// </summary>
     public async Task RunVerificationAsync(string outputDir)
     {
         Directory.CreateDirectory(outputDir);
+        if (VerificationSuite == "ai-glass")
+        {
+            await VerifyAiGlassAsync(outputDir);
+            return;
+        }
+        if (VerificationSuite == "live")
+        {
+            await VerifyLiveGlassAsync(outputDir);
+            return;
+        }
+        if (VerificationSuite == "summon")
+        {
+            await VerifySummonsAsync(outputDir);
+            return;
+        }
+        UseStudioBackdrop();
         _suppressDeactivateDismiss = true;
         var report = new StringBuilder();
-
-        var suiteFilter = Environment.GetEnvironmentVariable("WINSTINCT_VERIFY_SUITE")?.Trim();
-        var lightOnly = string.Equals(suiteFilter, "light", StringComparison.OrdinalIgnoreCase);
+        var lightOnly = VerificationSuite == "light";
         report.AppendLine($"verify_suite={(lightOnly ? "light" : "full")}");
 
         // Wait for the initial app catalog scan so real Start menu entries and icons populate.
@@ -323,7 +353,7 @@ public sealed partial class PaletteWindow
             }
 
             // Comprehensive Light Mode Optical Crystal QA Suite (L01–L27) + CPU Skia Optical Self-Tests.
-            var selfTestsOk = RunOpticalSelfTests(report);
+            var selfTestsOk = GlassOptics.Run(report);
             var liveOpticsOk = await RunLightModeVerificationSuiteAsync(outputDir, report);
             report.AppendLine($"light_optics_gate={(selfTestsOk && liveOpticsOk ? "PASS" : "FAIL")}");
 
@@ -334,6 +364,88 @@ public sealed partial class PaletteWindow
         finally
         {
             _core.Settings.WindowMode = originalWindowMode;
+        }
+    }
+
+    // Exercise the same preview entry points as the full suite without registering
+    // feature hooks. A supplied wallpaper also exercises DWM with no studio textures.
+    private async Task VerifyAiGlassAsync(string outputDir)
+    {
+        L.SetLanguage(CultureInfo.CurrentUICulture.Name);
+        var report = new StringBuilder();
+        var wallpaper = Environment.GetEnvironmentVariable("WINSTINCT_VERIFY_WALLPAPER");
+        using var bitmap = string.IsNullOrWhiteSpace(wallpaper) ? null : new Bitmap(wallpaper);
+        foreach (var dark in new[] { true, false })
+        {
+            var chat = dark ? "22-ai-chat.png" : "L21-ai-chat-light.png";
+            var diff = dark ? "23-quick-action-diff.png" : "L22-quick-action-diff-light.png";
+            await AIFeature.RenderChatPreviewPngAsync(_core, Path.Combine(outputDir, chat), dark);
+            await QuickActionDiffWindow.RenderPreviewPngAsync(_core, Path.Combine(outputDir, diff), dark);
+            if (bitmap is null) continue;
+            await CaptureLiveAsync(AIChatWindow.CreatePreview(_core, dark), chat);
+            await CaptureLiveAsync(QuickActionDiffWindow.CreatePreview(_core, dark), diff);
+        }
+        var ok = GlassOptics.Run(report);
+        await File.WriteAllTextAsync(Path.Combine(outputDir, "metrics.txt"), report.ToString());
+        if (!ok) throw new InvalidOperationException($"Glass checks failed. See {outputDir}.");
+
+        async Task CaptureLiveAsync(Window sample, string name)
+        {
+            var stage = new Window
+            {
+                Width = sample.Width + 320, Height = sample.Height + 192,
+                WindowStartupLocation = WindowStartupLocation.CenterScreen,
+                WindowDecorations = WindowDecorations.None, CanResize = false,
+                ShowInTaskbar = false, ShowActivated = false, Topmost = true,
+                Content = new Image { Source = bitmap, Stretch = Stretch.UniformToFill },
+            };
+            try
+            {
+                stage.Show();
+                sample.Topmost = true;
+                sample.Show(stage);
+                await Task.Delay(600);
+                var origin = stage.PointToScreen(default);
+                var size = PixelSize.FromSize(stage.ClientSize, stage.RenderScaling);
+                await CaptureScreenRectAsync(origin.X, origin.Y, size.Width, size.Height, Path.Combine(outputDir, "live-" + name));
+
+                // The foreground alone must retain alpha for the moving desktop.
+                var scale = sample.RenderScaling;
+                var root = (Control)sample.Content!;
+                using var rtb = new RenderTargetBitmap(PixelSize.FromSize(root.Bounds.Size, scale), new Vector(96 * scale, 96 * scale));
+                rtb.Render(root);
+                var path = Path.Combine(outputDir, "alpha-" + name);
+                rtb.Save(path, new PngBitmapEncoderOptions());
+                using var pixels = SKBitmap.Decode(path);
+                var alpha = pixels.GetPixel(pixels.Width / 2, (int)(17 * scale)).Alpha;
+                var translucent = pixels.Pixels.Count(p => p.Alpha is > 0 and < 204) / (double)(pixels.Width * pixels.Height);
+                report.AppendLine($"{name} acrylic={sample.ActualTransparencyLevel == WindowTransparencyLevel.AcrylicBlur} title_alpha={alpha} translucent={translucent:P1}");
+                if (alpha is 0 or > 180 || translucent < 0.75) throw new InvalidOperationException($"Unexpected glass opacity in {name}.");
+
+                if (sample is QuickActionDiffWindow diff)
+                {
+                    CheckHint(diff);
+                    sample.Width = sample.MinWidth;
+                    await Task.Delay(300);
+                    CheckHint(diff);
+                    await CaptureScreenRectAsync(origin.X, origin.Y, size.Width, size.Height, Path.Combine(outputDir, "narrow-" + name));
+                }
+            }
+            finally
+            {
+                sample.Close();
+                stage.Close();
+            }
+        }
+
+        void CheckHint(QuickActionDiffWindow diff)
+        {
+            var hint = diff.FooterHint;
+            var layout = hint.TextLayout;
+            report.AppendLine($"footer width={diff.ClientSize.Width} lines={layout.TextLines.Count} ink={layout.Width:F1} available={hint.Bounds.Width:F1}");
+            if (layout.TextLines.Any(line => line.HasCollapsed) || layout.Width > hint.Bounds.Width + 1 ||
+                layout.Height > hint.Bounds.Height + 1 || (diff.ClientSize.Width >= 620 && layout.TextLines.Count != 1))
+                throw new InvalidOperationException($"Quick Actions shortcut hint does not fit at {diff.ClientSize.Width} DIP.");
         }
     }
 
@@ -382,7 +494,7 @@ public sealed partial class PaletteWindow
         await Task.Delay(120);
 
         // L01: Compact Light capsule (750x56, r=28).
-        await SaveWindowPngWithStageAsync(Path.Combine(outputDir, "L01-compact-light.png"), colorfulStage);
+        await SaveWindowPngAsync(Path.Combine(outputDir, "L01-compact-light.png"), colorfulStage);
 
         // L02: Expanded Light Home over vibrant colorful waves behind MenuCapsule & ActionCapsule.
         _forceExpanded = true;
@@ -395,14 +507,14 @@ public sealed partial class PaletteWindow
 
         var menuDipRect = ResolveControlPanelDipRect(MenuCapsule, fallback: new Rect(8, 431, 36, 36));
         var actionDipRect = ResolveControlPanelDipRect(ActionCapsule, fallback: new Rect(552, 431, 190, 36));
-        using var l02Image = await SaveWindowPngWithStageAsync(Path.Combine(outputDir, "L02-home-light-colorful.png"), colorfulStage);
+        using var l02Image = await RenderWindowPngAsync(Path.Combine(outputDir, "L02-home-light-colorful.png"), colorfulStage);
 
         // L03: Expanded Light Home over pure #FFFFFF desktop backdrop (worst-case rim separation check).
         ApplyAlignedBackdrop(whiteStage);
         GlassPanel.InvalidateVisual();
         InvalidateGlassOverlays();
         await Task.Delay(160);
-        using var l03Image = await SaveWindowPngWithStageAsync(Path.Combine(outputDir, "L03-home-light-white.png"), whiteStage);
+        using var l03Image = await RenderWindowPngAsync(Path.Combine(outputDir, "L03-home-light-white.png"), whiteStage);
 
         // L04: 4x magnified SkSL capsule comparison strip (Colorful vs Pure White).
         var skslOrigin = new SKPoint((float)(PaletteTheme.Size.ShadowGutter * scale), (float)(PaletteTheme.Size.ShadowGutter * scale));
@@ -425,7 +537,7 @@ public sealed partial class PaletteWindow
         await Task.Delay(200);
         InvalidateGlassOverlays();
         await Task.Delay(100);
-        await SaveWindowPngWithStageAsync(Path.Combine(outputDir, "L05-actions-menu-light.png"), colorfulStage);
+        await SaveWindowPngAsync(Path.Combine(outputDir, "L05-actions-menu-light.png"), colorfulStage);
         CloseMenu(restoreFocus: false);
 
         // L06: App PopoverMenu (AttachedCorner.BottomLeft above MenuCapsule).
@@ -435,7 +547,7 @@ public sealed partial class PaletteWindow
         await Task.Delay(200);
         InvalidateGlassOverlays();
         await Task.Delay(100);
-        await SaveWindowPngWithStageAsync(Path.Combine(outputDir, "L06-app-menu-light.png"), colorfulStage);
+        await SaveWindowPngAsync(Path.Combine(outputDir, "L06-app-menu-light.png"), colorfulStage);
         CloseMenu(restoreFocus: false);
 
         // L11 & L07: File Search split-pane + Filter PopoverMenu anchored to FilterButton.
@@ -444,13 +556,13 @@ public sealed partial class PaletteWindow
         _dissolve.Refresh();
         InvalidateGlassOverlays();
         await Task.Delay(140);
-        await SaveWindowPngWithStageAsync(Path.Combine(outputDir, "L11-file-search-light.png"), colorfulStage);
+        await SaveWindowPngAsync(Path.Combine(outputDir, "L11-file-search-light.png"), colorfulStage);
 
         OpenMenu(MenuKind.Filter);
         await Task.Delay(200);
         InvalidateGlassOverlays();
         await Task.Delay(100);
-        await SaveWindowPngWithStageAsync(Path.Combine(outputDir, "L07-filter-menu-light.png"), colorfulStage);
+        await SaveWindowPngAsync(Path.Combine(outputDir, "L07-filter-menu-light.png"), colorfulStage);
         CloseMenu(restoreFocus: false);
 
         // L08 & L09: Integrated Light Mode NoticePill (status + volume).
@@ -462,12 +574,12 @@ public sealed partial class PaletteWindow
         _dissolve.Refresh();
         InvalidateGlassOverlays();
         await Task.Delay(140);
-        await SaveWindowPngWithStageAsync(Path.Combine(outputDir, "L08-notice-pill-status-light.png"), colorfulStage);
+        await SaveWindowPngAsync(Path.Combine(outputDir, "L08-notice-pill-status-light.png"), colorfulStage);
 
         ShowVolumeNotice(0.68, isMuted: false, isMic: false);
         InvalidateGlassOverlays();
         await Task.Delay(140);
-        await SaveWindowPngWithStageAsync(Path.Combine(outputDir, "L09-notice-pill-volume-light.png"), colorfulStage);
+        await SaveWindowPngAsync(Path.Combine(outputDir, "L09-notice-pill-volume-light.png"), colorfulStage);
         NoticePill.IsVisible = false;
         SearchBox.Text = "";
 
@@ -477,7 +589,7 @@ public sealed partial class PaletteWindow
         _dissolve.Refresh();
         InvalidateGlassOverlays();
         await Task.Delay(120);
-        await SaveWindowPngWithStageAsync(Path.Combine(outputDir, "L13-calculator-light.png"), colorfulStage);
+        await SaveWindowPngAsync(Path.Combine(outputDir, "L13-calculator-light.png"), colorfulStage);
 
         // L14: Clipboard History split-pane in Light Mode (seed temporary items only if empty).
         var seededClipboardIds = new List<string>();
@@ -494,7 +606,7 @@ public sealed partial class PaletteWindow
             _dissolve.Refresh();
             InvalidateGlassOverlays();
             await Task.Delay(120);
-            await SaveWindowPngWithStageAsync(Path.Combine(outputDir, "L14-clipboard-light.png"), colorfulStage);
+            await SaveWindowPngAsync(Path.Combine(outputDir, "L14-clipboard-light.png"), colorfulStage);
         }
         finally
         {
@@ -519,7 +631,7 @@ public sealed partial class PaletteWindow
             GlassPanel.InvalidateVisual();
             InvalidateGlassOverlays();
             await Task.Delay(140);
-            await SaveWindowPngWithStageAsync(Path.Combine(outputDir, "L12-home-widgets-light.png"), colorfulStage);
+            await SaveWindowPngAsync(Path.Combine(outputDir, "L12-home-widgets-light.png"), colorfulStage);
         }
         finally
         {
@@ -544,12 +656,12 @@ public sealed partial class PaletteWindow
         report.AppendLine("light_subwindows=ok");
 
         // Live optical pixel telemetry on SkSL (L02/L03) and live DWM (L15/L16) MenuCapsule regions.
-        var l02Stats = MeasureLiveCapsuleStats(l02Image, skslOrigin, scale, menuDipRect);
-        var l03Stats = MeasureLiveCapsuleStats(l03Image, skslOrigin, scale, menuDipRect);
+        var l02Stats = GlassOptics.MeasureCapsule(l02Image, skslOrigin, scale, menuDipRect);
+        var l03Stats = GlassOptics.MeasureCapsule(l03Image, skslOrigin, scale, menuDipRect);
         using var l15Img = dwmResult.L15Image;
         using var l16Img = dwmResult.L16Image;
-        var l15Stats = MeasureLiveCapsuleStats(l15Img, dwmResult.PanelOrigin, dwmResult.Scale, menuDipRect);
-        var l16Stats = MeasureLiveCapsuleStats(l16Img, dwmResult.PanelOrigin, dwmResult.Scale, menuDipRect);
+        var l15Stats = GlassOptics.MeasureCapsule(l15Img, dwmResult.PanelOrigin, dwmResult.Scale, menuDipRect);
+        var l16Stats = GlassOptics.MeasureCapsule(l16Img, dwmResult.PanelOrigin, dwmResult.Scale, menuDipRect);
         var skslVsDwmWhiteDelta = Math.Abs(l03Stats.ClearAnnulusMeanLuma - l16Stats.ClearAnnulusMeanLuma);
 
         report.AppendLine(FormattableString.Invariant($"live_l02_menu_luma={l02Stats.ClearAnnulusMeanLuma:0.000}"));
@@ -577,6 +689,107 @@ public sealed partial class PaletteWindow
             : $"live_light_telemetry=FAIL ({string.Join(", ", liveChecks)})");
         return liveOk;
     }
+
+    // A delayed screenshot misses the previous HWND surface. Sample an empty spot in the
+    // header on a worker throughout Show(), including while the UI thread is busy.
+    private async Task VerifySummonsAsync(string outputDir)
+    {
+        _suppressDeactivateDismiss = true;
+        _core.Settings.FollowCursor = false;
+        RequestedThemeVariant = ThemeVariant.Dark;
+        ResolveAnchor();
+        var (origin, scale, _) = _anchor!.Value;
+        var x = origin.X + (int)(410 * scale);
+        var y = origin.Y + (int)(28 * scale);
+        var stage = new Window
+        {
+            Width = PaletteTheme.Size.PanelWidth, Height = PaletteTheme.Size.PanelHeight,
+            Position = origin, WindowDecorations = WindowDecorations.None,
+            ShowInTaskbar = false, ShowActivated = false, Topmost = true, Background = Brushes.Red,
+        };
+        var report = new StringBuilder();
+        var failures = 0;
+        stage.Show();
+        try
+        {
+            for (var i = 0; i < 12; i++)
+            {
+                var red = i % 2 == 0;
+                stage.Background = red ? Brushes.Red : Brushes.Blue;
+                _core.Settings.WindowMode = i < 6 ? Core.Settings.WindowMode.Expanded : Core.Settings.WindowMode.Compact;
+                // A fixed delay can leave the previous window or another topmost
+                // surface above the reference color before Toggle has even run.
+                if (stage.TryGetPlatformHandle() is { } handle)
+                    Win32.SetWindowPos(handle.Handle, Win32.HWND_TOPMOST, 0, 0, 0, 0,
+                        Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
+                var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var samples = Task.Run(() => SampleHeader(x, y, red, ready));
+                await ready.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                if (i % 3 == 2)
+                {
+                    // Dismiss before the first render callback, then immediately reopen.
+                    Toggle();
+                    Dismiss();
+                }
+                Toggle();
+                var values = await samples;
+                var stale = values.Count(v => v < -40);
+                // The bare stage scores 255, dark glass ~150, and stale glass ~-150.
+                if (values[0] < 220 || values[^1] is < 70 or > 210 || stale > 0 || !SearchBox.IsFocused) failures++;
+                report.AppendLine($"{i} {_core.Settings.WindowMode} samples={values.Count} start={values[0]} end={values[^1]} " +
+                    $"stale={stale} search={SearchBox.IsFocused} foreground={Win32.GetForegroundWindow() == _hwnd}");
+                Dismiss();
+            }
+        }
+        finally
+        {
+            Dismiss();
+            stage.Close();
+        }
+        report.AppendLine($"failures={failures}");
+        await File.WriteAllTextAsync(Path.Combine(outputDir, "metrics.txt"), report.ToString());
+        if (failures > 0) throw new InvalidOperationException($"{failures} palette summon checks failed. See {outputDir}.");
+    }
+
+    private static List<int> SampleHeader(int x, int y, bool red, TaskCompletionSource ready)
+    {
+        var dc = Win32.GetDC(IntPtr.Zero);
+        try
+        {
+            int Read()
+            {
+                var pixel = GetPixel(dc, x, y);
+                var difference = (int)(pixel & 255) - (int)((pixel >> 16) & 255);
+                return red ? difference : -difference;
+            }
+            // Establish the bare stage before requesting the summon. Preserve
+            // every subsequent reading, including the first frame of the HWND.
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            var consecutive = 0;
+            int baseline;
+            do
+            {
+                baseline = Read();
+                consecutive = baseline >= 220 ? consecutive + 1 : 0;
+                if (consecutive < 2) Thread.Sleep(4);
+            } while (consecutive < 2 && timer.Elapsed.TotalSeconds < 2);
+            var readings = new List<int> { baseline };
+            ready.TrySetResult();
+            timer.Restart();
+            consecutive = 0;
+            do
+            {
+                readings.Add(Read());
+                consecutive = readings[^1] is >= 70 and <= 210 ? consecutive + 1 : 0;
+                Thread.Sleep(2);
+            } while (consecutive < 5 && timer.Elapsed.TotalSeconds < 4);
+            return readings;
+        }
+        finally { Win32.ReleaseDC(IntPtr.Zero, dc); }
+    }
+
+    [DllImport("gdi32.dll")]
+    private static extern uint GetPixel(IntPtr dc, int x, int y);
 
     private sealed record LiveDwmCaptureResult(SKImage L15Image, SKImage L16Image, SKPoint PanelOrigin, double Scale);
 
@@ -645,7 +858,7 @@ public sealed partial class PaletteWindow
         try
         {
             await Task.Delay(320);
-            _behindCapture.CaptureScreenRect(panelX, panelY, panelW, panelH, scale);
+            CapturePanelBackdrop(panelX, panelY, panelW, panelH, scale);
 
             _anchor = (new PixelPoint(panelX, panelY), scale, dpi);
             _appliedHeight = 0;
@@ -687,7 +900,7 @@ public sealed partial class PaletteWindow
             stage.Content = null;
             stage.Background = Brushes.White;
             await Task.Delay(300);
-            _behindCapture.CaptureScreenRect(panelX, panelY, panelW, panelH, scale);
+            CapturePanelBackdrop(panelX, panelY, panelW, panelH, scale);
 
             PopToRoot();
             _forceExpanded = true;
@@ -752,11 +965,21 @@ public sealed partial class PaletteWindow
         return fallback;
     }
 
+    private async Task SaveWindowPngAsync(string path, bool isDark)
+    {
+        using var image = await RenderWindowPngAsync(path, stageImage: null, isDark);
+    }
+
+    private async Task SaveWindowPngAsync(string path, SKImage stageImage)
+    {
+        using var image = await RenderWindowPngAsync(path, stageImage);
+    }
+
     /// <summary>
     /// Renders OuterGutter via Avalonia <see cref="RenderTargetBitmap"/> and composites it cleanly
     /// over a pre-built aligned studio stage image, returning the final composited <see cref="SKImage"/>.
     /// </summary>
-    private async Task<SKImage> SaveWindowPngWithStageAsync(string path, SKImage stageImage)
+    private async Task<SKImage> RenderWindowPngAsync(string path, SKImage? stageImage, bool isDark = false)
     {
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
         var scale = CurrentScale();
@@ -775,13 +998,24 @@ public sealed partial class PaletteWindow
 
         using var outSurface = SKSurface.Create(new SKImageInfo(pxW, pxH, SKColorType.Bgra8888, SKAlphaType.Premul));
         var c = outSurface.Canvas;
-        c.DrawImage(stageImage, new SKRect(0, 0, pxW, pxH), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None));
+        if (stageImage is null)
+            BehindWindowCapture.DrawStudioBackdrop(c, pxW, pxH, isDark, scale);
+        else
+            c.DrawImage(stageImage, new SKRect(0, 0, pxW, pxH), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None));
         if (fgImage is not null) c.DrawImage(fgImage, 0, 0);
 
         var finalImg = outSurface.Snapshot();
-        using var encoded = finalImg.Encode(SKEncodedImageFormat.Png, 100);
-        await File.WriteAllBytesAsync(path, encoded.ToArray());
-        return finalImg;
+        try
+        {
+            using var encoded = finalImg.Encode(SKEncodedImageFormat.Png, 100);
+            await File.WriteAllBytesAsync(path, encoded.ToArray());
+            return finalImg;
+        }
+        catch
+        {
+            finalImg.Dispose();
+            throw;
+        }
     }
 
     private static SKImage CreateBackdropStageImage(int width, int height, StudioBackdropStyle style, double scale)
@@ -796,10 +1030,10 @@ public sealed partial class PaletteWindow
         switch (style)
         {
             case StudioBackdropStyle.DarkDefault:
-                DrawStudioBackdrop(canvas, width, height, isDark: true, scale);
+                BehindWindowCapture.DrawStudioBackdrop(canvas, width, height, isDark: true, scale);
                 return;
             case StudioBackdropStyle.LightStudio:
-                DrawStudioBackdrop(canvas, width, height, isDark: false, scale);
+                BehindWindowCapture.DrawStudioBackdrop(canvas, width, height, isDark: false, scale);
                 return;
             case StudioBackdropStyle.LightPureWhite:
                 canvas.Clear(SKColors.White);
@@ -953,809 +1187,13 @@ public sealed partial class PaletteWindow
         return new SKRect(left, top, right, bottom);
     }
 
-    private readonly record struct LiveCapsuleStats(float ClearAnnulusMeanLuma, float ClearAnnulusMeanChroma, float PerimeterMinLuma);
-
-    /// <summary>
-    /// Samples the clear optical glass annulus of the circular 36×36 <c>MenuCapsule</c>
-    /// (radius 8..14 DIP from center, cleanly avoiding the center 14×8 hamburger icon bars)
-    /// and its outer perimeter band (distIn 0.2..4.5 DIP) directly from a captured PNG.
-    /// </summary>
-    private static LiveCapsuleStats MeasureLiveCapsuleStats(SKImage image, SKPoint panelOrigin, double scale, Rect menuDip)
-    {
-        var pixels = ReadPremulBgra(image, out var w, out var h);
-        var cx = panelOrigin.X + (float)((menuDip.X + menuDip.Width * 0.5) * scale);
-        var cy = panelOrigin.Y + (float)((menuDip.Y + menuDip.Height * 0.5) * scale);
-        var radius = (float)(Math.Min(menuDip.Width, menuDip.Height) * 0.5 * scale);
-        var s = (float)scale;
-
-        var x0 = Math.Clamp((int)Math.Floor(cx - radius - 1), 0, w - 1);
-        var x1 = Math.Clamp((int)Math.Ceiling(cx + radius + 1), 0, w - 1);
-        var y0 = Math.Clamp((int)Math.Floor(cy - radius - 1), 0, h - 1);
-        var y1 = Math.Clamp((int)Math.Ceiling(cy + radius + 1), 0, h - 1);
-
-        double lumaSum = 0;
-        double chromaSum = 0;
-        var annulusCount = 0;
-        var perimMinLuma = 1.0f;
-
-        for (var y = y0; y <= y1; y++)
-        {
-            for (var x = x0; x <= x1; x++)
-            {
-                var dx = (x + 0.5f) - cx;
-                var dy = (y + 0.5f) - cy;
-                var distFromCenter = MathF.Sqrt(dx * dx + dy * dy);
-                var distInDip = (radius - distFromCenter) / s;
-                var distCenterDip = distFromCenter / s;
-
-                var idx = (y * w + x) * 4;
-                var (r, g, b, _) = Unpremul(pixels, idx);
-                var luma = Luma(r, g, b);
-
-                if (distInDip >= 0.2f && distInDip <= 4.5f)
-                {
-                    if (luma < perimMinLuma) perimMinLuma = luma;
-                }
-
-                // Clear glass annulus around center bars (bars span ~[-7..7] x [-3..3] DIP).
-                if (distCenterDip >= 8.5f && distInDip >= 4.0f)
-                {
-                    lumaSum += luma;
-                    chromaSum += Chroma(r, g, b);
-                    annulusCount++;
-                }
-            }
-        }
-
-        return new LiveCapsuleStats(
-            ClearAnnulusMeanLuma: annulusCount > 0 ? (float)(lumaSum / annulusCount) : 1f,
-            ClearAnnulusMeanChroma: annulusCount > 0 ? (float)(chromaSum / annulusCount) : 0f,
-            PerimeterMinLuma: perimMinLuma);
-    }
-
-    // =========================================================================
-    // Deterministic CPU Skia Optical Self-Tests (LensSksl + RenderBackdropLayer)
-    // =========================================================================
-
-    private static bool RunOpticalSelfTests(StringBuilder report)
-    {
-        var allPassed = true;
-
-        void RunCheck(string name, Func<(bool Ok, string Detail)> test)
-        {
-            try
-            {
-                var (ok, detail) = test();
-                if (!ok) allPassed = false;
-                report.AppendLine($"selftest_{name}={(ok ? "PASS" : "FAIL")} ({detail})");
-            }
-            catch (Exception ex)
-            {
-                allPassed = false;
-                report.AppendLine($"selftest_{name}=FAIL (exception: {ex.GetType().Name}: {ex.Message})");
-            }
-        }
-
-        RunCheck("shader_compile_and_premul", TestShaderCompileAndPremulSafety);
-        RunCheck("preset_anti_slab_contract", TestPresetAntiSlabContract);
-        RunCheck("light_colorful_hue_survival", TestLightColorfulHueSurvival);
-        RunCheck("snell_refraction_and_parity", TestSnellRefractionAndParity);
-        RunCheck("white_bg_rim_and_dual_fresnel", TestWhiteBgRimAndDualFresnel);
-        RunCheck("dark_mode_non_regression", TestDarkModeNonRegression);
-        RunCheck("uneven_corners_and_intensity_scaling", TestUnevenCornersAndIntensityScaling);
-
-        return allPassed;
-    }
-
-    private static (bool Ok, string Detail) TestShaderCompileAndPremulSafety()
-    {
-        LiquidGlassShaders.WarmUp();
-        if (LiquidGlassShaders.Backdrop is null) return (false, "Backdrop SkSL failed to compile");
-        if (LiquidGlassShaders.Lens is null) return (false, "Lens SkSL failed to compile");
-
-        var issues = new List<string>();
-        foreach (var isDark in new[] { false, true })
-        {
-            var preset = LiquidGlassSurface.ResolvePreset(LiquidGlassVariant.Capsule, isDark) with { ShadowElevation = 0 };
-            foreach (var fallback in new[] { false, true })
-            {
-                var pathName = $"{(isDark ? "dark" : "light")}/{(fallback ? "fallback" : "sksl")}";
-                // Transparent canvas: verifies premul invariant, zero alpha outside SDF, full alpha inside.
-                using var img = RenderLensScene(
-                    36, 36, pad: 8, 18, 18, 18, 18, isDark, preset, refractionScale: 1f, forceBackdropLayer: fallback,
-                    drawBackdrop: (c, _, _) => c.Clear(SKColors.Transparent));
-                var px = ReadPremulBgra(img, out var w, out var h);
-                for (var i = 0; i < px.Length; i += 4)
-                {
-                    var a = px[i + 3];
-                    if (px[i] > a || px[i + 1] > a || px[i + 2] > a)
-                    {
-                        issues.Add($"{pathName}:premul_violation@{i / 4}");
-                        break;
-                    }
-                }
-                if (px[3] != 0) issues.Add($"{pathName}:outside_alpha={px[3]}");
-                var centerIdx = ((8 + 18) * w + (8 + 18)) * 4;
-                if (px[centerIdx + 3] != 255) issues.Add($"{pathName}:center_alpha={px[centerIdx + 3]}");
-            }
-        }
-
-        return (issues.Count == 0, issues.Count == 0 ? "Backdrop+Lens compiled, premul+mask clean across Dark/Light x SkSL/Fallback" : string.Join("; ", issues));
-    }
-
-    private static (bool Ok, string Detail) TestPresetAntiSlabContract()
-    {
-        var issues = new List<string>();
-        foreach (var variant in Enum.GetValues<LiquidGlassVariant>())
-        {
-            foreach (var isDark in new[] { true, false })
-            {
-                var p = LiquidGlassSurface.ResolvePreset(variant, isDark);
-                if (p.BlurSigma <= 0 || p.Refraction <= 0 || p.BevelWidth <= 0 || p.RimBoost <= 0 || p.CornerRadius <= 0 || p.TintAlpha <= 0 || p.TintAlpha >= 1)
-                {
-                    issues.Add($"{variant}/{(isDark ? "dark" : "light")}:invalid_bounds");
-                }
-                if (!isDark)
-                {
-                    var maxTint = variant is LiquidGlassVariant.Capsule or LiquidGlassVariant.Bar or LiquidGlassVariant.Composer ? 0.35 : 0.55;
-                    if (p.TintAlpha > maxTint)
-                    {
-                        issues.Add($"{variant}/light:TintAlpha={p.TintAlpha:0.##}>{maxTint:0.##}");
-                    }
-                }
-            }
-        }
-
-        var darkCap = LiquidGlassSurface.ResolvePreset(LiquidGlassVariant.Capsule, isDark: true);
-        var darkMenu = LiquidGlassSurface.ResolvePreset(LiquidGlassVariant.PopoverMenu, isDark: true);
-        if (darkCap.TintAlpha > 0.15) issues.Add($"dark_capsule_tint={darkCap.TintAlpha:0.###}");
-        if (darkMenu.TintAlpha < 0.25 || darkMenu.TintAlpha > 0.50) issues.Add($"dark_menu_tint={darkMenu.TintAlpha:0.###}");
-
-        return (issues.Count == 0, issues.Count == 0 ? "all 6 variants x 2 themes satisfy anti-slab + Dark baseline contracts" : string.Join("; ", issues));
-    }
-
-    private static (bool Ok, string Detail) TestLightColorfulHueSurvival()
-    {
-        var issues = new List<string>();
-        var capPreset = LiquidGlassSurface.ResolvePreset(LiquidGlassVariant.Capsule, isDark: false);
-        var menuPreset = LiquidGlassSurface.ResolvePreset(LiquidGlassVariant.PopoverMenu, isDark: false);
-        var summary = new List<string>();
-
-        static void DrawTwoToneBackdrop(SKCanvas c, int cw, int ch)
-        {
-            using var leftPaint = new SKPaint { Color = new SKColor(72, 152, 255) };
-            using var rightPaint = new SKPaint { Color = new SKColor(240, 120, 140) };
-            c.DrawRect(0, 0, cw * 0.5f, ch, leftPaint);
-            c.DrawRect(cw * 0.5f, 0, cw * 0.5f, ch, rightPaint);
-        }
-
-        foreach (var fallback in new[] { false, true })
-        {
-            var mode = fallback ? "fallback" : "sksl";
-
-            // 1. 36x36 circular MenuCapsule & 180x36 pill ActionCapsule.
-            foreach (var (label, w, h, r) in new[] { ("circle36", 36, 36, 18f), ("pill180", 180, 36, 18f) })
-            {
-                using var img = RenderLensScene(w, h, pad: 12, r, r, r, r, isDark: false, capPreset, 1f, fallback, DrawTwoToneBackdrop);
-                var stats = AnalyzeTwoToneInterior(img, 12, 12, w, h, inset: 5);
-                if (stats.MeanLuma >= 0.90f) issues.Add($"{mode}/{label}:luma={stats.MeanLuma:0.000}");
-                if (stats.P90Luma >= 0.94f) issues.Add($"{mode}/{label}:p90={stats.P90Luma:0.000}");
-                if (stats.MeanChroma < 0.18f) issues.Add($"{mode}/{label}:chroma={stats.MeanChroma:0.000}");
-                if (stats.LeftMeanB <= stats.LeftMeanR + 0.10f) issues.Add($"{mode}/{label}:left_blue_lost");
-                if (stats.RightMeanR <= stats.RightMeanB + 0.08f) issues.Add($"{mode}/{label}:right_coral_lost");
-                if (stats.RgbStdDev < 0.06f) issues.Add($"{mode}/{label}:stddev={stats.RgbStdDev:0.000}");
-                if (label == "circle36")
-                {
-                    summary.Add(FormattableString.Invariant($"{mode}:luma={stats.MeanLuma:0.000},chroma={stats.MeanChroma:0.000}"));
-                }
-            }
-
-            // 2. 312x200 PopoverMenu Light.
-            using var menuImg = RenderLensScene(312, 200, pad: 14, 16, 16, 16, 16, isDark: false, menuPreset, 1f, fallback, DrawTwoToneBackdrop);
-            var menuStats = AnalyzeTwoToneInterior(menuImg, 14, 14, 312, 200, inset: 12);
-            if (menuStats.MeanLuma >= 0.93f) issues.Add($"{mode}/popover:luma={menuStats.MeanLuma:0.000}");
-            if (menuStats.MeanChroma < 0.10f) issues.Add($"{mode}/popover:chroma={menuStats.MeanChroma:0.000}");
-            if (menuStats.LeftMeanB <= menuStats.LeftMeanR + 0.06f) issues.Add($"{mode}/popover:left_blue_lost");
-            if (menuStats.RightMeanR <= menuStats.RightMeanB + 0.05f) issues.Add($"{mode}/popover:right_coral_lost");
-
-            // 3. Neutrality check on pure white #FFFFFF (zero visible blue cast).
-            using var whiteImg = RenderLensScene(36, 36, pad: 12, 18, 18, 18, 18, isDark: false, capPreset, 1f, fallback, (c, _, _) => c.Clear(SKColors.White));
-            var whiteStats = AnalyzeTwoToneInterior(whiteImg, 12, 12, 36, 36, inset: 6);
-            if (whiteStats.MeanChroma > 0.03f) issues.Add($"{mode}/white_neutrality:chroma={whiteStats.MeanChroma:0.000}");
-        }
-
-        return (issues.Count == 0, issues.Count == 0 ? string.Join(", ", summary) : string.Join("; ", issues));
-    }
-
-    private static (bool Ok, string Detail) TestSnellRefractionAndParity()
-    {
-        var issues = new List<string>();
-        var capPreset = LiquidGlassSurface.ResolvePreset(LiquidGlassVariant.Capsule, isDark: false);
-        var zeroRefPreset = capPreset with { Refraction = 0.0, Dispersion = 0.0 };
-
-        static void DrawStripedBackdrop(SKCanvas c, int cw, int ch)
-        {
-            using var blue = new SKPaint { Color = new SKColor(59, 130, 246) };
-            using var light = new SKPaint { Color = new SKColor(248, 250, 252) };
-            for (var y = 0; y < ch; y += 8)
-            {
-                for (var x = 0; x < cw; x += 8)
-                {
-                    c.DrawRect(x, y, 8, 8, (((x / 8) + (y / 8)) & 1) == 0 ? blue : light);
-                }
-            }
-        }
-
-        static void DrawTwoToneBackdrop(SKCanvas c, int cw, int ch)
-        {
-            using var leftPaint = new SKPaint { Color = new SKColor(72, 152, 255) };
-            using var rightPaint = new SKPaint { Color = new SKColor(240, 120, 140) };
-            c.DrawRect(0, 0, cw * 0.5f, ch, leftPaint);
-            c.DrawRect(cw * 0.5f, 0, cw * 0.5f, ch, rightPaint);
-        }
-
-        var skslBevelDelta = 0f;
-        var fbBevelDelta = 0f;
-
-        foreach (var fallback in new[] { false, true })
-        {
-            var mode = fallback ? "fallback" : "sksl";
-            using var withRef = RenderLensScene(36, 36, pad: 12, 18, 18, 18, 18, isDark: false, capPreset, 1f, fallback, DrawStripedBackdrop);
-            using var noRef = RenderLensScene(36, 36, pad: 12, 18, 18, 18, 18, isDark: false, zeroRefPreset, 1f, fallback, DrawStripedBackdrop);
-            var delta = MeasureCircleBevelDelta(withRef, noRef, 12, 12, 36, minDistIn: 1.5f, maxDistIn: (float)capPreset.BevelWidth);
-            if (fallback) fbBevelDelta = delta; else skslBevelDelta = delta;
-            if (delta < 3.0f / 255f) issues.Add($"{mode}:bevel_delta={delta * 255f:0.00}/255");
-        }
-
-        // SkSL <-> RenderBackdropLayer parity over vibrant two-tone scene.
-        using var skslColor = RenderLensScene(36, 36, pad: 12, 18, 18, 18, 18, isDark: false, capPreset, 1f, false, DrawTwoToneBackdrop);
-        using var fbColor = RenderLensScene(36, 36, pad: 12, 18, 18, 18, 18, isDark: false, capPreset, 1f, true, DrawTwoToneBackdrop);
-        var sStats = AnalyzeTwoToneInterior(skslColor, 12, 12, 36, 36, inset: 5);
-        var fStats = AnalyzeTwoToneInterior(fbColor, 12, 12, 36, 36, inset: 5);
-        var dLuma = MathF.Abs(sStats.MeanLuma - fStats.MeanLuma);
-        var dChroma = MathF.Abs(sStats.MeanChroma - fStats.MeanChroma);
-        if (dLuma > 0.08f) issues.Add($"parity_dLuma={dLuma:0.000}");
-        if (dChroma > 0.10f) issues.Add($"parity_dChroma={dChroma:0.000}");
-
-        return (
-            issues.Count == 0,
-            issues.Count == 0
-                ? FormattableString.Invariant($"bevelDelta sksl={skslBevelDelta * 255f:0.0}/255 fb={fbBevelDelta * 255f:0.0}/255, parity dLuma={dLuma:0.000} dChroma={dChroma:0.000}")
-                : string.Join("; ", issues));
-    }
-
-    private static (bool Ok, string Detail) TestWhiteBgRimAndDualFresnel()
-    {
-        var issues = new List<string>();
-        var capPreset = LiquidGlassSurface.ResolvePreset(LiquidGlassVariant.Capsule, isDark: false);
-        var details = new List<string>();
-
-        foreach (var fallback in new[] { false, true })
-        {
-            var mode = fallback ? "fallback" : "sksl";
-            using var circle = RenderLensScene(36, 36, pad: 12, 18, 18, 18, 18, isDark: false, capPreset, 1f, fallback, (c, _, _) => c.Clear(SKColors.White));
-            var profile = MeasureCircleFresnelProfile(circle, 12, 12, 36);
-
-            if (profile.PerimeterMinLuma > 0.90f) issues.Add($"{mode}/circle:perimMin={profile.PerimeterMinLuma:0.000}");
-            if (profile.InteriorMeanLuma > 0.975f) issues.Add($"{mode}/circle:interiorClipped={profile.InteriorMeanLuma:0.000}");
-            if (profile.TopSpecLuma - profile.TopTroughLuma < 4.0f / 255f)
-            {
-                issues.Add($"{mode}/circle:topSpec({profile.TopSpecLuma:0.000})-topTrough({profile.TopTroughLuma:0.000})<4/255");
-            }
-            if (profile.BotSpecLuma - profile.BotTroughLuma < 3.0f / 255f)
-            {
-                issues.Add($"{mode}/circle:botSpec({profile.BotSpecLuma:0.000})-botTrough({profile.BotTroughLuma:0.000})<3/255");
-            }
-
-            // Also verify 180x36 pill perimeter contrast on pure white.
-            using var pill = RenderLensScene(180, 36, pad: 12, 18, 18, 18, 18, isDark: false, capPreset, 1f, fallback, (c, _, _) => c.Clear(SKColors.White));
-            var pillMin = MeasureRectEdgeMinLuma(pill, 12, 12, 180, 36);
-            if (pillMin > 0.90f) issues.Add($"{mode}/pill:perimMin={pillMin:0.000}");
-
-            details.Add(FormattableString.Invariant($"{mode}:minRim={profile.PerimeterMinLuma:0.000},top-trough={(profile.TopSpecLuma - profile.TopTroughLuma) * 255f:0.0}/255,bot-trough={(profile.BotSpecLuma - profile.BotTroughLuma) * 255f:0.0}/255"));
-        }
-
-        return (issues.Count == 0, issues.Count == 0 ? string.Join(" | ", details) : string.Join("; ", issues));
-    }
-
-    private static (bool Ok, string Detail) TestDarkModeNonRegression()
-    {
-        var issues = new List<string>();
-        var darkCap = LiquidGlassSurface.ResolvePreset(LiquidGlassVariant.Capsule, isDark: true);
-
-        static void DrawDarkWave(SKCanvas c, int cw, int ch)
-        {
-            c.Clear(new SKColor(18, 26, 46));
-            using var wavePaint = new SKPaint
-            {
-                IsAntialias = true,
-                Color = new SKColor(112, 178, 255, 220),
-                Style = SKPaintStyle.Stroke,
-                StrokeWidth = 22f,
-            };
-            c.DrawLine(0, ch * 0.65f, cw, ch * 0.35f, wavePaint);
-        }
-
-        var skslInterior = 0f;
-        var fbInterior = 0f;
-        foreach (var fallback in new[] { false, true })
-        {
-            var mode = fallback ? "fallback" : "sksl";
-            using var img = RenderLensScene(36, 36, pad: 12, 18, 18, 18, 18, isDark: true, darkCap, 1f, fallback, DrawDarkWave);
-            var stats = AnalyzeCircleDarkStats(img, 12, 12, 36);
-            if (fallback) fbInterior = stats.InteriorLuma; else skslInterior = stats.InteriorLuma;
-
-            if (stats.InteriorLuma < 0.12f || stats.InteriorLuma > 0.65f) issues.Add($"{mode}:luma={stats.InteriorLuma:0.000}");
-            if (stats.InteriorChroma < 0.12f) issues.Add($"{mode}:chroma={stats.InteriorChroma:0.000}");
-            if (stats.TopRimLuma - stats.InteriorLuma < 20.0f / 255f) issues.Add($"{mode}:rimLift={(stats.TopRimLuma - stats.InteriorLuma) * 255f:0.0}/255");
-        }
-
-        var parity = MathF.Abs(skslInterior - fbInterior);
-        if (parity > 0.08f) issues.Add($"dark_parity={parity:0.000}");
-
-        return (issues.Count == 0, issues.Count == 0 ? FormattableString.Invariant($"skslLuma={skslInterior:0.000}, fbLuma={fbInterior:0.000}, parity={parity:0.000}") : string.Join("; ", issues));
-    }
-
-    private static (bool Ok, string Detail) TestUnevenCornersAndIntensityScaling()
-    {
-        var issues = new List<string>();
-        var menuLight = LiquidGlassSurface.ResolvePreset(LiquidGlassVariant.PopoverMenu, isDark: false) with { ShadowElevation = 0 };
-        var capLight = LiquidGlassSurface.ResolvePreset(LiquidGlassVariant.Capsule, isDark: false);
-        var zeroRef = capLight with { Refraction = 0.0, Dispersion = 0.0 };
-
-        static void DrawStripedBackdrop(SKCanvas c, int cw, int ch)
-        {
-            using var blue = new SKPaint { Color = new SKColor(59, 130, 246) };
-            using var light = new SKPaint { Color = new SKColor(248, 250, 252) };
-            for (var y = 0; y < ch; y += 8)
-            {
-                for (var x = 0; x < cw; x += 8)
-                {
-                    c.DrawRect(x, y, 8, 8, (((x / 8) + (y / 8)) & 1) == 0 ? blue : light);
-                }
-            }
-        }
-
-        var summary = new List<string>();
-        foreach (var fallback in new[] { false, true })
-        {
-            var mode = fallback ? "fallback" : "sksl";
-
-            // 1. Uneven AttachedCorner.BottomRight (rTL=16, rTR=16, rBR=22, rBL=16) — larger BR radius cuts deeper.
-            using var uneven = RenderLensScene(120, 90, pad: 8, 16, 16, 22, 16, isDark: false, menuLight, 1f, fallback, (c, _, _) => c.Clear(SKColors.Transparent));
-            var uPx = ReadPremulBgra(uneven, out var uw, out _);
-            var blAlphaSum = 0;
-            var brAlphaSum = 0;
-            for (var dy = 0; dy < 12; dy++)
-            {
-                for (var dx = 0; dx < 12; dx++)
-                {
-                    blAlphaSum += uPx[((8 + 90 - 1 - dy) * uw + (8 + dx)) * 4 + 3];
-                    brAlphaSum += uPx[((8 + 90 - 1 - dy) * uw + (8 + 120 - 1 - dx)) * 4 + 3];
-                }
-            }
-            if (brAlphaSum >= blAlphaSum) issues.Add($"{mode}:uneven_br({brAlphaSum})>=bl({blAlphaSum})");
-
-            // 2. Intensity scaling monotonicity: Regular (1.0) > Subtle (0.55) > Reduced (0.12).
-            using var refZero = RenderLensScene(36, 36, pad: 12, 18, 18, 18, 18, isDark: false, zeroRef, 1.0f, fallback, DrawStripedBackdrop);
-            using var refReg = RenderLensScene(36, 36, pad: 12, 18, 18, 18, 18, isDark: false, capLight, 1.0f, fallback, DrawStripedBackdrop);
-            using var refSub = RenderLensScene(36, 36, pad: 12, 18, 18, 18, 18, isDark: false, capLight, 0.55f, fallback, DrawStripedBackdrop);
-            using var refRed = RenderLensScene(36, 36, pad: 12, 18, 18, 18, 18, isDark: false, capLight, 0.12f, fallback, DrawStripedBackdrop);
-
-            // Compare each against zero-refraction at the SAME RefractionScale so we isolate pure optical refraction monotonicity.
-            using var zeroSub = RenderLensScene(36, 36, pad: 12, 18, 18, 18, 18, isDark: false, zeroRef, 0.55f, fallback, DrawStripedBackdrop);
-            using var zeroRed = RenderLensScene(36, 36, pad: 12, 18, 18, 18, 18, isDark: false, zeroRef, 0.12f, fallback, DrawStripedBackdrop);
-
-            var dReg = MeasureCircleBevelDelta(refReg, refZero, 12, 12, 36, 1.5f, (float)capLight.BevelWidth);
-            var dSub = MeasureCircleBevelDelta(refSub, zeroSub, 12, 12, 36, 1.5f, (float)capLight.BevelWidth);
-            var dRed = MeasureCircleBevelDelta(refRed, zeroRed, 12, 12, 36, 1.5f, (float)capLight.BevelWidth);
-
-            if (!(dReg > dSub && dSub > dRed))
-            {
-                issues.Add(FormattableString.Invariant($"{mode}:non_monotonic({dReg * 255f:0.00},{dSub * 255f:0.00},{dRed * 255f:0.00})"));
-            }
-            summary.Add(FormattableString.Invariant($"{mode}:{dReg * 255f:0.0}>{dSub * 255f:0.0}>{dRed * 255f:0.0}/255"));
-        }
-
-        return (issues.Count == 0, issues.Count == 0 ? string.Join(" | ", summary) : string.Join("; ", issues));
-    }
-
-    private static SKImage RenderLensScene(
-        int w,
-        int h,
-        int pad,
-        float rTL,
-        float rTR,
-        float rBR,
-        float rBL,
-        bool isDark,
-        LiquidGlassPreset preset,
-        float refractionScale,
-        bool forceBackdropLayer,
-        Action<SKCanvas, int, int> drawBackdrop)
-    {
-        var cw = w + pad * 2;
-        var ch = h + pad * 2;
-        using var surface = SKSurface.Create(new SKImageInfo(cw, ch, SKColorType.Bgra8888, SKAlphaType.Premul));
-        var canvas = surface.Canvas;
-        drawBackdrop(canvas, cw, ch);
-
-        canvas.Save();
-        canvas.Translate(pad, pad);
-        LiquidGlassSurface.RenderLensForTest(
-            canvas,
-            forceBackdropLayer ? null : surface,
-            new SKSize(w, h),
-            rTL, rTR, rBR, rBL,
-            isDark,
-            preset,
-            refractionScale,
-            forceBackdropLayer);
-        canvas.Restore();
-        return surface.Snapshot();
-    }
-
-    private static byte[] ReadPremulBgra(SKImage image, out int width, out int height)
-    {
-        width = image.Width;
-        height = image.Height;
-        var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
-        var bytes = new byte[width * height * 4];
-        var handle = GCHandle.Alloc(bytes, GCHandleType.Pinned);
-        try
-        {
-            image.ReadPixels(info, handle.AddrOfPinnedObject(), width * 4, 0, 0);
-        }
-        finally
-        {
-            handle.Free();
-        }
-        return bytes;
-    }
-
-    private static (float R, float G, float B, float A) Unpremul(byte[] bgra, int idx)
-    {
-        var a = bgra[idx + 3] / 255f;
-        if (a <= 0.001f) return (0f, 0f, 0f, 0f);
-        return (
-            Math.Clamp((bgra[idx + 2] / 255f) / a, 0f, 1f),
-            Math.Clamp((bgra[idx + 1] / 255f) / a, 0f, 1f),
-            Math.Clamp((bgra[idx] / 255f) / a, 0f, 1f),
-            a);
-    }
-
-    private static float Luma(float r, float g, float b) => 0.2126f * r + 0.7152f * g + 0.0722f * b;
-    private static float Chroma(float r, float g, float b) => MathF.Max(r, MathF.Max(g, b)) - MathF.Min(r, MathF.Min(g, b));
-
-    private readonly record struct TwoToneStats(
-        float MeanLuma,
-        float P90Luma,
-        float MeanChroma,
-        float LeftMeanR,
-        float LeftMeanB,
-        float RightMeanR,
-        float RightMeanB,
-        float RgbStdDev);
-
-    private static TwoToneStats AnalyzeTwoToneInterior(SKImage img, int ox, int oy, int w, int h, int inset)
-    {
-        var px = ReadPremulBgra(img, out var iw, out _);
-        var lumas = new List<float>();
-        var rVals = new List<float>();
-        var bVals = new List<float>();
-        double chromaSum = 0;
-        double leftR = 0, leftB = 0;
-        double rightR = 0, rightB = 0;
-        var leftN = 0;
-        var rightN = 0;
-        var cx = w * 0.5f;
-        var cy = h * 0.5f;
-        var isCircle = w == h;
-        var maxR = w * 0.5f - inset;
-
-        for (var y = inset; y < h - inset; y++)
-        {
-            for (var x = inset; x < w - inset; x++)
-            {
-                if (isCircle)
-                {
-                    var dx = (x + 0.5f) - cx;
-                    var dy = (y + 0.5f) - cy;
-                    if (dx * dx + dy * dy > maxR * maxR) continue;
-                }
-
-                var idx = ((oy + y) * iw + (ox + x)) * 4;
-                var (r, g, b, _) = Unpremul(px, idx);
-                lumas.Add(Luma(r, g, b));
-                rVals.Add(r);
-                bVals.Add(b);
-                chromaSum += Chroma(r, g, b);
-
-                if (x < w / 2 - 2) { leftR += r; leftB += b; leftN++; }
-                else if (x > w / 2 + 2) { rightR += r; rightB += b; rightN++; }
-            }
-        }
-
-        lumas.Sort();
-        var meanLuma = lumas.Count > 0 ? lumas.Average() : 1f;
-        var p90 = lumas.Count > 0 ? lumas[(int)Math.Clamp((lumas.Count - 1) * 0.90, 0, lumas.Count - 1)] : 1f;
-        var meanR = rVals.Count > 0 ? rVals.Average() : 0f;
-        var meanB = bVals.Count > 0 ? bVals.Average() : 0f;
-        var varSum = 0.0;
-        for (var i = 0; i < rVals.Count; i++)
-        {
-            var dr = rVals[i] - meanR;
-            var db = bVals[i] - meanB;
-            varSum += 0.5 * (dr * dr + db * db);
-        }
-        var stdDev = rVals.Count > 0 ? (float)Math.Sqrt(varSum / rVals.Count) : 0f;
-
-        return new TwoToneStats(
-            MeanLuma: meanLuma,
-            P90Luma: p90,
-            MeanChroma: lumas.Count > 0 ? (float)(chromaSum / lumas.Count) : 0f,
-            LeftMeanR: leftN > 0 ? (float)(leftR / leftN) : 0f,
-            LeftMeanB: leftN > 0 ? (float)(leftB / leftN) : 0f,
-            RightMeanR: rightN > 0 ? (float)(rightR / rightN) : 0f,
-            RightMeanB: rightN > 0 ? (float)(rightB / rightN) : 0f,
-            RgbStdDev: stdDev);
-    }
-
-    private static float MeasureCircleBevelDelta(SKImage a, SKImage b, int ox, int oy, int diameter, float minDistIn, float maxDistIn)
-    {
-        var pa = ReadPremulBgra(a, out var aw, out _);
-        var pb = ReadPremulBgra(b, out var bw, out _);
-        var r = diameter * 0.5f;
-        double sum = 0;
-        var count = 0;
-
-        for (var y = 0; y < diameter; y++)
-        {
-            for (var x = 0; x < diameter; x++)
-            {
-                var dx = (x + 0.5f) - r;
-                var dy = (y + 0.5f) - r;
-                var distIn = r - MathF.Sqrt(dx * dx + dy * dy);
-                if (distIn < minDistIn || distIn > maxDistIn) continue;
-
-                var ia = ((oy + y) * aw + (ox + x)) * 4;
-                var ib = ((oy + y) * bw + (ox + x)) * 4;
-                var (ra, ga, ba, _) = Unpremul(pa, ia);
-                var (rb, gb, bb, _) = Unpremul(pb, ib);
-                sum += (MathF.Abs(ra - rb) + MathF.Abs(ga - gb) + MathF.Abs(ba - bb)) / 3f;
-                count++;
-            }
-        }
-
-        return count > 0 ? (float)(sum / count) : 0f;
-    }
-
-    private readonly record struct FresnelProfile(
-        float PerimeterMinLuma,
-        float InteriorMeanLuma,
-        float TopSpecLuma,
-        float TopTroughLuma,
-        float BotSpecLuma,
-        float BotTroughLuma);
-
-    private static FresnelProfile MeasureCircleFresnelProfile(SKImage img, int ox, int oy, int diameter)
-    {
-        var px = ReadPremulBgra(img, out var iw, out _);
-        var r = diameter * 0.5f;
-        var ltLen = MathF.Sqrt(0.32f * 0.32f + 0.95f * 0.95f);
-        var ltX = -0.32f / ltLen;
-        var ltY = -0.95f / ltLen;
-
-        var perimMin = 1f;
-        double interiorSum = 0, topSum = 0, topTroughSum = 0, botSum = 0, botTroughSum = 0;
-        int interiorN = 0, topN = 0, topTroughN = 0, botN = 0, botTroughN = 0;
-
-        for (var y = 0; y < diameter; y++)
-        {
-            for (var x = 0; x < diameter; x++)
-            {
-                var dx = (x + 0.5f) - r;
-                var dy = (y + 0.5f) - r;
-                var len = MathF.Sqrt(dx * dx + dy * dy);
-                var distIn = r - len;
-                if (distIn < 0.2f) continue;
-
-                var idx = ((oy + y) * iw + (ox + x)) * 4;
-                var (rc, gc, bc, _) = Unpremul(px, idx);
-                var luma = Luma(rc, gc, bc);
-
-                if (distIn <= 4.5f && luma < perimMin) perimMin = luma;
-                if (distIn >= 6.5f) { interiorSum += luma; interiorN++; }
-
-                if (len > 0.5f)
-                {
-                    var nx = dx / len;
-                    var ny = dy / len;
-                    var dotTop = nx * ltX + ny * ltY;
-                    var dotBot = -dotTop;
-
-                    if (distIn >= 0.8f && distIn <= 2.1f)
-                    {
-                        if (dotTop >= 0.70f) { topSum += luma; topN++; }
-                        else if (dotBot >= 0.70f) { botSum += luma; botN++; }
-                    }
-                    else if (distIn >= 2.3f && distIn <= 4.8f)
-                    {
-                        if (dotTop >= 0.50f) { topTroughSum += luma; topTroughN++; }
-                        else if (dotBot >= 0.50f) { botTroughSum += luma; botTroughN++; }
-                    }
-                }
-            }
-        }
-
-        return new FresnelProfile(
-            PerimeterMinLuma: perimMin,
-            InteriorMeanLuma: interiorN > 0 ? (float)(interiorSum / interiorN) : 1f,
-            TopSpecLuma: topN > 0 ? (float)(topSum / topN) : 0f,
-            TopTroughLuma: topTroughN > 0 ? (float)(topTroughSum / topTroughN) : 1f,
-            BotSpecLuma: botN > 0 ? (float)(botSum / botN) : 0f,
-            BotTroughLuma: botTroughN > 0 ? (float)(botTroughSum / botTroughN) : 1f);
-    }
-
-    private static float MeasureRectEdgeMinLuma(SKImage img, int ox, int oy, int w, int h)
-    {
-        var px = ReadPremulBgra(img, out var iw, out _);
-        var minLuma = 1f;
-        for (var x = 24; x < w - 24; x++)
-        {
-            for (var band = 0; band < 4; band++)
-            {
-                var topIdx = ((oy + band) * iw + (ox + x)) * 4;
-                var botIdx = ((oy + h - 1 - band) * iw + (ox + x)) * 4;
-                var (rt, gt, bt, _) = Unpremul(px, topIdx);
-                var (rb, gb, bb, _) = Unpremul(px, botIdx);
-                minLuma = MathF.Min(minLuma, MathF.Min(Luma(rt, gt, bt), Luma(rb, gb, bb)));
-            }
-        }
-        return minLuma;
-    }
-
-    private static (float InteriorLuma, float InteriorChroma, float TopRimLuma) AnalyzeCircleDarkStats(SKImage img, int ox, int oy, int diameter)
-    {
-        var px = ReadPremulBgra(img, out var iw, out _);
-        var r = diameter * 0.5f;
-        var ltLen = MathF.Sqrt(0.32f * 0.32f + 0.95f * 0.95f);
-        var ltX = -0.32f / ltLen;
-        var ltY = -0.95f / ltLen;
-
-        double intLuma = 0, intChroma = 0, topRim = 0;
-        int intN = 0, rimN = 0;
-
-        for (var y = 0; y < diameter; y++)
-        {
-            for (var x = 0; x < diameter; x++)
-            {
-                var dx = (x + 0.5f) - r;
-                var dy = (y + 0.5f) - r;
-                var len = MathF.Sqrt(dx * dx + dy * dy);
-                var distIn = r - len;
-                if (distIn < 0.25f) continue;
-
-                var idx = ((oy + y) * iw + (ox + x)) * 4;
-                var (rc, gc, bc, _) = Unpremul(px, idx);
-                var luma = Luma(rc, gc, bc);
-
-                if (distIn >= 5.0f)
-                {
-                    intLuma += luma;
-                    intChroma += Chroma(rc, gc, bc);
-                    intN++;
-                }
-                else if (distIn <= 1.35f && len > 0.5f)
-                {
-                    var dotTop = (dx / len) * ltX + (dy / len) * ltY;
-                    if (dotTop >= 0.70f)
-                    {
-                        topRim += luma;
-                        rimN++;
-                    }
-                }
-            }
-        }
-
-        return (
-            InteriorLuma: intN > 0 ? (float)(intLuma / intN) : 0f,
-            InteriorChroma: intN > 0 ? (float)(intChroma / intN) : 0f,
-            TopRimLuma: rimN > 0 ? (float)(topRim / rimN) : 0f);
-    }
-
-    /// <summary>
-    /// Renders the live OuterGutter (28px shadow gutter + 26px G2 squircle + refracting capsules)
-    /// over a studio gradient background so every verification PNG reflects true transparency,
-    /// outer shadows, squircle corners, and in-app lensing.
-    /// </summary>
-    private async Task SaveWindowPngAsync(string path, bool isDark)
-    {
-        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Render);
-        var scale = CurrentScale();
-        var dipW = OuterGutter.Bounds.Width > 0 ? OuterGutter.Bounds.Width : Width;
-        var dipH = OuterGutter.Bounds.Height > 0 ? OuterGutter.Bounds.Height : Height;
-        var pxW = Math.Max(1, (int)Math.Round(dipW * scale));
-        var pxH = Math.Max(1, (int)Math.Round(dipH * scale));
-
-        using var rtb = new RenderTargetBitmap(new PixelSize(pxW, pxH), new Vector(96 * scale, 96 * scale));
-        rtb.Render(OuterGutter);
-
-        // Save RenderTargetBitmap to an in-memory PNG, decode with Skia, and composite over matching studio backdrop.
-        using var ms = new MemoryStream();
-        rtb.Save(ms, new PngBitmapEncoderOptions());
-        ms.Position = 0;
-        using var fgImage = SKImage.FromEncodedData(ms);
-
-        using var outSurface = SKSurface.Create(new SKImageInfo(pxW, pxH, SKColorType.Bgra8888, SKAlphaType.Premul));
-        var c = outSurface.Canvas;
-        DrawStudioBackdrop(c, pxW, pxH, isDark, scale);
-        if (fgImage is not null) c.DrawImage(fgImage, 0, 0);
-
-        using var finalImg = outSurface.Snapshot();
-        using var encoded = finalImg.Encode(SKEncodedImageFormat.Png, 100);
-        await File.WriteAllBytesAsync(path, encoded.ToArray());
-    }
-
-    private static void DrawStudioBackdrop(SKCanvas canvas, int width, int height, bool isDark, double scale)
-    {
-        canvas.Clear(isDark ? new SKColor(10, 13, 21) : new SKColor(214, 226, 244));
-        using var bgPaint = new SKPaint
-        {
-            Shader = SKShader.CreateLinearGradient(
-                new SKPoint(0, 0),
-                new SKPoint(width, height),
-                isDark
-                    ? [new SKColor(18, 26, 46), new SKColor(12, 16, 28), new SKColor(8, 12, 22)]
-                    : [new SKColor(224, 236, 252), new SKColor(206, 222, 246), new SKColor(232, 238, 250)],
-                [0f, 0.55f, 1f],
-                SKShaderTileMode.Clamp),
-        };
-        canvas.DrawRect(0, 0, width, height, bgPaint);
-
-        using var wavePaint = new SKPaint
-        {
-            IsAntialias = true,
-            BlendMode = isDark ? SKBlendMode.Screen : SKBlendMode.SrcOver,
-            MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, (float)(42 * scale)),
-            Shader = SKShader.CreateLinearGradient(
-                new SKPoint(0, height * 0.1f),
-                new SKPoint(width, height * 0.85f),
-                isDark
-                    ? [new SKColor(112, 178, 255, 195), new SKColor(72, 134, 255, 165), new SKColor(156, 120, 255, 130)]
-                    : [new SKColor(124, 178, 255, 110), new SKColor(175, 152, 255, 95), new SKColor(120, 204, 248, 100)],
-                [0f, 0.55f, 1f],
-                SKShaderTileMode.Clamp),
-            Style = SKPaintStyle.Stroke,
-            StrokeWidth = (float)(64 * scale),
-            StrokeCap = SKStrokeCap.Round,
-        };
-        using var path = new SKPath();
-        path.MoveTo(-width * 0.08f, height * 0.16f);
-        path.CubicTo(width * 0.30f, height * 0.44f, width * 0.58f, height * 0.78f, width * 1.08f, height * 0.54f);
-        canvas.DrawPath(path, wavePaint);
-
-        using var wave2 = new SKPaint
-        {
-            IsAntialias = true,
-            BlendMode = isDark ? SKBlendMode.Screen : SKBlendMode.SrcOver,
-            MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, (float)(32 * scale)),
-            Color = isDark ? new SKColor(82, 156, 255, 140) : new SKColor(100, 166, 255, 85),
-            Style = SKPaintStyle.Stroke,
-            StrokeWidth = (float)(40 * scale),
-        };
-        using var path2 = new SKPath();
-        path2.MoveTo(-width * 0.05f, height * 0.86f);
-        path2.CubicTo(width * 0.34f, height * 0.74f, width * 0.70f, height * 0.68f, width * 1.06f, height * 0.76f);
-        canvas.DrawPath(path2, wave2);
-    }
-
     /// <summary>
     /// Captures a real composited Liquid Glass showcase screenshot of the live transparent palette
     /// floating over a clean studio wallpaper backdrop using genuine installed Windows app icons.
     /// </summary>
     public async Task RunShowcaseCaptureAsync(string wallpaperPath, string outputPath)
     {
+        UseStudioBackdrop();
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPath))!);
         _suppressDeactivateDismiss = true;
         for (var i = 0; i < 40 && !_core.Index.IsLoaded; i++) await Task.Delay(100);
@@ -1899,7 +1337,7 @@ public sealed partial class PaletteWindow
         var panelH = (int)Math.Round(PaletteTheme.Size.PanelHeight * scale);
         var panelX = stageX + (stageW - panelW) / 2;
         var panelY = stageY + (stageH - panelH) / 2;
-        _behindCapture.CaptureScreenRect(panelX, panelY, panelW, panelH, scale);
+        CapturePanelBackdrop(panelX, panelY, panelW, panelH, scale);
 
         _anchor = (new PixelPoint(panelX, panelY), scale, dpi);
         _appliedHeight = 0;
@@ -1984,47 +1422,18 @@ public sealed partial class PaletteWindow
         return rows;
     }
 
+    private void CapturePanelBackdrop(int x, int y, int width, int height, double scale)
+    {
+        if (!_behindCapture.CaptureScreenRect(x, y, width, height, scale))
+            throw new IOException("Cannot verify the glass with a missing or stale backdrop.");
+    }
+
     private static async Task CaptureScreenRectAsync(int x, int y, int width, int height, string path)
     {
-        var screenDc = Win32.GetDC(IntPtr.Zero);
-        var memDc = Win32.CreateCompatibleDC(screenDc);
-        var bmp = Win32.CreateCompatibleBitmap(screenDc, width, height);
-        var old = Win32.SelectObject(memDc, bmp);
-        try
-        {
-            Win32.BitBlt(memDc, 0, 0, width, height, screenDc, x, y, Win32.SRCCOPY);
-            var header = new Win32.BITMAPINFOHEADER
-            {
-                biSize = Marshal.SizeOf<Win32.BITMAPINFOHEADER>(),
-                biWidth = width,
-                biHeight = -height,
-                biPlanes = 1,
-                biBitCount = 32,
-            };
-            var pixels = new byte[width * height * 4];
-            Win32.GetDIBits(memDc, bmp, 0, (uint)height, pixels, ref header, 0);
-            for (var i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
-
-            var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
-            var handle = GCHandle.Alloc(pixels, GCHandleType.Pinned);
-            try
-            {
-                using var img = SKImage.FromPixelCopy(info, handle.AddrOfPinnedObject(), width * 4);
-                using var data = img.Encode(SKEncodedImageFormat.Png, 100);
-                await File.WriteAllBytesAsync(path, data.ToArray());
-            }
-            finally
-            {
-                handle.Free();
-            }
-        }
-        finally
-        {
-            Win32.SelectObject(memDc, old);
-            Win32.DeleteObject(bmp);
-            Win32.DeleteDC(memDc);
-            Win32.ReleaseDC(IntPtr.Zero, screenDc);
-        }
+        using var image = BehindWindowCapture.GrabDesktopImage(x, y, width, height)
+            ?? throw new IOException($"Could not capture {width}x{height} pixels at ({x}, {y}).");
+        using var encoded = image.Encode(SKEncodedImageFormat.Png, 100);
+        await File.WriteAllBytesAsync(path, encoded.ToArray());
     }
 }
 #endif

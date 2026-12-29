@@ -92,11 +92,7 @@ public static class ExtensionManifestCodec
         JsonDocument doc;
         try
         {
-            doc = JsonDocument.Parse(json, new JsonDocumentOptions
-            {
-                CommentHandling = JsonCommentHandling.Skip,
-                AllowTrailingCommas = true,
-            });
+            doc = JsonDocument.Parse(json, CoreJsonOptions.LenientDocument);
         }
         catch (JsonException ex)
         {

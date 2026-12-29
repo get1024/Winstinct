@@ -20,12 +20,6 @@ public enum SettingSyncScope
 /// </summary>
 public static class SyncSettingScope
 {
-    private static readonly JsonDocumentOptions ParseOptions = new()
-    {
-        CommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
-
     private static readonly JsonSerializerOptions WriteOptions = new()
     {
         WriteIndented = true,
@@ -233,7 +227,7 @@ public static class SyncSettingScope
             return new JsonObject();
         }
 
-        var node = JsonNode.Parse(json, documentOptions: ParseOptions);
+        var node = JsonNode.Parse(json, documentOptions: CoreJsonOptions.LenientDocument);
         if (node is not JsonObject obj)
         {
             throw new JsonException($"Settings JSON parameter '{paramName}' must represent a JSON object.");

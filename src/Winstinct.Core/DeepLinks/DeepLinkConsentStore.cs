@@ -1,6 +1,3 @@
-using System.Text.Json;
-using Winstinct.Core.Launcher;
-
 namespace Winstinct.Core.DeepLinks;
 
 /// <summary>
@@ -41,27 +38,18 @@ public sealed class DeepLinkConsentStore
         _filePath = filePath;
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
 
-        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return;
+        var doc = JsonFile.ReadOrDefault<PersistedDocument>(filePath, CoreJsonOptions.IndentedWithCamelEnums);
+        if (doc?.AllowedRules is null) return;
 
-        try
+        foreach (var rule in doc.AllowedRules)
         {
-            var doc = JsonSerializer.Deserialize<PersistedDocument>(File.ReadAllText(filePath), CoreJsonOptions.IndentedWithCamelEnums);
-            if (doc?.AllowedRules is null) return;
-
-            foreach (var rule in doc.AllowedRules)
+            if (rule is null || !Enum.IsDefined(rule.Kind) || string.IsNullOrWhiteSpace(rule.TargetId)) continue;
+            var key = MakeKey(rule.Kind, rule.TargetId);
+            _rules[key] = rule with
             {
-                if (!Enum.IsDefined(rule.Kind) || string.IsNullOrWhiteSpace(rule.TargetId)) continue;
-                var key = MakeKey(rule.Kind, rule.TargetId);
-                _rules[key] = rule with
-                {
-                    TargetId = rule.TargetId.Trim(),
-                    GrantedAtUtc = rule.GrantedAtUtc == default ? DateTimeOffset.UnixEpoch : rule.GrantedAtUtc.ToUniversalTime(),
-                };
-            }
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
-        {
-            _rules.Clear();
+                TargetId = rule.TargetId.Trim(),
+                GrantedAtUtc = rule.GrantedAtUtc == default ? DateTimeOffset.UnixEpoch : rule.GrantedAtUtc.ToUniversalTime(),
+            };
         }
     }
 
@@ -161,6 +149,6 @@ public sealed class DeepLinkConsentStore
             Version = 1,
             AllowedRules = BuildSortedRulesUnsafe(),
         };
-        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, CoreJsonOptions.IndentedWithCamelEnums));
+        JsonFile.TryWrite(_filePath, doc, CoreJsonOptions.IndentedWithCamelEnums);
     }
 }

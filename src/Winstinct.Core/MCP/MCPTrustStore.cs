@@ -1,6 +1,3 @@
-using System.Text.Json;
-using Winstinct.Core.Launcher;
-
 namespace Winstinct.Core.MCP;
 
 /// <summary>Three-way authorization decision for an MCP tool invocation.</summary>
@@ -48,34 +45,25 @@ public sealed class MCPTrustStore
         _filePath = string.IsNullOrWhiteSpace(filePath) ? null : Path.GetFullPath(filePath);
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
 
-        if (_filePath is null || !File.Exists(_filePath)) return;
+        var doc = JsonFile.ReadOrDefault<PersistedDocument>(_filePath, CoreJsonOptions.IndentedWithCamelEnums);
+        if (doc?.Rules is null) return;
 
-        try
+        foreach (var rule in doc.Rules)
         {
-            var doc = JsonSerializer.Deserialize<PersistedDocument>(File.ReadAllText(_filePath), CoreJsonOptions.IndentedWithCamelEnums);
-            if (doc?.Rules is null) return;
+            if (rule is null || rule.Decision != MCPTrustDecision.AlwaysAllow) continue;
 
-            foreach (var rule in doc.Rules)
-            {
-                if (rule.Decision != MCPTrustDecision.AlwaysAllow) continue;
+            var normalizedHandle = MCPSlug.NormalizeHandle(rule.ServerHandle);
+            var cleanTool = rule.ToolName?.Trim();
+            if (!MCPSlug.IsValidHandle(normalizedHandle) || string.IsNullOrEmpty(cleanTool)) continue;
 
-                var normalizedHandle = MCPSlug.NormalizeHandle(rule.ServerHandle);
-                var cleanTool = rule.ToolName?.Trim();
-                if (!MCPSlug.IsValidHandle(normalizedHandle) || string.IsNullOrEmpty(cleanTool)) continue;
-
-                var key = MakeKey(normalizedHandle, cleanTool);
-                _persistedAlwaysAllow[key] = new MCPTrustRule(
-                    ServerHandle: normalizedHandle,
-                    ToolName: cleanTool,
-                    Decision: MCPTrustDecision.AlwaysAllow,
-                    GrantedAtUtc: rule.GrantedAtUtc == default
-                        ? DateTimeOffset.UnixEpoch
-                        : rule.GrantedAtUtc.ToUniversalTime());
-            }
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
-        {
-            _persistedAlwaysAllow.Clear();
+            var key = MakeKey(normalizedHandle, cleanTool);
+            _persistedAlwaysAllow[key] = new MCPTrustRule(
+                ServerHandle: normalizedHandle,
+                ToolName: cleanTool,
+                Decision: MCPTrustDecision.AlwaysAllow,
+                GrantedAtUtc: rule.GrantedAtUtc == default
+                    ? DateTimeOffset.UnixEpoch
+                    : rule.GrantedAtUtc.ToUniversalTime());
         }
     }
 
@@ -307,6 +295,6 @@ public sealed class MCPTrustStore
             Version = 1,
             Rules = BuildSortedRulesUnsafe(),
         };
-        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, CoreJsonOptions.IndentedWithCamelEnums));
+        JsonFile.TryWrite(_filePath, doc, CoreJsonOptions.IndentedWithCamelEnums);
     }
 }

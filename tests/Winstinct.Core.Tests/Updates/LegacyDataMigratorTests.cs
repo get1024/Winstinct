@@ -61,6 +61,81 @@ public class LegacyDataMigratorTests : IDisposable
     }
 
     [Fact]
+    public void FailedWritesLeaveMigrationRetryable()
+    {
+        var legacy = Directory.CreateDirectory(Path.Combine(_tempRoot, "Spotright")).FullName;
+        var target = Path.Combine(_tempRoot, "Winstinct");
+        const string settings = "launcher-customization.json";
+        const string favorites = "favorites.json";
+        File.WriteAllText(Path.Combine(legacy, favorites), """["app:test"]""");
+        new LauncherCustomizationStore(Path.Combine(legacy, settings)).SetAlias("app:test", "abc");
+        var blocks = new[] { settings, favorites }.Select(name => Directory.CreateDirectory(Path.Combine(target, name))).ToArray();
+
+        var failed = LegacyDataMigrator.MigrateIfNeeded(legacy, target);
+        Assert.Equal(LegacyMigrationStatus.PartialWithWarnings, failed.Status);
+        Assert.Empty(failed.MigratedItems);
+        Assert.False(File.Exists(Path.Combine(target, LegacyDataMigrator.MarkerFileName)));
+        Assert.Empty(Directory.GetFiles(target, "*.tmp"));
+
+        foreach (var block in blocks) block.Delete();
+        var retry = LegacyDataMigrator.MigrateIfNeeded(legacy, target);
+        Assert.Equal(LegacyMigrationStatus.Migrated, retry.Status);
+        Assert.Equal("abc", new LauncherCustomizationStore(Path.Combine(target, settings)).GetAlias("app:test"));
+        Assert.Equal("""["app:test"]""", File.ReadAllText(Path.Combine(target, favorites)));
+    }
+
+    [Theory]
+    [InlineData("quicklinks.json", "[]", "[null]")]
+    [InlineData("quicklinks.json", "[]", """{"quicklinks":null}""")]
+    [InlineData("custom-commands.json", "[]", "[null]")]
+    [InlineData("settings.json", "{}", "{")]
+    [InlineData("launcher-customization.json", """{"aliases":{"app:test":"alias"}}""", "{")]
+    [InlineData("favorites.json", """["app:test"]""", "{")]
+    [InlineData("launcher-ranking.json", """{"app:test":{}}""", "{")]
+    [InlineData("support-state.json", "{}", "{")]
+    [InlineData("onboarding.json", "{}", "{")]
+    [InlineData("cloud-sync-state.json", """{"deviceId":"old"}""", "{")]
+    [InlineData("cloud-sync-state.json", """{"deviceId":"old"}""", """{"syncedKeys":null}""")]
+    public void UnreadableDataLeavesBothFilesUntouchedAndMigrationRetryable(string filename, string valid, string invalid)
+    {
+        var legacy = Directory.CreateDirectory(Path.Combine(_tempRoot, "Spotright")).FullName;
+        var target = Directory.CreateDirectory(Path.Combine(_tempRoot, "Winstinct")).FullName;
+        foreach (var (source, destination) in new[] { (valid, invalid), (invalid, valid) })
+        {
+            File.WriteAllText(Path.Combine(legacy, filename), source);
+            File.WriteAllText(Path.Combine(target, filename), destination);
+
+            var result = LegacyDataMigrator.MigrateIfNeeded(legacy, target);
+            Assert.Equal(LegacyMigrationStatus.PartialWithWarnings, result.Status);
+            Assert.Equal(source, File.ReadAllText(Path.Combine(legacy, filename)));
+            Assert.Equal(destination, File.ReadAllText(Path.Combine(target, filename)));
+            Assert.False(File.Exists(Path.Combine(target, LegacyDataMigrator.MarkerFileName)));
+        }
+    }
+
+    [Fact]
+    public void FutureVisitsNormalizeNullTermsAtStartupAndDuringMigration()
+    {
+        var legacy = Directory.CreateDirectory(Path.Combine(_tempRoot, "Spotright")).FullName;
+        var target = Path.Combine(_tempRoot, "Winstinct");
+        const string filename = "launcher-ranking.json";
+        File.WriteAllText(Path.Combine(legacy, filename), """
+            {
+              "empty":{"Anchor":"2027-01-01T00:00:00Z","OpenedAt":"2026-12-28T12:00:00Z","SearchTerms":null},
+              "mixed":{"Anchor":"2027-01-01T00:00:00Z","OpenedAt":"2026-12-28T12:00:00Z","SearchTerms":[null,"find"]}
+            }
+            """);
+        var store = new LauncherRankingStore(Path.Combine(legacy, filename), () => FixedNow);
+        Assert.Empty(store.Visits["empty"].SearchTerms);
+        Assert.Equal(["find"], store.Visits["mixed"].SearchTerms);
+        var result = LegacyDataMigrator.MigrateIfNeeded(legacy, target);
+        Assert.Equal(LegacyMigrationStatus.Migrated, result.Status);
+        var visits = JsonSerializer.Deserialize<Dictionary<string, LauncherVisit>>(File.ReadAllText(Path.Combine(target, filename)))!;
+        Assert.Empty(visits["empty"].SearchTerms);
+        Assert.Equal(["find"], visits["mixed"].SearchTerms);
+    }
+
+    [Fact]
     public async Task CleanUpgradeMigratesAllUserStoresSubfoldersDatabasesAndIsIdempotent()
     {
         var legacy = Path.Combine(_tempRoot, "Spotright");

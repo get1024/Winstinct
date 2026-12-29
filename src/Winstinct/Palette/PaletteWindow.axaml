@@ -32,8 +32,8 @@
     <Border x:Name="OuterGutter" Background="Transparent" Padding="28">
       <Grid>
         <!--
-            Layer 0: SkSL behind-window optical desktop refraction with exact 26px G2-continuous
-            squircle (or 28px full capsule in compact mode), neutral Tinycast panelScrim, and Fresnel rim.
+            Layer 0: Live system backdrop under a translucent SkSL squircle (compact capsule),
+            neutral scrim and directional Fresnel rim.
         -->
         <lg:LiquidGlassPanel
             x:Name="GlassPanel"
@@ -71,6 +71,14 @@
                         HorizontalScrollBarVisibility="Disabled"
                         VerticalScrollBarVisibility="Auto"
                         Focusable="False">
+                        <!-- Finish the edge fade before the transparent footer. Keep the
+                             scroll extent and keyboard navigation offsets unchanged. -->
+                        <ScrollViewer.OpacityMask>
+                            <LinearGradientBrush StartPoint="0,415" EndPoint="0,423">
+                                <GradientStop Offset="0" Color="Black" />
+                                <GradientStop Offset="1" Color="Transparent" />
+                            </LinearGradientBrush>
+                        </ScrollViewer.OpacityMask>
                         <StackPanel x:Name="ListContentStack" Margin="0,58,0,60" Spacing="0">
                             <Border
                                 x:Name="TopBannerHost"
@@ -231,7 +239,7 @@
                 </Grid>
 
                 <!-- Bottom bar: airy Liquid Glass circular menu button, integrated status pill, and concentric action capsule. -->
-                <Grid x:Name="Footer" Height="52" VerticalAlignment="Bottom" Margin="8,0,8,0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                <Grid x:Name="Footer" Height="52" VerticalAlignment="Bottom" Background="Transparent" Margin="8,0,8,0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
                     <lg:LiquidGlassSurface
                         x:Name="MenuCapsule"
                         Grid.Column="0"

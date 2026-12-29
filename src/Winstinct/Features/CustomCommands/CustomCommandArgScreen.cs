@@ -34,13 +34,12 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
     private readonly TextBlock _titleText;
     private readonly TextBlock _subtitleText;
     private readonly ContentControl _confirmHost;
-    private readonly ContentControl _errorHost;
+    private readonly FormErrorBanner _error;
     private readonly TextBlock _previewHeading;
     private readonly SelectableTextBlock _previewText;
     private readonly Button _cancelButton;
     private readonly Button _runButton;
 
-    private string? _errorMessage;
     private PaletteTheme _theme;
     private bool _initialized;
 
@@ -99,8 +98,8 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
         stack.Children.Add(_confirmHost);
 
         // Validation error banner
-        _errorHost = new ContentControl { IsVisible = false };
-        stack.Children.Add(_errorHost);
+        _error = new FormErrorBanner(_theme);
+        stack.Children.Add(_error.View);
 
         // Argument fields (1..3)
         for (var i = 0; i < entry.Arguments.Count && i < CustomCommandEntry.MaxArguments; i++)
@@ -144,7 +143,7 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
                 fontSize: 14);
             input.TextChanged += (_, _) =>
             {
-                ClearError();
+                _error.Clear();
                 UpdatePreview();
             };
 
@@ -187,7 +186,7 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
             Margin = new Thickness(0, 4, 0, 0),
         };
 
-        _cancelButton = PreviewUi.CreateModalButton(L.Cancel, ModalButtonRole.Cancel, Cancel);
+        _cancelButton = PreviewUi.CreateModalButton(L.Cancel, ModalButtonRole.Cancel, _host.PopOrDismiss);
         _runButton = PreviewUi.CreateModalButton(
             entry.RequiresConfirmation ? L.T("Confirm & Run", "确认并运行") : L.RunCommand,
             ModalButtonRole.Primary,
@@ -240,7 +239,7 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
     public IReadOnlyList<MenuItem> CustomActions() =>
     [
         new MenuItem(L.RunCommand, "\uE768", Submit) { Shortcut = new Chord(VirtualKey.Enter) },
-        new MenuItem(L.Cancel, "\uE711", Cancel) { StartsSection = true },
+        new MenuItem(L.Cancel, "\uE711", _host.PopOrDismiss) { StartsSection = true },
     ];
 
     public bool HandleKeyDown(KeyEventArgs e)
@@ -276,7 +275,7 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
             var value = (field.Input.Text ?? "").Trim();
             if (field.Spec.IsRequired && value.Length == 0)
             {
-                ShowError(L.T(
+                _error.Show(L.T(
                     $"Please enter a value for \"{field.Spec.Name}\".",
                     $"请填写“{field.Spec.Name}”。"));
                 field.Input.Focus();
@@ -287,31 +286,6 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
 
         _host.PopScreen();
         CustomCommandsFeature.ExecuteCommand(_core, _host, _entry, values, skipPrompt: true);
-    }
-
-    private void ShowError(string message)
-    {
-        _errorMessage = message;
-        _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", message, NoticeBannerTone.Danger, _theme);
-        _errorHost.IsVisible = true;
-    }
-
-    private void ClearError()
-    {
-        if (_errorHost.IsVisible)
-        {
-            _errorHost.IsVisible = false;
-            _errorHost.Content = null;
-            _errorMessage = null;
-        }
-    }
-
-    private void Cancel()
-    {
-        if (!_host.PopScreen())
-        {
-            _host.Dismiss();
-        }
     }
 
     private void UpdatePreview()
@@ -360,10 +334,7 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
                 theme);
         }
 
-        if (_errorHost.IsVisible && !string.IsNullOrEmpty(_errorMessage))
-        {
-            _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", _errorMessage, NoticeBannerTone.Danger, theme);
-        }
+        _error.ApplyTheme(theme);
 
         _previewHeading.Foreground = theme.TextSecondary;
         _previewText.Foreground = theme.InlineCodeInk;

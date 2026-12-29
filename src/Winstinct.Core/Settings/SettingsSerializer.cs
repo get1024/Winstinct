@@ -6,7 +6,6 @@ using Winstinct.Core.CloudSync;
 using Winstinct.Core.Dictation;
 using Winstinct.Core.Dictionary;
 using Winstinct.Core.Emoji;
-using Winstinct.Core.Launcher;
 using Winstinct.Core.MCP;
 using Winstinct.Core.Search;
 using Winstinct.Core.WindowManagement;
@@ -238,12 +237,6 @@ public sealed record SettingsDiff(IReadOnlyList<SettingsChange> Changes, Setting
 /// </summary>
 public static class SettingsSerializer
 {
-    private static readonly JsonDocumentOptions ParseOptions = new()
-    {
-        CommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
-
     /// <summary>Deserializes settings safely, returning both the parsed settings, any issues, and the raw object tree for preserving unknown fields.</summary>
     public static SettingsLoadResult Deserialize(string json)
     {
@@ -258,7 +251,7 @@ public static class SettingsSerializer
         JsonObject? rootObj;
         try
         {
-            var node = JsonNode.Parse(json, documentOptions: ParseOptions);
+            var node = JsonNode.Parse(json, documentOptions: CoreJsonOptions.LenientDocument);
             rootObj = node as JsonObject;
             if (rootObj is null)
             {
@@ -350,7 +343,7 @@ public static class SettingsSerializer
         {
             try
             {
-                existing = JsonNode.Parse(File.ReadAllText(path), documentOptions: ParseOptions) as JsonObject;
+                existing = JsonNode.Parse(File.ReadAllText(path), documentOptions: CoreJsonOptions.LenientDocument) as JsonObject;
             }
             catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
             {
@@ -359,7 +352,7 @@ public static class SettingsSerializer
         }
 
         var json = Serialize(settings, existing);
-        AtomicFile.WriteAllText(path, json);
+        FileSystemSafety.TryWriteTextAtomically(path, json);
     }
 
     private static JsonObject MergePreservingUnknown(JsonObject rendered, JsonObject existing)

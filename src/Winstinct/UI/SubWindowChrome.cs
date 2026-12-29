@@ -229,7 +229,7 @@ internal static class SubWindowChrome
 
     /// <summary>
     /// Tier A neutral translucent scrim over Windows AcrylicBlur/Mica for titled sub-windows
-    /// (Settings, AI Chat, Updates, Onboarding, Support, Command Output).
+    /// (Settings, Updates, Onboarding, Support, Command Output).
     /// </summary>
     public static IBrush WindowCanvas(PaletteTheme theme) => WindowCanvas(theme, LiquidGlassIntensity.Regular);
 
@@ -249,17 +249,11 @@ internal static class SubWindowChrome
         theme.IsDark ? DarkSidebarScrim : LightSidebarScrim;
 
     /// <summary>
-    /// Exact Tinycast floating-panel scrim (<c>Theme.Colors.panelScrim</c>: black 0.40 Dark / white 0.55 Light)
-    /// for borderless floating sibling panels (Notes, Camera, Quick Actions, HUDs).
+    /// Render a titled window over the studio wallpaper. Optical panels sample the
+    /// aligned wallpaper themselves, while ordinary acrylic needs a simulated blur.
     /// </summary>
-    public static IBrush FloatingPanelScrim(PaletteTheme theme) => theme.PanelScrim;
-
-    /// <summary>
-    /// Captures a live sub-window and composites it over a blurred studio wallpaper backdrop with
-    /// rounded clipping and soft ambient drop shadow so translucent Acrylic/Liquid Glass renders
-    /// accurately in verification PNGs.
-    /// </summary>
-    public static async Task CapturePreviewPngAsync(Window window, Control captureTarget, string path, int settleDelayMs)
+    public static async Task CapturePreviewPngAsync(Window window, Control captureTarget, string path, int settleDelayMs,
+        LiquidGlassPanel? glassPanel = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         try
@@ -275,24 +269,33 @@ internal static class SubWindowChrome
             var pxW = Math.Max(1, (int)Math.Round(dipW * scale));
             var pxH = Math.Max(1, (int)Math.Round(dipH * scale));
 
+            var pad = (int)Math.Round(24 * scale);
+            var outW = pxW + pad * 2;
+            var outH = pxH + pad * 2;
+            using var outSurface = SKSurface.Create(new SKImageInfo(outW, outH, SKColorType.Bgra8888, SKAlphaType.Premul));
+            var canvas = outSurface.Canvas;
+            DrawStudioBackdrop(canvas, outW, outH, isDark, scale, vibrant: glassPanel is not null);
+
+            // Sample before drawing the shadow. Otherwise even a fully transparent
+            // panel sees the shadow's solid center instead of the desktop.
+            using var capture = glassPanel is null ? null : new BehindWindowCapture();
+            if (glassPanel is not null && capture is not null)
+            {
+                using var source = outSurface.Snapshot(new SKRectI(pad, pad, pad + pxW, pad + pxH));
+                capture.SetFromSourceImage(source, scale);
+                glassPanel.AttachCapture(capture);
+            }
+
             using var rtb = new RenderTargetBitmap(new PixelSize(pxW, pxH), new Vector(96 * scale, 96 * scale));
             rtb.Render(captureTarget);
 
             using var ms = new MemoryStream();
             rtb.Save(ms, new PngBitmapEncoderOptions());
             ms.Position = 0;
-            using var fgImage = SKImage.FromEncodedData(ms);
-
-            var pad = (int)Math.Round(24 * scale);
-            var outW = pxW + pad * 2;
-            var outH = pxH + pad * 2;
-            var cornerR = (float)(10 * scale);
-
-            using var outSurface = SKSurface.Create(new SKImageInfo(outW, outH, SKColorType.Bgra8888, SKAlphaType.Premul));
-            var canvas = outSurface.Canvas;
-            DrawStudioBackdrop(canvas, outW, outH, isDark, scale);
+            using var fgImage = SKImage.FromEncodedData(ms) ?? throw new InvalidOperationException("Cannot decode window preview.");
 
             var winRect = new SKRect(pad, pad, pad + pxW, pad + pxH);
+            var cornerR = (float)((glassPanel?.CornerRadiusValue ?? 10) * scale);
             using var winPath = new SKPath();
             winPath.AddRoundRect(winRect, cornerR, cornerR);
 
@@ -309,16 +312,21 @@ internal static class SubWindowChrome
             canvas.DrawPath(winPath, shadowPaint);
             canvas.Restore();
 
-            // Simulate blurred Acrylic desktop directly under translucent window pixels.
-            canvas.Save();
-            canvas.ClipPath(winPath, SKClipOperation.Intersect, antialias: true);
-            using (var acrylicBlur = SKImageFilter.CreateBlur((float)(16 * scale), (float)(16 * scale), SKShaderTileMode.Clamp))
+            if (glassPanel is not null)
             {
+                // The SkSL pass already supplied frost, refraction and edge coverage.
+                canvas.DrawImage(fgImage, pad, pad);
+            }
+            else
+            {
+                canvas.Save();
+                canvas.ClipPath(winPath, SKClipOperation.Intersect, antialias: true);
+                using var acrylicBlur = SKImageFilter.CreateBlur((float)(16 * scale), (float)(16 * scale), SKShaderTileMode.Clamp);
                 canvas.SaveLayer(new SKCanvasSaveLayerRec { Bounds = winRect, Backdrop = acrylicBlur });
-                if (fgImage is not null) canvas.DrawImage(fgImage, pad, pad);
+                canvas.DrawImage(fgImage, pad, pad);
+                canvas.Restore();
                 canvas.Restore();
             }
-            canvas.Restore();
 
             using var finalImg = outSurface.Snapshot();
             using var encoded = finalImg.Encode(SKEncodedImageFormat.Png, 100);
@@ -330,7 +338,7 @@ internal static class SubWindowChrome
         }
     }
 
-    private static void DrawStudioBackdrop(SKCanvas canvas, int width, int height, bool isDark, double scale)
+    private static void DrawStudioBackdrop(SKCanvas canvas, int width, int height, bool isDark, double scale, bool vibrant)
     {
         canvas.Clear(isDark ? new SKColor(16, 17, 22) : new SKColor(226, 232, 240));
         using var bgPaint = new SKPaint
@@ -345,6 +353,19 @@ internal static class SubWindowChrome
                 SKShaderTileMode.Clamp),
         };
         canvas.DrawRect(0, 0, width, height, bgPaint);
+
+        if (vibrant)
+        {
+            // A luminous arc crossing the window edges makes the bevel's
+            // displacement and the wider interior frost visible in the same shot.
+            using var glow = SKShader.CreateRadialGradient(
+                new SKPoint(width * 0.44f, height * 1.08f), height * 0.92f,
+                [new SKColor(66, 71, 234, 90), new SKColor(153, 63, 241, 174),
+                 new SKColor(42, 159, 255, 210), new SKColor(64, 211, 255, 140), SKColors.Transparent],
+                [0f, 0.61f, 0.81f, 0.82f, 1f], SKShaderTileMode.Clamp);
+            using var glowPaint = new SKPaint { Shader = glow };
+            canvas.DrawRect(0, 0, width, height, glowPaint);
+        }
 
         using var waveBlur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, (float)(42 * scale));
         using var waveShader = SKShader.CreateLinearGradient(
@@ -396,6 +417,39 @@ internal static class SubWindowChrome
         window.Background = Brushes.Transparent;
     }
 
+    /// <summary>One stretching optical layer behind the entire resizable client area, including the title strip.</summary>
+    public static LiquidGlassPanel ConfigureTitledGlass(Window window, Grid root)
+    {
+        Configure(window);
+        LiveGlassBackdrop.EnableHostBackdrop(window);
+        window.TransparencyBackgroundFallback = Brushes.Transparent;
+        window.Background = Brushes.Transparent;
+        var panel = new LiquidGlassPanel { CornerRadiusValue = 10, TextScrim = 0.57f, IsHitTestVisible = false };
+        Grid.SetRowSpan(panel, root.RowDefinitions.Count);
+        root.Children.Insert(0, panel);
+        window.Content = root;
+        return panel;
+    }
+
+    public static PaletteTheme ApplyTitledGlass(Window window, Grid root, LiquidGlassPanel panel, LiquidGlassIntensity intensity)
+    {
+        var theme = ResolveWindowTheme(window).OnGlass;
+        root.Resources["TextSecondaryBrush"] = theme.TextSecondary;
+        root.Resources["TextTertiaryBrush"] = theme.TextTertiary;
+        root.Resources["CardFillBrush"] = theme.CardFill;
+        root.Resources["ControlSurfaceBrush"] = theme.ControlSurface;
+        root.Resources["ControlHoverBrush"] = theme.ControlHover;
+        root.Resources["ControlPressedBrush"] = theme.ControlPressed;
+        panel.IsDark = theme.IsDark;
+        panel.RefractionScale = intensity switch
+        {
+            LiquidGlassIntensity.Subtle => 0.55,
+            LiquidGlassIntensity.Reduced => 0.12,
+            _ => 1.0,
+        };
+        return theme;
+    }
+
     /// <summary>
     /// Tier B recipe: disables Win32 DWM default 8px rounding, NC rendering, and border color on a
     /// transparent HWND so only the continuous Liquid Glass squircle renders over the desktop.
@@ -436,11 +490,10 @@ internal static class SubWindowChrome
 
     /// <summary>
     /// Builds a borderless Liquid Glass floating sibling panel container powered by <see cref="LiquidGlassPanel"/>
-    /// behind-window SkSL refraction + exact continuous corner clip (same recipe as <c>PaletteWindow</c>).
+    /// and a continuous corner clip.
     /// </summary>
     public static Border CreateFloatingBackdropHost(
         Control content,
-        BehindWindowCapture capture,
         double width,
         double height,
         out LiquidGlassPanel glassPanel,
@@ -448,7 +501,6 @@ internal static class SubWindowChrome
         double shadowGutter = 0)
     {
         ArgumentNullException.ThrowIfNull(content);
-        ArgumentNullException.ThrowIfNull(capture);
 
         glassPanel = new LiquidGlassPanel
         {
@@ -457,7 +509,6 @@ internal static class SubWindowChrome
             CornerRadiusValue = cornerRadius,
             IsHitTestVisible = false,
         };
-        glassPanel.AttachCapture(capture);
 
         var clip = new Border
         {
@@ -474,26 +525,6 @@ internal static class SubWindowChrome
             Padding = new Thickness(shadowGutter),
             Child = stack,
         };
-    }
-
-    /// <summary>
-    /// Wraps floating surface content in a variant-driven <see cref="LiquidGlassSurface"/> clipped cleanly
-    /// to continuous corners (ideal for Dialogs, HUDs, Dictation pills, and Composers).
-    /// </summary>
-    public static LiquidGlassSurface CreateFloatingGlassSurface(
-        Control content,
-        LiquidGlassVariant variant = LiquidGlassVariant.Dialog,
-        double? cornerRadius = null)
-    {
-        ArgumentNullException.ThrowIfNull(content);
-        var surface = PreviewUi.CreateGlassSurface(variant, cornerRadius: cornerRadius);
-        surface.Content = new Border
-        {
-            CornerRadius = surface.EffectiveCornerRadius(),
-            ClipToBounds = true,
-            Child = content,
-        };
-        return surface;
     }
 
     /// <summary>
@@ -567,14 +598,6 @@ internal static class SubWindowChrome
     public static Border CreateGlassCard(Control? child = null, Thickness? padding = null, double? cornerRadius = null) =>
         PreviewUi.CreateGlassCard(child, padding, cornerRadius);
 
-    public static Border CreateComposerCard(Control? child = null, Thickness? padding = null)
-    {
-        var border = new Border { Child = child };
-        border.Classes.Add("glass-composer");
-        if (padding is { } p) border.Padding = p;
-        return border;
-    }
-
     public static LiquidGlassSurface CreateComposerSurface(Control? child = null) =>
         PreviewUi.CreateGlassSurface(LiquidGlassVariant.Composer, child);
 
@@ -598,21 +621,10 @@ internal static class SubWindowChrome
         string? tooltip = null) =>
         PreviewUi.CreateBarButton(content, onClick, rounded, compact, selected, tooltip);
 
-    public static Button CreateModalButton(
-        string label,
-        ModalButtonRole role,
-        Action? onClick = null,
-        bool fillsWidth = false,
-        string? tooltip = null) =>
-        PreviewUi.CreateModalButton(label, role, onClick, fillsWidth, tooltip);
-
     public static LiquidGlassSurface CreateGlassSurface(
         LiquidGlassVariant variant,
         Control? child = null,
         LiquidGlassAttachedCorner attachedCorner = LiquidGlassAttachedCorner.None,
         double? cornerRadius = null) =>
         PreviewUi.CreateGlassSurface(variant, child, attachedCorner, cornerRadius);
-
-    public static Border CreateNoticeBanner(string glyph, string text, NoticeBannerTone tone, PaletteTheme theme) =>
-        PreviewUi.CreateNoticeBanner(glyph, text, tone, theme);
 }

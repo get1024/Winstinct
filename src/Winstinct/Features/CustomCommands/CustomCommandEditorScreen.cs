@@ -40,7 +40,7 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
     private readonly ScrollViewer _root;
     private readonly TextBlock _headingText;
     private readonly TextBlock _subtitleText;
-    private readonly ContentControl _errorHost;
+    private readonly FormErrorBanner _error;
     private readonly List<TextBlock> _fieldLabels = [];
     private readonly List<Control> _focusOrder = [];
 
@@ -57,7 +57,6 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
     private readonly Button _cancelButton;
     private readonly Button _saveButton;
 
-    private string? _errorMessage;
     private PaletteTheme _theme;
     private bool _initialized;
 
@@ -97,14 +96,14 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
         form.Children.Add(headerStack);
 
         // Validation banner
-        _errorHost = new ContentControl { IsVisible = false };
-        form.Children.Add(_errorHost);
+        _error = new FormErrorBanner(_theme);
+        form.Children.Add(_error.View);
 
         // Name
         _nameBox = PreviewUi.CreateFormTextBox(
             watermark: L.T("e.g. Flush DNS Cache, Deploy Staging", "例如：刷新 DNS 缓存、查看本机 IP"),
             text: existing?.Name);
-        _nameBox.TextChanged += (_, _) => ClearError();
+        _nameBox.TextChanged += (_, _) => _error.Clear();
         form.Children.Add(MakeFieldBlock(L.Name, _nameBox));
 
         // Shell + OutputMode (2 columns)
@@ -144,7 +143,7 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
             fontSize: 13);
         _commandBox.MinHeight = 58;
         _commandBox.MaxHeight = 112;
-        _commandBox.TextChanged += (_, _) => ClearError();
+        _commandBox.TextChanged += (_, _) => _error.Clear();
         var commandStack = new StackPanel { Spacing = 4 };
         commandStack.Children.Add(MakeFieldBlock(
             L.T("Command or Script Path", "命令或脚本路径"),
@@ -216,7 +215,7 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
         footerRow.Children.Add(toggles);
 
         var buttonRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        _cancelButton = PreviewUi.CreateModalButton(L.Cancel, ModalButtonRole.Cancel, Cancel);
+        _cancelButton = PreviewUi.CreateModalButton(L.Cancel, ModalButtonRole.Cancel, _host.PopOrDismiss);
         _saveButton = PreviewUi.CreateModalButton(L.Save, ModalButtonRole.Primary, Save);
 
         buttonRow.Children.Add(_cancelButton);
@@ -265,7 +264,7 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
     public IReadOnlyList<MenuItem> CustomActions() =>
     [
         new MenuItem(L.Save, "\uE74E", Save) { Shortcut = new Chord(VirtualKey.S, Control: true) },
-        new MenuItem(L.Cancel, "\uE711", Cancel) { StartsSection = true },
+        new MenuItem(L.Cancel, "\uE711", _host.PopOrDismiss) { StartsSection = true },
     ];
 
     public bool HandleKeyDown(KeyEventArgs e)
@@ -316,21 +315,21 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
 
         if (name.Length == 0)
         {
-            ShowError(L.T("Please enter a command name.", "请输入自定义命令名称。"));
+            _error.Show(L.T("Please enter a command name.", "请输入自定义命令名称。"));
             _nameBox.Focus();
             return;
         }
 
         if (command.Length == 0)
         {
-            ShowError(L.T("Please enter a command or script file path.", "请输入命令内容或脚本路径。"));
+            _error.Show(L.T("Please enter a command or script file path.", "请输入命令内容或脚本路径。"));
             _commandBox.Focus();
             return;
         }
 
         if (!_core.CustomCommands.IsAvailable)
         {
-            ShowError(_core.CustomCommands.LoadError ?? L.T("Custom commands store is unavailable.", "自定义命令存储当前不可用。"));
+            _error.Show(_core.CustomCommands.LoadError ?? L.T("Custom commands store is unavailable.", "自定义命令存储当前不可用。"));
             return;
         }
 
@@ -378,11 +377,11 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
             }
 
             _host.ShowNotice(L.T($"Saved \"{saved.Name}\"", $"已保存“{saved.Name}”"));
-            Cancel();
+            _host.PopOrDismiss();
         }
         catch (Exception ex)
         {
-            ShowError(ex.Message);
+            _error.Show(ex.Message);
         }
     }
 
@@ -415,31 +414,6 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
         }
 
         return result;
-    }
-
-    private void Cancel()
-    {
-        if (!_host.PopScreen())
-        {
-            _host.Dismiss();
-        }
-    }
-
-    private void ShowError(string message)
-    {
-        _errorMessage = message;
-        _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", message, NoticeBannerTone.Danger, _theme);
-        _errorHost.IsVisible = true;
-    }
-
-    private void ClearError()
-    {
-        if (_errorHost.IsVisible)
-        {
-            _errorHost.IsVisible = false;
-            _errorHost.Content = null;
-            _errorMessage = null;
-        }
     }
 
     private void CycleFocus(int direction)
@@ -487,10 +461,7 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
         _subtitleText.Foreground = theme.TextSecondary;
         _commandHint.Foreground = theme.TextTertiary;
 
-        if (_errorHost.IsVisible && !string.IsNullOrEmpty(_errorMessage))
-        {
-            _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", _errorMessage, NoticeBannerTone.Danger, theme);
-        }
+        _error.ApplyTheme(theme);
 
         foreach (var label in _fieldLabels) label.Foreground = theme.TextSecondary;
     }

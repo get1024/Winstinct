@@ -400,7 +400,7 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
                 padding: new Thickness(16, 22)));
         }
 
-        return WindowManagementUi.WrapPreviewScroll(stack);
+        return PreviewUi.WrapScroll(stack);
     }
 
     private Control BuildLayoutPreview(WindowLayoutEntry layout, PaletteTheme theme)
@@ -468,7 +468,7 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
         }
         stack.Children.Add(info);
 
-        return WindowManagementUi.WrapPreviewScroll(stack);
+        return PreviewUi.WrapScroll(stack);
     }
 
     private static Control BuildMonitorsWireframe(
@@ -709,10 +709,9 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
         private readonly TextBlock _subtitle;
         private readonly TextBlock _label;
         private readonly TextBox _nameBox;
-        private readonly ContentControl _errorHost;
+        private readonly FormErrorBanner _error;
         private readonly Button _cancelButton;
         private readonly Button _saveButton;
-        private string? _errorMessage;
         private PaletteTheme _theme;
         private bool _focused;
 
@@ -758,8 +757,8 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
             };
             form.Children.Add(new StackPanel { Spacing = 4, Children = { _heading, _subtitle } });
 
-            _errorHost = new ContentControl { IsVisible = false };
-            form.Children.Add(_errorHost);
+            _error = new FormErrorBanner(_theme);
+            form.Children.Add(_error.View);
 
             _label = new TextBlock
             {
@@ -768,7 +767,7 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
                 FontWeight = FontWeight.SemiBold,
             };
             _nameBox = PreviewUi.CreateFormTextBox(text: initialName, fontSize: 14);
-            _nameBox.TextChanged += (_, _) => ClearError();
+            _nameBox.TextChanged += (_, _) => _error.Clear();
 
             form.Children.Add(new StackPanel
             {
@@ -779,7 +778,7 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
             form.Children.Add(WindowManagementUi.CreateFormActionButtons(
                 existing is null ? L.T("Capture & Save", "捕获并保存") : L.Save,
                 topMargin: 6,
-                Cancel,
+                _host.PopOrDismiss,
                 Save,
                 out _cancelButton,
                 out _saveButton));
@@ -815,7 +814,7 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
         public IReadOnlyList<MenuItem> CustomActions() =>
         [
             new MenuItem(L.Save, "\uE74E", Save) { Shortcut = new Chord(VirtualKey.S, Control: true) },
-            new MenuItem(L.Cancel, "\uE711", Cancel) { StartsSection = true },
+            new MenuItem(L.Cancel, "\uE711", _host.PopOrDismiss) { StartsSection = true },
         ];
 
         public bool HandleKeyDown(KeyEventArgs e) =>
@@ -829,7 +828,7 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
             var name = (_nameBox.Text ?? string.Empty).Trim();
             if (name.Length == 0)
             {
-                ShowError(L.T("Please enter a layout name.", "请输入布局名称。"));
+                _error.Show(L.T("Please enter a layout name.", "请输入布局名称。"));
                 _nameBox.Focus();
                 return;
             }
@@ -850,30 +849,13 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
                 }
 
                 _onSaved();
-                WindowManagementUi.PopOrDismiss(_host);
+                _host.PopOrDismiss();
             }
             catch (Exception ex)
             {
-                ShowError(ex.Message);
+                _error.Show(ex.Message);
             }
         }
-
-        private void ShowError(string message)
-        {
-            _errorMessage = message;
-            WindowManagementUi.SetErrorBanner(_errorHost, message, _theme);
-        }
-
-        private void ClearError()
-        {
-            if (_errorMessage is not null)
-            {
-                _errorMessage = null;
-                WindowManagementUi.SetErrorBanner(_errorHost, null, _theme);
-            }
-        }
-
-        private void Cancel() => WindowManagementUi.PopOrDismiss(_host);
 
         private void ApplyTheme(PaletteTheme theme)
         {
@@ -881,10 +863,7 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
             _heading.Foreground = theme.TextPrimary;
             _subtitle.Foreground = theme.TextSecondary;
             _label.Foreground = theme.TextSecondary;
-            if (_errorMessage is not null)
-            {
-                WindowManagementUi.SetErrorBanner(_errorHost, _errorMessage, theme);
-            }
+            _error.ApplyTheme(theme);
         }
     }
 }

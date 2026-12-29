@@ -7,6 +7,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Rendering.Composition;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -35,11 +36,12 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
     private readonly AppCore _core;
     private readonly IntPtr _hwnd;
     private readonly Win32.SubclassProc _subclass;
-    private readonly HotKeyService _hotKeys;
-    private readonly TrayIcon _tray;
-    private readonly BehindWindowCapture _behindCapture = new();
+    private readonly HotKeyService? _hotKeys;
+    private readonly TrayIcon? _tray;
+    private LiveGlassBackdrop? _liveGlass;
     private readonly RowFactory _factory;
     private readonly EdgeDissolve _dissolve;
+    private readonly FilePreviewSelection _preview = new();
     private readonly Stack<Frame> _stack = new();
     private readonly DispatcherTimer _popToRootTimer;
     private readonly DispatcherTimer _noticeTimer;
@@ -50,6 +52,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
     private List<int> _selectable = [];
     private int _selection = -1;
     private bool _isVisible;
+    private int _dismissCount;
     private bool _isShuttingDown;
     private bool _suppressDeactivateDismiss = false;
     private bool _forceExpanded;
@@ -90,7 +93,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
     private List<MenuItem> _menuVisible = [];
     private int _menuSelection;
 
-    public PaletteWindow(AppCore core)
+    public PaletteWindow(AppCore core, bool integrateWithShell = true)
     {
         _core = core;
         InitializeComponent();
@@ -102,7 +105,6 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         _screen = _launcher;
 
         ConfigureWindow();
-        GlassPanel.AttachCapture(_behindCapture);
 
         _factory = new RowFactory
         {
@@ -138,8 +140,11 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         WireEvents();
 
         _subclass = WindowProc;
-        _hotKeys = new HotKeyService(_hwnd);
-        _tray = new TrayIcon(_hwnd, "Winstinct", initiallyVisible: core.Settings.ShowTrayIcon);
+        if (integrateWithShell)
+        {
+            _hotKeys = new HotKeyService(_hwnd);
+            _tray = new TrayIcon(_hwnd, "Winstinct", initiallyVisible: core.Settings.ShowTrayIcon);
+        }
         if (_hwnd != IntPtr.Zero)
         {
             Win32.SetWindowSubclass(_hwnd, _subclass, 1, 0);
@@ -227,6 +232,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         };
         MenuSearch.TextChanged += (_, _) => ApplyMenuFilter();
         MenuSearch.AddHandler(InputElement.KeyDownEvent, OnMenuKeyDown, RoutingStrategies.Tunnel);
+        MenuScroller.ScrollChanged += (_, _) => MenuPanel.InvalidateVisual();
 
         ListScroller.ScrollChanged += (_, _) => InvalidateGlassOverlays();
     }
@@ -294,6 +300,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         var cornerRadius = expanded ? PaletteTheme.Radius.Panel : PaletteTheme.Size.CompactHeight / 2.0;
         GlassPanel.PanelHeight = panelDipH;
         GlassPanel.CornerRadiusValue = cornerRadius;
+        _liveGlass?.UpdateClip(anchor.Scale);
         PanelClip.Height = panelDipH;
         PanelClip.CornerRadius = new CornerRadius(cornerRadius);
         var hasCustomBody = _screen.CustomBody is not null;
@@ -322,17 +329,21 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
             var fg = Win32.GetForegroundWindow();
             if (fg != IntPtr.Zero && fg != _hwnd) _previousForegroundHwnd = fg;
             ResolveAnchor();
-            // Capture the live desktop directly behind the full expanded panel rect BEFORE showing the HWND (~1–2ms).
-            if (_anchor is { } anchor)
+            if (_liveGlass is null && !GlassPanel.HasStudioBackdrop)
             {
-                var panelPxW = (int)Math.Round(PaletteTheme.Size.PanelWidth * anchor.Scale);
-                var panelPxH = (int)Math.Round(PaletteTheme.Size.PanelHeight * anchor.Scale);
-                _behindCapture.CaptureScreenRect(anchor.TopLeft.X, anchor.TopLeft.Y, panelPxW, panelPxH, anchor.Scale);
+                _liveGlass = new LiveGlassBackdrop(this, GlassPanel, PaletteTheme.Size.ShadowGutter);
+                MenuCapsule.UseLiveOverlay = ActionCapsule.UseLiveOverlay = NoticePill.UseLiveOverlay = true;
             }
         }
         if ((SearchBox.Text?.Length ?? 0) == 0) _forceExpanded = false;
         ApplyFrame();
+        // Show restarts Avalonia rendering, but Windows can immediately reuse the last
+        // presented surface. Keep the HWND interactive while DWM hides those old pixels.
+        var generation = _dismissCount;
+        var cloaked = !wasVisible && generation != 0 && SetCloaked(true);
         _isVisible = true;
+        SetTransientIconsVisible(true);
+        if (!wasVisible && _screen is FileSearchScreen) UpdatePreview();
         Show();
         Activate();
         if (_hwnd != IntPtr.Zero) Win32.SetForegroundWindow(_hwnd);
@@ -340,6 +351,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         _dissolve.ScheduleRefresh();
         GlassPanel.InvalidateVisual();
         InvalidateGlassOverlays();
+        if (cloaked) _ = RevealAfterRenderAsync(generation);
         Dispatcher.UIThread.Post(() =>
         {
             _dissolve.Refresh();
@@ -352,6 +364,42 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         }
     }
 
+    private bool SetCloaked(bool cloaked)
+    {
+        if (_hwnd == IntPtr.Zero) return false;
+        var value = cloaked ? 1 : 0;
+        var hr = Win32.DwmSetWindowAttribute(_hwnd, Win32.DWMWA_CLOAK, ref value, sizeof(int));
+        if (hr != 0) Log.Write($"palette cloak={cloaked} failed: 0x{hr:X8}");
+        return hr == 0;
+    }
+
+    private async Task RevealAfterRenderAsync(int generation)
+    {
+        try
+        {
+            var compositor = ElementComposition.GetElementVisual(GlassPanel)?.Compositor;
+            if (compositor is null) return;
+            // Processed only means the render thread read the batch. Wait for the draw.
+            var rendered = compositor.RequestCompositionBatchCommitAsync().Rendered;
+            await Dispatcher.UIThread.AwaitWithPriority(
+                rendered.WaitAsync(TimeSpan.FromSeconds(1)), DispatcherPriority.Render);
+            // The new surface can still be queued for composition. Keep input responsive
+            // while DWM reaches the next present, then release the cloak on the UI thread.
+            if (_isVisible && generation == _dismissCount)
+                await Task.Run(Win32.DwmFlush).WaitAsync(TimeSpan.FromMilliseconds(250));
+        }
+        catch (Exception ex)
+        {
+            // Don't leave an invisible foreground window if the renderer stalls or resets.
+            Log.Write($"palette first frame: {ex.Message}");
+        }
+        finally
+        {
+            if (_isVisible && !_isShuttingDown && generation == _dismissCount)
+                SetCloaked(false);
+        }
+    }
+
     public void Dismiss()
     {
         if (!_isVisible) return;
@@ -361,8 +409,11 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         NoticePill.IsVisible = false;
         CloseMenu(restoreFocus: false);
         Hide();
+        _dismissCount++;
+        SetCloaked(false);
         _anchor = null;
-        _behindCapture.Clear();
+        ClearFilePreview();
+        SetTransientIconsVisible(false);
         _core.Icons.PurgeTransient();
         // Pop to Root Search: an unfinished query survives a quick re-summon, then resets.
         var delay = _core.Settings.PopToRootSeconds;
@@ -387,9 +438,9 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
     public void Shutdown()
     {
         _isShuttingDown = true;
-        _hotKeys.Unregister();
-        _tray.Dispose();
-        _behindCapture.Dispose();
+        _preview.Dispose();
+        _hotKeys?.Unregister();
+        _tray?.Dispose();
     }
 
     private IntPtr WindowProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, nuint id, nuint data)
@@ -401,10 +452,10 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
                 info.ptMinTrackSize.Y = 32;
                 Marshal.StructureToPtr(info, lParam, false);
                 return IntPtr.Zero;
-            case Win32.WM_HOTKEY when HotKeyService.IsPaletteHotKey(wParam):
+            case Win32.WM_HOTKEY when _hotKeys is not null && HotKeyService.IsPaletteHotKey(wParam):
                 Dispatcher.UIThread.Post(() => Toggle());
                 return IntPtr.Zero;
-            case Win32.WM_TRAY:
+            case Win32.WM_TRAY when _tray is not null:
                 var trayEvent = (int)(lParam.ToInt64() & 0xFFFF);
                 if (trayEvent == Win32.WM_LBUTTONUP) Dispatcher.UIThread.Post(() => Toggle(forceShow: true));
                 else if (trayEvent is Win32.WM_CONTEXTMENU or Win32.WM_RBUTTONUP) Dispatcher.UIThread.Post(ShowTrayMenu);
@@ -432,12 +483,13 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
                 if (sub(message, wParam, lParam)) return IntPtr.Zero;
             }
         }
-        if (message == TrayIcon.TaskbarCreated && _core.Settings.ShowTrayIcon) _tray.Add();
+        if (message == TrayIcon.TaskbarCreated && _core.Settings.ShowTrayIcon) _tray?.Add();
         return Win32.DefSubclassProc(hwnd, message, wParam, lParam);
     }
 
     private void ShowTrayMenu()
     {
+        if (_tray is null) return;
         var pendingUpdate = Features.Updates.UpdateService.LatestAvailable;
         var updateLabel = pendingUpdate is not null
             ? L.T($"Update to Winstinct v{pendingUpdate.Version}…", $"立即更新至 Winstinct v{pendingUpdate.Version}…")
@@ -490,6 +542,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
 
     private void RegisterHotKey()
     {
+        if (_hotKeys is null) return;
         var chord = HotKeyChord.Parse(_core.Settings.Hotkey);
         if (chord is null || !_hotKeys.Register(chord.Value)) _hotKeyProblem = L.HotkeyTaken(_core.Settings.Hotkey);
     }
@@ -510,7 +563,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
     {
         _settingsStamp = SettingsStamp();
         if (diff.Affects(SettingsSection.HotKeys)) RegisterHotKey();
-        if (diff.Affects(SettingsSection.General)) _tray.SetVisible(_core.Settings.ShowTrayIcon);
+        if (diff.Affects(SettingsSection.General)) _tray?.SetVisible(_core.Settings.ShowTrayIcon);
         if (diff.Affects(SettingsSection.Appearance)) ApplySettingsAppearance();
         ApplyTheme();
         ApplyFrame();
@@ -601,6 +654,8 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         _screen.RowsChanged -= OnRowsChanged;
         if (!ReferenceEquals(_screen, screen))
         {
+            if (_screen is FileSearchScreen) ClearFilePreview();
+            CustomPreviewHost.Content = null;
             _screen.Deactivate();
         }
         _screen = screen;
@@ -789,13 +844,18 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         InvalidateGlassOverlays();
     }
 
-    private SelectableView? TryGetRowView(int index)
+    private void SetTransientIconsVisible(bool visible)
     {
-        var container = List.ContainerFromIndex(index);
-        if (container is SelectableView sv) return sv;
-        if (container is ContentPresenter { Child: SelectableView child }) return child;
-        return null;
+        if (_factory.TransientIconsVisible == visible) return;
+        _factory.TransientIconsVisible = visible;
+        foreach (var container in List.GetRealizedContainers())
+            if (RowView(container) is ItemView item) item.RefreshTransientIcon();
     }
+
+    private SelectableView? TryGetRowView(int index) => RowView(List.ContainerFromIndex(index));
+
+    private static SelectableView? RowView(Control? container) =>
+        (container is ContentPresenter presenter ? presenter.Child : container) as SelectableView;
 
     /// <summary>Keeps the selected row clear of the floating bars; the first row snaps to the origin.</summary>
     private void ScrollToSelection(bool snapToOrigin, bool allowRetry = true)
@@ -1171,7 +1231,13 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
 
     // MARK: - Preview
 
-    private string? _previewPath;
+    private void ClearFilePreview()
+    {
+        _preview.Clear();
+        PreviewScroller.IsVisible = false;
+        PreviewImage.Source = null;
+        PreviewText.Text = null;
+    }
 
     private async void UpdatePreview()
     {
@@ -1181,15 +1247,18 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
             CustomPreviewHost.Content = _screen.BuildPreview(SelectedRow, _theme);
             return;
         }
-        if (SelectedRow is not FileRow { File: var file })
+        if ((!_isVisible && !GlassPanel.HasStudioBackdrop) || SelectedRow is not FileRow { File: var file })
         {
-            _previewPath = null;
-            PreviewScroller.IsVisible = false;
+            ClearFilePreview();
             return;
         }
+        var scale = CurrentScale();
+        var isThumbnail = !file.IsFolder;
+        var previewPixels = isThumbnail
+            ? Math.Clamp((int)Math.Round(256 * scale, MidpointRounding.AwayFromZero), 256, 512)
+            : Math.Clamp((int)Math.Round(186 * scale, MidpointRounding.AwayFromZero), 128, 256);
+        if (!_preview.TryStart(file, previewPixels, out var token)) return;
         PreviewScroller.IsVisible = true;
-        if (_previewPath == file.Path) return;
-        _previewPath = file.Path;
         PreviewInfoTitle.Text = L.Information;
         PreviewInfo.Children.Clear();
         AddInfo(L.Name, file.Name);
@@ -1199,16 +1268,11 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         if (file.Modified is { } modified) AddInfo(L.Modified, modified.LocalDateTime.ToString("g"));
         PreviewImage.IsVisible = true;
         PreviewTextScroller.IsVisible = false;
-        var scale = CurrentScale();
-        var isThumbnail = !file.IsFolder;
-        var previewPixels = isThumbnail
-            ? Math.Clamp((int)Math.Round(256 * scale, MidpointRounding.AwayFromZero), 256, 512)
-            : Math.Clamp((int)Math.Round(186 * scale, MidpointRounding.AwayFromZero), 128, 256);
         PreviewImage.Source = _core.Icons.Cached(file.Path, previewPixels, thumbnail: isThumbnail);
-        if (!file.IsFolder)
+        try
         {
-            var head = await TextPreview.ReadHeadAsync(file.Path);
-            if (_previewPath != file.Path) return;
+            var head = file.IsFolder ? null : await TextPreview.ReadHeadAsync(file.Path, token);
+            if (token.IsCancellationRequested) return;
             if (head is not null)
             {
                 PreviewText.Text = head;
@@ -1216,9 +1280,10 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
                 PreviewTextScroller.IsVisible = true;
                 return;
             }
+            var image = await _core.Icons.GetAsync(file.Path, previewPixels, transient: true, thumbnail: isThumbnail);
+            if (!token.IsCancellationRequested) PreviewImage.Source = image;
         }
-        var image = await _core.Icons.GetAsync(file.Path, previewPixels, transient: true, thumbnail: isThumbnail);
-        if (_previewPath == file.Path) PreviewImage.Source = image;
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
     private double CurrentScale() =>
@@ -1323,7 +1388,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
                 topInset = Math.Max(46.0, fb.Y + 8.0);
             }
             MenuPanel.Margin = new Thickness(0, topInset, rightInset, 0);
-            MenuPanel.Width = ResolveFilterMenuWidth(_screen);
+            MenuPanel.Width = _screen.FilterMenuWidth ?? PaletteTheme.Size.MenuWidth;
             Grid.SetRow(MenuSearchHost, 0);
             Grid.SetRow(MenuSearchSeparator, 1);
             MenuSearchHost.Margin = new Thickness(18, 0, 18, 0);
@@ -1343,19 +1408,6 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         {
             if (_openMenu == kind) MenuSearch.Focus();
         }, DispatcherPriority.Input);
-    }
-
-    private static double ResolveFilterMenuWidth(IPaletteScreen screen)
-    {
-        if (screen.FilterMenuWidth is { } explicitWidth) return explicitWidth;
-        return screen.GetType().Name switch
-        {
-            "EmojiScreen" => PaletteTheme.Size.EmojiCategoryMenuWidth,
-            "ClipboardScreen" or "FileSearchScreen" or "DictionaryScreen"
-                or "AutomationsScreen" or "ScheduleScreen" or "SequentialPasteScreen"
-                => PaletteTheme.Size.ClipboardFilterMenuWidth,
-            _ => PaletteTheme.Size.MenuWidth,
-        };
     }
 
     private string? GetActionsMenuHeader()
@@ -1408,6 +1460,9 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
 
     private void RenderMenu(bool scrollSelectedIntoView = false)
     {
+        // The blur samples past each row. Refresh its whole source region together
+        // so a hover cannot mix the previous menu with newly painted list pixels.
+        MenuPanel.InvalidateVisual();
         MenuRows.Children.Clear();
         if (_menuVisible.Count == 0)
         {
@@ -1627,7 +1682,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         PreviewInfoTitle.Foreground = _theme.TextSecondary;
 
         _screen.OnThemeChanged(_theme);
-        _previewPath = null;
+        ClearFilePreview();
         Render(SelectedRow?.Id, preserveScroll: true);
         GlassPanel.InvalidateVisual();
         InvalidateGlassOverlays();

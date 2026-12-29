@@ -26,7 +26,7 @@ public sealed partial class SettingsWindow : Window
     ];
 
     private readonly AppCore _core;
-    private readonly SettingsPaneBuilder _paneBuilder;
+    private readonly SettingsPaneContext _panes;
     private readonly List<string> _history = [];
     private readonly DispatcherTimer _toastTimer;
 
@@ -57,7 +57,7 @@ public sealed partial class SettingsWindow : Window
             ToastBanner.IsVisible = false;
         };
 
-        _paneBuilder = new SettingsPaneBuilder(
+        _panes = new SettingsPaneContext(
             core,
             () => _theme,
             MutateSettings,
@@ -436,7 +436,7 @@ public sealed partial class SettingsWindow : Window
         HeaderSubtitle.Text = tab.Subtitle;
 
         ContentHost.Children.Clear();
-        foreach (var control in _paneBuilder.Build(tab.Id))
+        foreach (var control in SettingsPaneBuilder.Build(tab.Id, _panes))
         {
             ContentHost.Children.Add(control);
         }

@@ -223,6 +223,7 @@ public class SyncLedgerTests : IDisposable
         // Corrupt file recovery produces a fresh valid DeviceId without crashing.
         File.WriteAllText(path, "{{not valid json");
         var recovered = new SyncStateStore(path);
+        Assert.Equal("{{not valid json", File.ReadAllText(path));
         Assert.False(string.IsNullOrWhiteSpace(recovered.DeviceId));
         Assert.Null(recovered.LastSyncUtc);
         Assert.Empty(recovered.KnownDevices);

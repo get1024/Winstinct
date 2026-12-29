@@ -135,20 +135,11 @@ public static class WindowCommandCatalog
     public static IReadOnlyList<WindowCommandInfo> Search(
         string? query,
         SearchSensitivity sensitivity = SearchSensitivity.Medium,
-        int limit = 39)
-    {
-        if (limit <= 0) return [];
-        var parsed = new LauncherOrder.Query(query ?? string.Empty);
-        if (parsed.IsEmpty) return All.Take(limit).ToList();
-
-        return LauncherOrder.Ranked(
-            All,
-            parsed,
-            sensitivity,
-            limit,
+        int limit = 39) =>
+        LauncherOrder.SearchCatalog(
+            All, query, sensitivity, limit,
             c => c.SearchProfile,
-            c => new LauncherOrder.Signals(null, LauncherUsage.Unused, 1, c.Name));
-    }
+            c => LauncherOrder.Signals.ForCatalog(c.Name));
 
     private static WindowCommandInfo Cmd(
         WindowCommandId id,

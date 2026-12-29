@@ -271,23 +271,10 @@ public sealed class QuicklinkStore
             .Where(e => e.IsEnabled && (!launcherOnly || e.ShowInLauncher))
             .ToList();
 
-        var parsedQuery = new LauncherOrder.Query(query ?? string.Empty);
-        if (parsedQuery.IsEmpty)
-        {
-            return eligible.Take(limit).ToList();
-        }
-
-        return LauncherOrder.Ranked(
-            eligible,
-            parsedQuery,
-            sensitivity,
-            limit,
+        return LauncherOrder.SearchCatalog(
+            eligible, query, sensitivity, limit,
             e => _profiles.TryGetValue(e.Id, out var profile) ? profile : BuildProfile(e),
-            e => new LauncherOrder.Signals(
-                e.EffectiveAlias is { } alias ? new SearchText(alias, transliterated: false) : null,
-                LauncherUsage.Unused,
-                e.IsPinned ? 3 : 2,
-                e.Name));
+            e => LauncherOrder.Signals.ForCatalog(e.Name, e.IsPinned ? 3 : 2, e.EffectiveAlias));
     }
 
     /// <summary>Curated opt-in starter quicklinks for new installations.</summary>
@@ -363,32 +350,8 @@ public sealed class QuicklinkStore
 
     private static string? TrimOrNull(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    private static IReadOnlyList<QuicklinkEntry> DecodeEntries(string json)
-    {
-        using var doc = JsonDocument.Parse(json, new JsonDocumentOptions
-        {
-            CommentHandling = JsonCommentHandling.Skip,
-            AllowTrailingCommas = true,
-        });
-
-        if (doc.RootElement.ValueKind == JsonValueKind.Array)
-        {
-            return doc.RootElement.Deserialize<List<QuicklinkEntry>>(CoreJsonOptions.IndentedIgnoreNull) ?? [];
-        }
-
-        if (doc.RootElement.ValueKind == JsonValueKind.Object)
-        {
-            if (doc.RootElement.TryGetProperty("quicklinks", out var prop)
-                || doc.RootElement.TryGetProperty("Quicklinks", out prop))
-            {
-                return prop.Deserialize<List<QuicklinkEntry>>(CoreJsonOptions.IndentedIgnoreNull) ?? [];
-            }
-
-            throw new JsonException("Expected a JSON array or an object with a 'quicklinks' property.");
-        }
-
-        throw new JsonException("Expected a JSON object or array for quicklinks.");
-    }
+    private static IReadOnlyList<QuicklinkEntry> DecodeEntries(string json) =>
+        JsonArchive.ReadEntries<QuicklinkEntry>(json, nameof(QuicklinkArchive.Quicklinks), CoreJsonOptions.IndentedIgnoreNull);
 
     private void Commit()
     {
@@ -396,7 +359,7 @@ public sealed class QuicklinkStore
         Revision++;
         if (!string.IsNullOrWhiteSpace(_filePath))
         {
-            AtomicFile.WriteAllText(_filePath, ExportJson());
+            FileSystemSafety.TryWriteTextAtomically(_filePath, ExportJson());
         }
     }
 

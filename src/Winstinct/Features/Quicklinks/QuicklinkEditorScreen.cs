@@ -24,7 +24,7 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
     private readonly ScrollViewer _root;
     private readonly TextBlock _headingText;
     private readonly TextBlock _subtitleText;
-    private readonly ContentControl _errorHost;
+    private readonly FormErrorBanner _error;
     private readonly List<TextBlock> _fieldLabels = [];
     private readonly List<Button> _chipButtons = [];
     private readonly List<Control> _focusOrder = [];
@@ -38,7 +38,6 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
     private readonly Button _cancelButton;
     private readonly Button _saveButton;
 
-    private string? _errorMessage;
     private PaletteTheme _theme;
     private bool _initialized;
 
@@ -78,14 +77,14 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
         form.Children.Add(headerStack);
 
         // Validation error banner.
-        _errorHost = new ContentControl { IsVisible = false };
-        form.Children.Add(_errorHost);
+        _error = new FormErrorBanner(_theme);
+        form.Children.Add(_error.View);
 
         // Name field.
         _nameBox = PreviewUi.CreateFormTextBox(
             watermark: L.T("e.g. Google Search, GitHub Issues", "例如：Google 搜索、GitHub Issues"),
             text: existing?.Name);
-        _nameBox.TextChanged += (_, _) => ClearError();
+        _nameBox.TextChanged += (_, _) => _error.Clear();
         form.Children.Add(MakeFieldBlock(L.Name, _nameBox));
 
         // Link field + placeholder helper chips + live detection hint.
@@ -96,7 +95,7 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
             fontSize: 13);
         _linkBox.TextChanged += (_, _) =>
         {
-            ClearError();
+            _error.Clear();
             UpdateLinkHint();
         };
 
@@ -170,7 +169,7 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
             VerticalAlignment = VerticalAlignment.Center,
         };
 
-        _cancelButton = PreviewUi.CreateModalButton(L.Cancel, ModalButtonRole.Cancel, Cancel);
+        _cancelButton = PreviewUi.CreateModalButton(L.Cancel, ModalButtonRole.Cancel, _host.PopOrDismiss);
         _saveButton = PreviewUi.CreateModalButton(L.Save, ModalButtonRole.Primary, Save);
 
         buttonRow.Children.Add(_cancelButton);
@@ -229,7 +228,7 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
     public IReadOnlyList<MenuItem> CustomActions() =>
     [
         new MenuItem(L.Save, "\uE74E", Save) { Shortcut = new Chord(VirtualKey.S, Control: true) },
-        new MenuItem(L.Cancel, "\uE711", Cancel) { StartsSection = true },
+        new MenuItem(L.Cancel, "\uE711", _host.PopOrDismiss) { StartsSection = true },
     ];
 
     public bool HandleKeyDown(KeyEventArgs e)
@@ -278,21 +277,21 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
 
         if (name.Length == 0)
         {
-            ShowError(L.T("Please enter a name for this quicklink.", "请输入快捷链接名称。"));
+            _error.Show(L.T("Please enter a name for this quicklink.", "请输入快捷链接名称。"));
             _nameBox.Focus();
             return;
         }
 
         if (link.Length == 0)
         {
-            ShowError(L.T("Please enter a URL, app deep link, or local path.", "请输入网址、应用深层链接或本地路径。"));
+            _error.Show(L.T("Please enter a URL, app deep link, or local path.", "请输入网址、应用深层链接或本地路径。"));
             _linkBox.Focus();
             return;
         }
 
         if (!_core.Quicklinks.IsAvailable)
         {
-            ShowError(_core.Quicklinks.LoadError ?? L.T("Quicklinks store is unavailable.", "快捷链接存储当前不可用。"));
+            _error.Show(_core.Quicklinks.LoadError ?? L.T("Quicklinks store is unavailable.", "快捷链接存储当前不可用。"));
             return;
         }
 
@@ -331,19 +330,11 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
             }
 
             _host.ShowNotice(L.T($"Saved \"{saved.Name}\"", $"已保存“{saved.Name}”"));
-            Cancel();
+            _host.PopOrDismiss();
         }
         catch (Exception ex)
         {
-            ShowError(ex.Message);
-        }
-    }
-
-    private void Cancel()
-    {
-        if (!_host.PopScreen())
-        {
-            _host.Dismiss();
+            _error.Show(ex.Message);
         }
     }
 
@@ -383,23 +374,6 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
                 $"{kindLabel} · {placeholders.Count} dynamic placeholder{(placeholders.Count == 1 ? "" : "s")} detected",
                 $"{kindLabel} · 检测到 {placeholders.Count} 个动态参数")
             : L.T($"{kindLabel} · Opens directly", $"{kindLabel} · 直接打开");
-    }
-
-    private void ShowError(string message)
-    {
-        _errorMessage = message;
-        _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", message, NoticeBannerTone.Danger, _theme);
-        _errorHost.IsVisible = true;
-    }
-
-    private void ClearError()
-    {
-        if (_errorHost.IsVisible)
-        {
-            _errorHost.IsVisible = false;
-            _errorHost.Content = null;
-            _errorMessage = null;
-        }
     }
 
     private void CycleFocus(int direction)
@@ -466,10 +440,7 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
         _subtitleText.Foreground = theme.TextSecondary;
         _linkHintText.Foreground = theme.TextTertiary;
 
-        if (_errorHost.IsVisible && !string.IsNullOrEmpty(_errorMessage))
-        {
-            _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", _errorMessage, NoticeBannerTone.Danger, theme);
-        }
+        _error.ApplyTheme(theme);
 
         foreach (var label in _fieldLabels)
         {

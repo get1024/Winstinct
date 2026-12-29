@@ -3,22 +3,44 @@
 An overview of Winstinct's layered structure, search and ranking pipeline, Windows integration, and
 palette presentation.
 
-## Layers
+## Boundaries
 
-Winstinct separates pure logic, platform effects, application state, feature modules, and Avalonia 12 + SkiaSharp SkSL views across explicit project and namespace boundaries:
+The desktop project depends on `Winstinct.Core`. Keep search, scoring, data formats, migration rules
+and geometry in Core. Its stores can access the filesystem. Pass in paths, clocks and search
+environment where the result depends on them. The Core architecture tests reject desktop UI
+dependencies and native imports other than the existing ICU transliterator.
 
-| Layer | Location | Responsibility |
-| --- | --- | --- |
-| Pure | `src/Winstinct.Core` (`net10.0`, UI-free) | `Search` (`SearchNormalization`, `ScriptRomanization`, `LauncherMatch`, `EntryNaming`), `Launcher`, `Files`, `Imaging` (`IconPixels`), `Calculator`, `Clipboard`, `Snippets`, `Quicklinks`, `Emoji`, `Settings`, `WindowManagement`, `SystemActions`, `MenuSearch`, `Notes`, `Dictionary`, `CustomCommands`, `Uninstall`, `Automations`, `Backup`, `DeepLinks`, `Updates`, `AI`, `MCP`, `QuickActions`, `Calendar`, `Camera`, `Widgets`, `Dictation`, `Extensions`, `CloudSync`, `Support` |
-| Effect | `src/Winstinct/Services`, `src/Winstinct/Native` | `AppCatalog`, `AppLauncher`, `IconCache`, `EverythingClient`, `FileSearchService`, `HotKeyService`, `TrayIcon`, `FileEffects`, `SettingsStore`, `SecretVault` (Windows DPAPI), `TextPreview`, Named-Pipe single-instance & `winstinct://` IPC |
-| Features | `src/Winstinct/Features/*` | 24-tab native `Settings`, `Clipboard` (Win32 + WinRT OCR + Sequential Paste), `TextInjection` & `Snippets` (`SendInput` + `WH_KEYBOARD_LL`), `Quicklinks`, `Emoji`, `Calculator`, `HotKeys` (`MultiHotKeyService` + `HyperKeyService`), `WindowManagement` (39 cmds + Layouts + Rooms + Switcher), `SystemActions` + `Hud` + `MenuSearch`, `Notes`, `Dictionary`, `CustomCommands` (Win32 Job Object) + `Uninstall` + `Automations`, `Backup` + `DeepLinks` + `Updates` + `Onboarding`, `AI` + `MCP` + `QuickActions` (inline Myers diff), `Calendar` + `Camera` (WinRT `MediaCapture`) + `Widgets` (12-col live sparklines), `Dictation` (WaveIn + 21-band HUD) + `Extensions` (NDJSON JSON-RPC host), `CloudSync` (E2EE Folder/WebDAV) + `Support` |
-| State | `src/Winstinct/Launcher`, `AppCore` | `AppIndex`, `AppEntry`, `CommandCatalog`, favorites, customization, and all 33 domain stores |
-| View | `src/Winstinct/Palette`, `src/Winstinct/UI` | `PaletteWindow`, screens, row views, `PaletteTheme`, `EdgeDissolve`, `LiquidGlass` (`LiquidGlassShaders`, `BehindWindowCapture`, `LiquidGlassPanel`, `LiquidGlassSurface`) |
+| Owner | Responsibility |
+| --- | --- |
+| `Winstinct.Core/Launcher`, `Search`, `Files` | Match and rank candidates. Use `LauncherOrder.SearchCatalog` for catalog searches that follow the common scoring and ordering rules. |
+| `Winstinct.Core/Persistence`, `FileSystemSafety` | Read optional state with `JsonFile.ReadOrDefault`. Use strict reads before merging existing data. Write replaceable files atomically. |
+| `Winstinct/Native`, `Services` | Own Windows handles, IPC, caches, shell icons and secret storage. Keep native lifetime and cancellation here. |
+| `AppCore`, `Launcher`, `Features/FeatureCommands` | Compose services, parse command names and dispatch features. Keep activation, authorization and history in the caller. |
+| `Features`, `Palette` | Screens use `IPaletteHost` for navigation. Share editor layout and key handling through `PaletteEditorForm`. Editors own fields, validation and saving. |
+| `UI/LiquidGlass` | Bind Avalonia controls to immutable rendering inputs. Keep Skia objects scoped to a draw or a retained snapshot. |
 
-`Winstinct.Core` receives all environment facts as parameters: the ranking store accepts its clock
-and storage path, and file scoring accepts a `FileSearchEnvironment` (user home, system roots, and
-program roots). `tests/Winstinct.Core.Tests` exercises the pure search, ranking, and file-scoring
-rules directly without launching a UI host.
+### Change rules
+
+- Add a command by its canonical `CommandId` name. Keep shortcut and URI aliases in `CommandNames`,
+  scoped to their respective input channels. Test both valid and invalid external names.
+- In migrations, distinguish missing data from unreadable data. Preserve failed inputs and targets
+  for retry. Never initialize a writable store just to inspect its contents.
+- Cancel obsolete work and verify ownership before publishing results. `FilePreviewSelection`
+  treats a return to the original file as a new request after an intervening selection.
+- Keep test state isolated. Cover domain rules in `Winstinct.Core.Tests` and adapter lifetimes,
+  routing and rendering in `Winstinct.Desktop.Tests`. A bug fix should include a reproducing test.
+
+## Settings
+
+`SettingsCatalog` owns sidebar labels and search terms. Register each tab ID once in
+`SettingsPaneBuilder`. A desktop test compares the registered IDs with the catalog. Only
+the active tab constructs controls. Its factory lives with its feature group in
+`Features/Settings`.
+
+`SettingsWindow` owns navigation, persistence callbacks and theme changes. Factories receive
+those callbacks through `SettingsPaneContext`. Use `SettingsCommandControls` for shared
+command tables, key recording and conflict checks, and `SettingsUiKit` for reusable visuals.
+Keep the appearance preview in `SettingsGlassPreview` so rendering a sample cannot save a setting.
 
 ## Ranking
 
@@ -69,17 +91,21 @@ queries also match through parent directory names after filename matches, and ty
 monospaced preview above the Information metadata block; other files render shell thumbnails or
 high-DPI icons.
 
-## Palette & Liquid Glass UI
+## Palette and glass
 
-`PaletteWindow` is a borderless, transparent, always-on-top Avalonia 12 window hidden from the taskbar and Alt+Tab, with OS DWM corner rounding disabled (`DWMWCP_DONOTROUND`) so Skia owns the exact 26px G² continuous superellipse silhouette and multi-layered outer drop shadow inside a 28 DIP shadow gutter. The anchor (cursor monitor, horizontally centered, raised 8% above vertical center) is resolved once per summon, and compact↔expanded transitions only adjust window height so the top edge never drifts (`top_edge_drift = 0`).
+`PaletteWindow` anchors to a monitor once per summon. Changing between compact and expanded
+layouts preserves the top edge. The search box retains focus while keyboard navigation moves
+through visible rows. IME composition takes precedence over launcher shortcuts.
 
-Key visual and interaction elements:
+`LiveGlassBackdrop` requests DWM acrylic with transparent fallback. Windows composites the
+changing desktop behind the panel. `GlassOutline` supplies the window region. Studio captures
+and deterministic optical fixtures can supply a separate `BehindWindowCapture`.
 
-- **SkSL Optical Liquid Glass backdrop**: `BehindWindowCapture` captures the live desktop region behind the panel just before showing (`~1–2ms` GDI `BitBlt`, zero yellow border), generating blurred and sharp mip snapshots fed into `LiquidGlassShaders.Backdrop` (`SKRuntimeEffect`) for genuine Snell's Law rim refraction, subtle RGB chromatic dispersion, and directional Fresnel rim highlights.
-- **Live glass-over-glass capsules**: `LiquidGlassSurface` wraps the circular app menu button, action capsule, notification pill, and popup menus, taking a zero-copy GPU sub-rect snapshot of the live framebuffer directly underneath each control and running `LiquidGlassShaders.Lens` so scrolling rows and icons physically refract beneath them.
-- **Crisp icon pipeline**: `Winstinct.Core.Imaging.IconPixels` normalizes Windows Shell's straight-alpha BGRA icons to premultiplied BGRA, detects small legacy icons inside oversized frames, and resamples with a 2-pass linear-light Lanczos-3 kernel so every icon renders razor-sharp at any DPI.
-- **Edge dissolve**: `EdgeDissolve` softly attenuates list rows as they approach and glide beneath the floating header and footer bars.
-- **Keyboard-first routing & CJK IME Day-1 Guard**: the search box retains focus, flat selection steps across visible rows only, Win32 `WM_IME_STARTCOMPOSITION` / `WM_IME_ENDCOMPOSITION` hooks protect CJK IME candidate navigation, `Esc` follows configurable collapse/dismiss behavior, bare `Backspace` steps back without closing, and `Tab` hops between launcher and file search while carrying the query.
+`LiquidGlassSurface` resolves the theme and geometry into a `GlassLens`. The footer uses only
+a tint and highlight overlay, so repainting part of a button preserves transmission. Popovers
+sample the underlying app content within a padded region and replace the sampled layer once.
+See the [glass implementation and desktop checks](../src/Winstinct/UI/LiquidGlass/README.md)
+for the composition model and interactive regression suites.
 
 ## Processes
 
@@ -87,3 +113,17 @@ Winstinct runs as a single instance per user session. Launching a second instanc
 process over a named `EventWaitHandle` to summon the palette immediately and exits. Global hotkeys
 use Win32 `RegisterHotKey` on the palette HWND, and the notification-area tray icon uses
 `Shell_NotifyIcon` with a native Win32 popup menu.
+
+## Local checks
+
+Use the .NET 10 SDK on Windows. `Directory.Build.props` enables nullable analysis and treats
+compiler warnings as errors across the solution. The desktop test project uses Debug to include
+the same optical fixtures as the interactive checks. CI and release workflows run both suites.
+
+```powershell
+dotnet test --project tests/Winstinct.Core.Tests -c Release
+dotnet test --project tests/Winstinct.Desktop.Tests -c Debug -p:Platform=x64
+dotnet build Winstinct.slnx -c Release -p:Platform=x64
+dotnet build Winstinct.slnx -c Release -p:Platform=ARM64
+dotnet format analyzers Winstinct.slnx --no-restore --verify-no-changes --severity warn
+```

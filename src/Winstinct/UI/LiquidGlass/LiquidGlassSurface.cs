@@ -114,6 +114,19 @@ public sealed class LiquidGlassSurface : ContentControl
     private bool _syncingTheme;
     private bool _hasExplicitIsDark;
     private bool _hasCustomCornerRadius;
+    private bool _useLiveOverlay;
+
+    /// <summary>Draw directly over a system-blurred panel without sampling its partially repainted surface.</summary>
+    internal bool UseLiveOverlay
+    {
+        get => _useLiveOverlay;
+        set
+        {
+            if (_useLiveOverlay == value) return;
+            _useLiveOverlay = value;
+            InvalidateVisual();
+        }
+    }
 
     static LiquidGlassSurface()
     {
@@ -173,14 +186,14 @@ public sealed class LiquidGlassSurface : ContentControl
             TintColor: Colors.White, TintAlpha: 0.42, SharpMix: 0.16, RimBoost: 1.00,
             ShadowElevation: 5.5, CornerRadius: 16.0),
 
-        // Untinted Liquid Glass composer bar (Tinycast AI Chat / Quick AI composer at Radius.dialog = 20).
+        // Protect the dark-mode composer's white text against a white desktop.
         (LiquidGlassVariant.Composer, true) => new(
             BlurSigma: 18.0, Refraction: 4.0, Dispersion: 0.07, BevelWidth: 10.0,
-            TintColor: Colors.White, TintAlpha: 0.065, SharpMix: 0.12, RimBoost: 0.90,
+            TintColor: Color.FromRgb(64, 64, 64), TintAlpha: 0.065, SharpMix: 0.12, RimBoost: 0.90,
             ShadowElevation: 4.0, CornerRadius: 20.0),
         (LiquidGlassVariant.Composer, false) => new(
             BlurSigma: 12.0, Refraction: 5.0, Dispersion: 0.09, BevelWidth: 10.0,
-            TintColor: Colors.White, TintAlpha: 0.22, SharpMix: 0.22, RimBoost: 0.98,
+            TintColor: Colors.White, TintAlpha: 0.16, SharpMix: 0.22, RimBoost: 0.98,
             ShadowElevation: 3.5, CornerRadius: 20.0),
 
         // Modal dialog / floating editor sibling surface (Tinycast DialogView .glassEffect(.regular) + panelScrim).
@@ -313,568 +326,37 @@ public sealed class LiquidGlassSurface : ContentControl
         var h = Bounds.Height;
         if (w <= 1 || h <= 1) return;
 
-        var pad = Math.Max(4, ShadowElevation * 2.8);
+        var preset = new LiquidGlassPreset(BlurSigma, Refraction, Dispersion, BevelWidth, TintColor,
+            TintAlpha, SharpMix, RimBoost, ShadowElevation, GlassCornerRadius);
+        var radius = (float)GlassCornerRadius;
+        var attached = (float)AttachedCornerRadius;
+        var lens = new GlassLens(new SKSize((float)w, (float)h), preset, IsDark,
+            (float)Math.Clamp(RefractionScale, 0.0, 1.5), radius, radius,
+            AttachedCorner == LiquidGlassAttachedCorner.BottomRight ? attached : radius,
+            AttachedCorner == LiquidGlassAttachedCorner.BottomLeft ? attached : radius);
+        var menu = GlassVariant == LiquidGlassVariant.PopoverMenu && !UseLiveOverlay;
+        var pad = Math.Max(menu ? lens.SamplingMargin : 4, ShadowElevation * 2.8);
         var drawBounds = new Rect(-pad, -pad, w + pad * 2, h + pad * 2);
-
-        var rBase = (float)GlassCornerRadius;
-        var rAttached = (float)AttachedCornerRadius;
-        var rTL = rBase;
-        var rTR = rBase;
-        var rBR = AttachedCorner == LiquidGlassAttachedCorner.BottomRight ? rAttached : rBase;
-        var rBL = AttachedCorner == LiquidGlassAttachedCorner.BottomLeft ? rAttached : rBase;
-
-        context.Custom(new LensDrawOp(
-            drawBounds,
-            new SKSize((float)w, (float)h),
-            rTL,
-            rTR,
-            rBR,
-            rBL,
-            IsDark,
-            (float)BlurSigma,
-            (float)Refraction,
-            (float)Dispersion,
-            (float)BevelWidth,
-            (float)TintAlpha,
-            TintColor,
-            (float)SharpMix,
-            (float)RimBoost,
-            (float)ShadowElevation,
-            (float)Math.Clamp(RefractionScale, 0.0, 1.5)));
+        context.Custom(new LensDrawOp(drawBounds, lens, UseLiveOverlay, menu));
     }
 
-    /// <summary>
-    /// Deterministic CPU/GPU verification hook exercising the exact same rendering pipeline as
-    /// <see cref="LensDrawOp.Render"/> for both the SkSL lens path (<paramref name="forceBackdropLayer"/> = false
-    /// with a non-null <paramref name="surface"/>) and the live Windows DirectComposition fallback path
-    /// (<paramref name="forceBackdropLayer"/> = true).
-    /// </summary>
-    internal static void RenderLensForTest(
-        SKCanvas canvas,
-        SKSurface? surface,
-        SKSize size,
-        float rTL,
-        float rTR,
-        float rBR,
-        float rBL,
-        bool isDark,
-        LiquidGlassPreset preset,
-        float refractionScale = 1.0f,
-        bool forceBackdropLayer = false)
+    private sealed class LensDrawOp(Rect bounds, GlassLens lens, bool useLiveOverlay, bool menu) : ICustomDrawOperation
     {
-        if (size.Width <= 1f || size.Height <= 1f) return;
-        RenderLensCore(
-            canvas,
-            surface,
-            grContext: null,
-            size,
-            rTL,
-            rTR,
-            rBR,
-            rBL,
-            isDark,
-            (float)preset.BlurSigma,
-            (float)preset.Refraction,
-            (float)preset.Dispersion,
-            (float)preset.BevelWidth,
-            (float)preset.TintAlpha,
-            preset.TintColor,
-            (float)preset.SharpMix,
-            (float)preset.RimBoost,
-            (float)preset.ShadowElevation,
-            Math.Clamp(refractionScale, 0f, 1.5f),
-            forceBackdropLayer);
-    }
-
-    private static void RenderLensCore(
-        SKCanvas canvas,
-        SKSurface? surface,
-        GRContext? grContext,
-        SKSize size,
-        float rTL,
-        float rTR,
-        float rBR,
-        float rBL,
-        bool isDark,
-        float blurSigma,
-        float refraction,
-        float dispersion,
-        float bevelWidth,
-        float tintAlpha,
-        Color tintColor,
-        float sharpMix,
-        float rimBoost,
-        float shadowElevation,
-        float refractionScale,
-        bool forceBackdropLayer)
-    {
-        var w = size.Width;
-        var h = size.Height;
-        var minHalf = Math.Min(w, h) * 0.5f;
-        var tl = Math.Min(rTL, minHalf);
-        var tr = Math.Min(rTR, minHalf);
-        var br = Math.Min(rBR, minHalf);
-        var bl = Math.Min(rBL, minHalf);
-
-        var scale = Math.Clamp(refractionScale, 0f, 1.5f);
-        var effRefraction = refraction * scale;
-        var effDispersion = dispersion * scale;
-        var effSharpMix = Math.Clamp(sharpMix * (0.35f + 0.65f * scale), 0f, 1f);
-        var effTintAlpha = (!isDark && scale <= 0.25f)
-            ? Math.Min(0.75f, tintAlpha + (1f - scale) * 0.16f)
-            : tintAlpha;
-
-        using var shapePath = BuildSurfacePath(w, h, tl, tr, br, bl, minHalf);
-
-        // 1. Capture the live GPU framebuffer directly behind this control BEFORE drawing its shadow/lens.
-        SKImage? fullProbe = null;
-        SKImage? sharpSub = null;
-        SKImage? blurSub = null;
-        SKMatrix localToSub = SKMatrix.Identity;
-        var hasBackdrop = false;
-
-        try
-        {
-            if (!forceBackdropLayer && surface is not null)
-            {
-                var total = canvas.TotalMatrix;
-                var devRect = total.MapRect(new SKRect(0, 0, w, h));
-                var scaleX = Math.Max(0.25f, Math.Abs(total.ScaleX));
-                var scaleY = Math.Max(0.25f, Math.Abs(total.ScaleY));
-                var marginPx = (int)Math.Ceiling((blurSigma * 2.2f + effRefraction + 4f) * Math.Max(scaleX, scaleY));
-
-                fullProbe = surface.Snapshot();
-                if (fullProbe is not null)
-                {
-                    var surfW = fullProbe.Width;
-                    var surfH = fullProbe.Height;
-                    var left = Math.Clamp((int)Math.Floor(devRect.Left) - marginPx, 0, Math.Max(0, surfW - 1));
-                    var top = Math.Clamp((int)Math.Floor(devRect.Top) - marginPx, 0, Math.Max(0, surfH - 1));
-                    var right = Math.Clamp((int)Math.Ceiling(devRect.Right) + marginPx, left + 1, surfW);
-                    var bottom = Math.Clamp((int)Math.Ceiling(devRect.Bottom) + marginPx, top + 1, surfH);
-                    var subset = new SKRectI(left, top, right, bottom);
-
-                    if (subset.Width > 2 && subset.Height > 2)
-                    {
-                        // Avoid calling Subset when the requested rect spans the entire snapshot: SkiaSharp's
-                        // HandleDictionary aliases identical native SKImage pointers back to fullProbe.
-                        sharpSub = (subset.Left == 0 && subset.Top == 0 && subset.Right == surfW && subset.Bottom == surfH)
-                            ? fullProbe
-                            : fullProbe.Subset(subset);
-                        if (sharpSub is not null)
-                        {
-                            blurSub = CreateBlurredCopy(grContext, sharpSub, blurSigma * Math.Max(scaleX, scaleY));
-                            var ox = devRect.Left - subset.Left;
-                            var oy = devRect.Top - subset.Top;
-                            localToSub = SKMatrix.CreateScaleTranslation(
-                                devRect.Width / Math.Max(w, 0.001f),
-                                devRect.Height / Math.Max(h, 0.001f),
-                                ox,
-                                oy);
-                            if (localToSub.TryInvert(out var inv))
-                            {
-                                localToSub = inv;
-                                hasBackdrop = blurSub is not null;
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 2. Delicate soft ambient shadow under floating menus / pills / dialogs (never dark or muddy).
-            if (shadowElevation > 0.5f)
-            {
-                canvas.Save();
-                canvas.Translate(0, shadowElevation * 0.40f);
-                using var shadowBlur = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, shadowElevation * 1.15f);
-                using var shadow = new SKPaint
-                {
-                    IsAntialias = true,
-                    Color = isDark
-                        ? new SKColor(0, 0, 0, (byte)Math.Clamp(shadowElevation * 4.0f + 6f, 10, 52))
-                        : new SKColor(0, 0, 0, (byte)Math.Clamp(shadowElevation * 2.2f + 4f, 8, 30)),
-                    MaskFilter = shadowBlur,
-                };
-                canvas.DrawPath(shapePath, shadow);
-                canvas.Restore();
-            }
-
-            // 3. Execute SkSL Liquid Glass lens shader over live refracted pixels.
-            var effect = LiquidGlassShaders.Lens;
-            if (!forceBackdropLayer && hasBackdrop && effect is not null && blurSub is not null && sharpSub is not null)
-            {
-                var sampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None);
-                using var blurShader = blurSub.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, localToSub);
-                using var sharpShader = sharpSub.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, localToSub);
-                using var children = new SKRuntimeEffectChildren(effect)
-                {
-                    ["u_blur"] = blurShader,
-                    ["u_sharp"] = sharpShader,
-                };
-                using var uniforms = new SKRuntimeEffectUniforms(effect)
-                {
-                    ["u_size"] = new[] { w, h },
-                    ["u_radii"] = new[] { tl, tr, br, bl },
-                    ["u_isDark"] = isDark ? 1.0f : 0.0f,
-                    ["u_bevel"] = bevelWidth,
-                    ["u_refraction"] = effRefraction,
-                    ["u_dispersion"] = effDispersion,
-                    ["u_tintAlpha"] = effTintAlpha,
-                    ["u_rimBoost"] = rimBoost,
-                    ["u_tintColor"] = new[] { tintColor.R / 255f, tintColor.G / 255f, tintColor.B / 255f },
-                    ["u_sharpMix"] = effSharpMix,
-                };
-                using var shader = effect.ToShader(uniforms, children);
-                using var paint = new SKPaint { Shader = shader, IsAntialias = true };
-                canvas.DrawRect(0, 0, w, h, paint);
-                return;
-            }
-
-            // Live Windows DirectComposition path (where SkSurface is null):
-            // runs a genuine GPU Skia ImageFilter DAG (Blur + Snell DisplacementMapEffect + Sharp RimMix +
-            // Vibrancy/Quartz ColorFilter) plus pixel-exact SDF LensOverlay (innerDepth + dual Fresnel + hairline).
-            RenderBackdropLayer(
-                canvas, shapePath, w, h, tl, tr, br, bl,
-                isDark, blurSigma, effRefraction, bevelWidth, effTintAlpha, tintColor, effSharpMix, rimBoost);
-        }
-        finally
-        {
-            blurSub?.Dispose();
-            if (!ReferenceEquals(sharpSub, fullProbe)) sharpSub?.Dispose();
-            fullProbe?.Dispose();
-        }
-    }
-
-    private static void RenderBackdropLayer(
-        SKCanvas canvas,
-        SKPath shapePath,
-        float w,
-        float h,
-        float tl,
-        float tr,
-        float br,
-        float bl,
-        bool isDark,
-        float blurSigma,
-        float effRefraction,
-        float bevelWidth,
-        float effTintAlpha,
-        Color tintColor,
-        float effSharpMix,
-        float rimBoost)
-    {
-        var bounds = new SKRect(0, 0, w, h);
-        var dispEff = LiquidGlassShaders.LensDisplacement;
-        var rimMaskEff = LiquidGlassShaders.LensRimMask;
-        var vibrancyEff = LiquidGlassShaders.LensVibrancy;
-        var overlayEff = LiquidGlassShaders.LensOverlay;
-
-        if (dispEff is not null && rimMaskEff is not null && vibrancyEff is not null && overlayEff is not null)
-        {
-            var isDarkFlag = isDark ? 1.0f : 0.0f;
-            var sizeArr = new[] { w, h };
-            var radiiArr = new[] { tl, tr, br, bl };
-
-            SKRuntimeEffectUniforms? dispUniforms = null;
-            SKShader? dispShader = null;
-            SKImageFilter? dispFilter = null;
-            SKRuntimeEffectUniforms? rimUniforms = null;
-            SKShader? rimShader = null;
-            SKImageFilter? rimFilter = null;
-            SKImageFilter? blurFilter = null;
-            SKImageFilter? refractedBlur = null;
-            SKImageFilter? refractedSharp = null;
-            SKImageFilter? maskedSharp = null;
-            SKImageFilter? combined = null;
-            SKRuntimeEffectUniforms? vibUniforms = null;
-            SKColorFilter? vibColorFilter = null;
-            SKImageFilter? backdropFilter = null;
-            SKRuntimeEffectUniforms? ovUniforms = null;
-            SKShader? ovShader = null;
-            SKPaint? ovPaint = null;
-
-            try
-            {
-                blurFilter = SKImageFilter.CreateBlur(blurSigma, blurSigma, SKShaderTileMode.Clamp);
-                var useRefraction = effRefraction > 0.05f;
-                var useSharpMix = effSharpMix > 0.005f;
-
-                if (useRefraction)
-                {
-                    dispUniforms = new SKRuntimeEffectUniforms(dispEff)
-                    {
-                        ["u_size"] = sizeArr,
-                        ["u_radii"] = radiiArr,
-                        ["u_bevel"] = bevelWidth,
-                        ["u_isDark"] = isDarkFlag,
-                    };
-                    dispShader = dispEff.ToShader(dispUniforms);
-                    dispFilter = SKImageFilter.CreateShader(dispShader);
-                    refractedBlur = SKImageFilter.CreateDisplacementMapEffect(
-                        SKColorChannel.R, SKColorChannel.G, effRefraction * 2f, dispFilter, blurFilter);
-                }
-
-                var baseLayer = refractedBlur ?? blurFilter;
-                SKImageFilter opticalBase = baseLayer;
-
-                if (useSharpMix)
-                {
-                    rimUniforms = new SKRuntimeEffectUniforms(rimMaskEff)
-                    {
-                        ["u_size"] = sizeArr,
-                        ["u_radii"] = radiiArr,
-                        ["u_bevel"] = bevelWidth,
-                        ["u_isDark"] = isDarkFlag,
-                        ["u_sharpMix"] = effSharpMix,
-                    };
-                    rimShader = rimMaskEff.ToShader(rimUniforms);
-                    rimFilter = SKImageFilter.CreateShader(rimShader);
-
-                    if (useRefraction && dispFilter is not null)
-                    {
-                        refractedSharp = SKImageFilter.CreateDisplacementMapEffect(
-                            SKColorChannel.R, SKColorChannel.G, effRefraction * 2f, dispFilter, input: null);
-                    }
-                    maskedSharp = SKImageFilter.CreateBlendMode(SKBlendMode.DstIn, refractedSharp, rimFilter);
-                    combined = SKImageFilter.CreateBlendMode(SKBlendMode.SrcOver, baseLayer, maskedSharp);
-                    opticalBase = combined;
-                }
-
-                vibUniforms = new SKRuntimeEffectUniforms(vibrancyEff)
-                {
-                    ["u_isDark"] = isDarkFlag,
-                    ["u_tintAlpha"] = effTintAlpha,
-                    ["u_tintColor"] = new[] { tintColor.R / 255f, tintColor.G / 255f, tintColor.B / 255f },
-                };
-                vibColorFilter = vibrancyEff.ToColorFilter(vibUniforms);
-                backdropFilter = SKImageFilter.CreateColorFilter(vibColorFilter, opticalBase);
-
-                ovUniforms = new SKRuntimeEffectUniforms(overlayEff)
-                {
-                    ["u_size"] = sizeArr,
-                    ["u_radii"] = radiiArr,
-                    ["u_isDark"] = isDarkFlag,
-                    ["u_bevel"] = bevelWidth,
-                    ["u_rimBoost"] = rimBoost,
-                };
-                ovShader = overlayEff.ToShader(ovUniforms);
-                ovPaint = new SKPaint
-                {
-                    Shader = ovShader,
-                    IsAntialias = true,
-                    BlendMode = isDark ? SKBlendMode.Plus : SKBlendMode.SrcOver,
-                };
-
-                canvas.Save();
-                canvas.ClipPath(shapePath, SKClipOperation.Intersect, antialias: true);
-                canvas.SaveLayer(new SKCanvasSaveLayerRec { Bounds = bounds, Backdrop = backdropFilter });
-                canvas.DrawRect(bounds, ovPaint);
-                canvas.Restore();
-                canvas.Restore();
-                return;
-            }
-            finally
-            {
-                ovPaint?.Dispose();
-                ovShader?.Dispose();
-                ovUniforms?.Dispose();
-                backdropFilter?.Dispose();
-                vibColorFilter?.Dispose();
-                vibUniforms?.Dispose();
-                combined?.Dispose();
-                maskedSharp?.Dispose();
-                refractedSharp?.Dispose();
-                refractedBlur?.Dispose();
-                blurFilter?.Dispose();
-                rimFilter?.Dispose();
-                rimShader?.Dispose();
-                rimUniforms?.Dispose();
-                dispFilter?.Dispose();
-                dispShader?.Dispose();
-                dispUniforms?.Dispose();
-            }
-        }
-
-        // Graceful non-SkSL fallback if runtime shader compilation is unavailable.
-        canvas.Save();
-        canvas.ClipPath(shapePath, SKClipOperation.Intersect, antialias: true);
-        using (var blur = SKImageFilter.CreateBlur(blurSigma, blurSigma, SKShaderTileMode.Clamp))
-        {
-            canvas.SaveLayer(new SKCanvasSaveLayerRec { Bounds = bounds, Backdrop = blur });
-            using var tint = new SKPaint
-            {
-                Color = new SKColor(tintColor.R, tintColor.G, tintColor.B, (byte)Math.Clamp(effTintAlpha * 255f, 0f, 255f)),
-            };
-            canvas.DrawRect(bounds, tint);
-            using var sheenShader = SKShader.CreateLinearGradient(
-                new SKPoint(0, 0), new SKPoint(0, h),
-                [new SKColor(255, 255, 255, (byte)(isDark ? 10 : 12)), SKColors.Transparent],
-                SKShaderTileMode.Clamp);
-            using var sheen = new SKPaint { Shader = sheenShader };
-            canvas.DrawRect(bounds, sheen);
-            canvas.Restore();
-        }
-        canvas.Restore();
-
-        // Uniform 0.5px inset keeps the 1px Fresnel rim completely inside [0..w, 0..h] without
-        // clipping cardinal tangents or distorting exact circles / uneven attached corners.
-        var rimW = Math.Max(1f, w - 1f);
-        var rimH = Math.Max(1f, h - 1f);
-        var rimMinHalf = Math.Min(rimW, rimH) * 0.5f;
-        var rimTL = Math.Clamp(tl - 0.5f, 0.5f, rimMinHalf);
-        var rimTR = Math.Clamp(tr - 0.5f, 0.5f, rimMinHalf);
-        var rimBR = Math.Clamp(br - 0.5f, 0.5f, rimMinHalf);
-        var rimBL = Math.Clamp(bl - 0.5f, 0.5f, rimMinHalf);
-        using var rimPath = BuildSurfacePath(rimW, rimH, rimTL, rimTR, rimBR, rimBL, rimMinHalf);
-        rimPath.Offset(0.5f, 0.5f);
-
-        byte A(float v) => (byte)Math.Clamp(v * Math.Max(rimBoost, 0f) * 255f, 0f, 255f);
-
-        if (isDark)
-        {
-            using var rimShader = SKShader.CreateLinearGradient(
-                new SKPoint(0, 0), new SKPoint(0, h),
-                [new SKColor(255, 255, 255, A(0.38f)), new SKColor(255, 255, 255, A(0.11f)), new SKColor(255, 255, 255, A(0.20f))],
-                [0f, 0.5f, 1f],
-                SKShaderTileMode.Clamp);
-            using var rim = new SKPaint
-            {
-                IsAntialias = true,
-                Style = SKPaintStyle.Stroke,
-                StrokeWidth = 1f,
-                Shader = rimShader,
-            };
-            canvas.DrawPath(rimPath, rim);
-        }
-        else
-        {
-            // Light mode: neutral contrast outer hairline + crisp luminous white inner specular bevel.
-            using var outerHairline = new SKPaint
-            {
-                IsAntialias = true,
-                Style = SKPaintStyle.Stroke,
-                StrokeWidth = 1f,
-                Color = new SKColor(0, 0, 0, 38),
-            };
-            canvas.DrawPath(rimPath, outerHairline);
-
-            var innerW = Math.Max(1f, w - 2.5f);
-            var innerH = Math.Max(1f, h - 2.5f);
-            var innerMinHalf = Math.Min(innerW, innerH) * 0.5f;
-            using var innerPath = BuildSurfacePath(
-                innerW, innerH,
-                Math.Clamp(tl - 1.25f, 0.5f, innerMinHalf),
-                Math.Clamp(tr - 1.25f, 0.5f, innerMinHalf),
-                Math.Clamp(br - 1.25f, 0.5f, innerMinHalf),
-                Math.Clamp(bl - 1.25f, 0.5f, innerMinHalf),
-                innerMinHalf);
-            innerPath.Offset(1.25f, 1.25f);
-            using var innerShader = SKShader.CreateLinearGradient(
-                new SKPoint(0, 0), new SKPoint(0, h),
-                [new SKColor(255, 255, 255, A(0.76f)), new SKColor(255, 255, 255, A(0.20f)), new SKColor(255, 255, 255, A(0.42f))],
-                [0f, 0.5f, 1f],
-                SKShaderTileMode.Clamp);
-            using var innerSpec = new SKPaint
-            {
-                IsAntialias = true,
-                Style = SKPaintStyle.Stroke,
-                StrokeWidth = 1f,
-                Shader = innerShader,
-            };
-            canvas.DrawPath(innerPath, innerSpec);
-        }
-    }
-
-    private static SKPath BuildSurfacePath(float w, float h, float tl, float tr, float br, float bl, float minHalf)
-    {
-        var uniform = Math.Abs(tl - tr) < 0.01f && Math.Abs(tl - br) < 0.01f && Math.Abs(tl - bl) < 0.01f;
-        if (uniform)
-        {
-            var r = tl;
-            if (Math.Abs(w - h) < 0.01f && r >= minHalf - 0.01f)
-            {
-                var circle = new SKPath();
-                circle.AddOval(new SKRect(0, 0, w, h));
-                return circle;
-            }
-            if (r >= minHalf * 0.92f)
-            {
-                var pill = new SKPath();
-                pill.AddRoundRect(new SKRect(0, 0, w, h), r, r);
-                return pill;
-            }
-            return LiquidGlassPanel.BuildSquirclePath(w, h, r);
-        }
-        return LiquidGlassPanel.BuildUnevenSquirclePath(w, h, tl, tr, br, bl);
-    }
-
-    private static SKImage? CreateBlurredCopy(GRContext? grContext, SKImage source, float sigmaPx)
-    {
-        var info = new SKImageInfo(source.Width, source.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
-        using var offscreen = grContext is not null
-            ? SKSurface.Create(grContext, false, info) ?? SKSurface.Create(info)
-            : SKSurface.Create(info);
-        if (offscreen is null) return null;
-
-        var c = offscreen.Canvas;
-        c.Clear(SKColors.Transparent);
-        using var filter = SKImageFilter.CreateBlur(sigmaPx, sigmaPx, SKShaderTileMode.Clamp);
-        using var paint = new SKPaint { ImageFilter = filter, IsAntialias = true };
-        c.DrawImage(source, 0, 0, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None), paint);
-        return offscreen.Snapshot();
-    }
-
-    private sealed class LensDrawOp(
-        Rect bounds,
-        SKSize size,
-        float rTL,
-        float rTR,
-        float rBR,
-        float rBL,
-        bool isDark,
-        float blurSigma,
-        float refraction,
-        float dispersion,
-        float bevelWidth,
-        float tintAlpha,
-        Color tintColor,
-        float sharpMix,
-        float rimBoost,
-        float shadowElevation,
-        float refractionScale) : ICustomDrawOperation
-    {
+        private readonly GlassLens.MenuSample? _menu = menu ? new() : null;
         public Rect Bounds => bounds;
-        public void Dispose() { }
+        public void Dispose() => _menu?.Dispose();
         public bool Equals(ICustomDrawOperation? other) => false;
-        public bool HitTest(Point p) => p.X >= 0 && p.Y >= 0 && p.X <= size.Width && p.Y <= size.Height;
+        public bool HitTest(Point p) => p.X >= 0 && p.Y >= 0 && p.X <= lens.Size.Width && p.Y <= lens.Size.Height;
 
         public void Render(ImmediateDrawingContext context)
         {
-            var leaseFeature = context.TryGetFeature<ISkiaSharpApiLeaseFeature>();
-            if (leaseFeature is null) return;
-
-            using var lease = leaseFeature.Lease();
-            RenderLensCore(
-                lease.SkCanvas,
-                lease.SkSurface,
-                lease.GrContext,
-                size,
-                rTL,
-                rTR,
-                rBR,
-                rBL,
-                isDark,
-                blurSigma,
-                refraction,
-                dispersion,
-                bevelWidth,
-                tintAlpha,
-                tintColor,
-                sharpMix,
-                rimBoost,
-                shadowElevation,
-                refractionScale,
-                forceBackdropLayer: false);
+            var feature = context.TryGetFeature<ISkiaSharpApiLeaseFeature>();
+            if (feature is null) return;
+            using var lease = feature.Lease();
+            if (useLiveOverlay) lens.DrawLiveOverlay(lease.SkCanvas);
+            // Some Avalonia contexts expose only the canvas. Its owning surface,
+            // when available, is also borrowed and must not be disposed here.
+            else lens.Draw(lease.SkCanvas, lease.SkSurface ?? lease.SkCanvas.Surface, lease.GrContext, _menu);
         }
     }
 }

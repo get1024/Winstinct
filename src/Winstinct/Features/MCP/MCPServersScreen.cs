@@ -306,16 +306,7 @@ public sealed class MCPServersScreen : IPaletteScreen
             }
         }
 
-        var scroller = new ScrollViewer
-        {
-            Focusable = false,
-            Padding = new Thickness(14, 10, 14, 14),
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            Content = stack,
-        };
-        EdgeDissolve.AttachToScrollViewer(scroller, topBand: 32, bottomBand: 28);
-        return scroller;
+        return PreviewUi.WrapScroll(stack, new Thickness(14, 10, 14, 14));
     }
 
     public void Deactivate()
@@ -705,9 +696,7 @@ public sealed class AddMCPServerScreen : IPaletteScreen
     private readonly IPaletteHost _host;
     private readonly Action? _onSaved;
 
-    private readonly ScrollViewer _body;
-    private readonly TextBlock _headerTitle;
-    private readonly TextBlock _headerHint;
+    private readonly PaletteEditorForm _form;
     private readonly TextBlock _nameLabel;
     private readonly TextBox _nameBox;
     private readonly TextBlock _handleLabel;
@@ -724,19 +713,14 @@ public sealed class AddMCPServerScreen : IPaletteScreen
     private readonly TextBox _urlBox;
     private readonly TextBlock _tokenLabel;
     private readonly TextBox _tokenBox;
-    private readonly ContentControl _errorHost;
-    private readonly Button _cancelButton;
-    private readonly Button _saveButton;
 
-    private string? _errorMessage;
-    private PaletteTheme _theme;
     private bool _handleEditedManually;
 
     public string Placeholder => string.Empty;
     public bool ShowSearchBox => false;
     public bool UsesSplitPane => false;
     public IReadOnlyList<Row> Rows => [];
-    public Control? CustomBody => _body;
+    public Control? CustomBody => _form.Body;
     public string? CustomPrimaryTitle => L.Save;
 
     public event Action? RowsChanged { add { } remove { } }
@@ -748,37 +732,10 @@ public sealed class AddMCPServerScreen : IPaletteScreen
         _core = core;
         _host = host;
         _onSaved = onSaved;
-        _theme = host.CurrentTheme;
 
-        var root = new StackPanel
-        {
-            Spacing = 10,
-            Margin = new Thickness(18, 4, 18, 12),
-        };
-
-        var header = new Grid { ColumnSpacing = 8 };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        _headerTitle = new TextBlock
-        {
-            Text = L.T("Add MCP Server", "添加 MCP 工具服务"),
-            FontSize = 17,
-            FontWeight = FontWeight.SemiBold,
-        };
-        _headerHint = new TextBlock
-        {
-            Text = L.T("Ctrl+S to save · Esc to cancel", "Ctrl+S 保存 · Esc 取消"),
-            FontSize = 11.5,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        Grid.SetColumn(_headerHint, 1);
-        header.Children.Add(_headerTitle);
-        header.Children.Add(_headerHint);
-        root.Children.Add(header);
-
-        _errorHost = new ContentControl { IsVisible = false };
-        root.Children.Add(_errorHost);
+        _form = new PaletteEditorForm(
+            host, L.T("Add MCP Server", "添加 MCP 工具服务"), Save,
+            bottomMargin: 12, footerMargin: 4);
 
         // Name + @handle row
         var topRow = new Grid { ColumnSpacing = 12 };
@@ -793,7 +750,7 @@ public sealed class AddMCPServerScreen : IPaletteScreen
         _handleBox = PreviewUi.CreateFormTextBox(watermark: "github", monospace: true, fontSize: 12.5);
         _nameBox.TextChanged += (_, _) =>
         {
-            ClearError();
+            _form.Error.Clear();
             if (!_handleEditedManually)
             {
                 _handleBox.Text = MCPSlug.NormalizeHandle(_nameBox.Text);
@@ -801,13 +758,13 @@ public sealed class AddMCPServerScreen : IPaletteScreen
         };
         _handleBox.TextChanged += (_, _) =>
         {
-            ClearError();
+            _form.Error.Clear();
             if (_handleBox.IsFocused) _handleEditedManually = true;
         };
         var handleCol = new StackPanel { Spacing = 4, Children = { _handleLabel, PreviewUi.CreateFormField(_handleBox) } };
         Grid.SetColumn(handleCol, 1);
         topRow.Children.Add(handleCol);
-        root.Children.Add(topRow);
+        _form.AddField(topRow);
 
         // Transport selector
         _transportLabel = MakeLabel(L.T("Transport", "通信协议"));
@@ -824,16 +781,16 @@ public sealed class AddMCPServerScreen : IPaletteScreen
             SelectedIndex = 0,
         };
         _transportCombo.SelectionChanged += (_, _) => UpdateTransportVisibility();
-        root.Children.Add(new StackPanel { Spacing = 4, Children = { _transportLabel, _transportCombo } });
+        _form.AddField(new StackPanel { Spacing = 4, Children = { _transportLabel, _transportCombo } });
 
         // Stdio fields
         _cmdLabel = MakeLabel(L.T("Command", "可执行命令"));
         _cmdBox = PreviewUi.CreateFormTextBox(watermark: "npx", monospace: true, fontSize: 12.5);
-        _cmdBox.TextChanged += (_, _) => ClearError();
+        _cmdBox.TextChanged += (_, _) => _form.Error.Clear();
 
         _argsLabel = MakeLabel(L.T("Arguments (space-separated)", "启动参数（空格分隔）"));
         _argsBox = PreviewUi.CreateFormTextBox(watermark: "-y @modelcontextprotocol/server-filesystem C:\\Projects", monospace: true, fontSize: 12.5);
-        _argsBox.TextChanged += (_, _) => ClearError();
+        _argsBox.TextChanged += (_, _) => _form.Error.Clear();
 
         _stdioFields = new StackPanel
         {
@@ -844,12 +801,12 @@ public sealed class AddMCPServerScreen : IPaletteScreen
                 new StackPanel { Spacing = 4, Children = { _argsLabel, PreviewUi.CreateFormField(_argsBox) } },
             },
         };
-        root.Children.Add(_stdioFields);
+        _form.AddField(_stdioFields);
 
         // HTTP/SSE fields
         _urlLabel = MakeLabel(L.T("Endpoint URL (https:// or loopback http://)", "端点 URL（远程需 https://）"));
         _urlBox = PreviewUi.CreateFormTextBox(watermark: "https://mcp.example.com/sse", monospace: true, fontSize: 12.5);
-        _urlBox.TextChanged += (_, _) => ClearError();
+        _urlBox.TextChanged += (_, _) => _form.Error.Clear();
 
         _tokenLabel = MakeLabel(L.T("Bearer / OAuth Access Token (optional, stored via DPAPI)", "Bearer / OAuth 令牌（可选，DPAPI 加密保存）"));
         _tokenBox = PreviewUi.CreateFormTextBox(watermark: L.T("Leave empty for public or unauthenticated endpoints", "公开端点可留空"), monospace: true, fontSize: 12.5);
@@ -865,32 +822,9 @@ public sealed class AddMCPServerScreen : IPaletteScreen
                 new StackPanel { Spacing = 4, Children = { _tokenLabel, PreviewUi.CreateFormField(_tokenBox) } },
             },
         };
-        root.Children.Add(_httpFields);
+        _form.AddField(_httpFields);
 
-        // Footer
-        var footer = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 4, 0, 0),
-        };
-
-        _cancelButton = PreviewUi.CreateModalButton(L.Cancel, ModalButtonRole.Cancel, Cancel);
-        _saveButton = PreviewUi.CreateModalButton(L.Save, ModalButtonRole.Primary, Save);
-        footer.Children.Add(_cancelButton);
-        footer.Children.Add(_saveButton);
-        root.Children.Add(footer);
-
-        _body = new ScrollViewer
-        {
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            Content = root,
-        };
-        EdgeDissolve.AttachToScrollViewer(_body, topBand: 32, bottomBand: 28);
-
-        ApplyTheme(_theme);
+        ApplyTheme(host.CurrentTheme);
     }
 
     public void Update(string query)
@@ -907,18 +841,10 @@ public sealed class AddMCPServerScreen : IPaletteScreen
     public IReadOnlyList<PaletteMenuItem>? CustomActions() =>
     [
         new(L.Save, "\uE74E", Save) { Shortcut = new Chord(VirtualKey.S, Control: true) },
-        new(L.Cancel, "\uE711", Cancel),
+        new(L.Cancel, "\uE711", _host.PopOrDismiss),
     ];
 
-    public bool HandleKeyDown(KeyEventArgs e)
-    {
-        if (e.KeyModifiers == KeyModifiers.Control && e.Key is Key.S or Key.Enter)
-        {
-            Save();
-            return true;
-        }
-        return false;
-    }
+    public bool HandleKeyDown(KeyEventArgs e) => _form.HandleKeyDown(e);
 
     public void OnThemeChanged(PaletteTheme theme) => ApplyTheme(theme);
 
@@ -934,7 +860,7 @@ public sealed class AddMCPServerScreen : IPaletteScreen
         var name = (_nameBox.Text ?? string.Empty).Trim();
         if (name.Length == 0)
         {
-            ShowError(L.T("Server name is required.", "请输入服务名称。"));
+            _form.Error.Show(L.T("Server name is required.", "请输入服务名称。"));
             _nameBox.Focus();
             return;
         }
@@ -942,7 +868,7 @@ public sealed class AddMCPServerScreen : IPaletteScreen
         var handle = MCPSlug.NormalizeHandle(_handleBox.Text);
         if (!MCPSlug.IsValidHandle(handle))
         {
-            ShowError(L.T("Provide a valid @handle (lowercase letters, digits, '-' or '_').", "请输入有效的 @handle（小写字母、数字、- 或 _）。"));
+            _form.Error.Show(L.T("Provide a valid @handle (lowercase letters, digits, '-' or '_').", "请输入有效的 @handle（小写字母、数字、- 或 _）。"));
             _handleBox.Focus();
             return;
         }
@@ -957,7 +883,7 @@ public sealed class AddMCPServerScreen : IPaletteScreen
             var rawUrl = (_urlBox.Text ?? string.Empty).Trim();
             if (!AIEndpointPolicy.ValidateEndpoint(rawUrl, out var urlError))
             {
-                ShowError(urlError ?? L.T("Invalid endpoint URL.", "端点 URL 无效。"));
+                _form.Error.Show(urlError ?? L.T("Invalid endpoint URL.", "端点 URL 无效。"));
                 _urlBox.Focus();
                 return;
             }
@@ -968,7 +894,7 @@ public sealed class AddMCPServerScreen : IPaletteScreen
             command = (_cmdBox.Text ?? string.Empty).Trim();
             if (command.Length == 0)
             {
-                ShowError(L.T("Command executable is required for Stdio transport.", "Stdio 协议必须填写启动命令。"));
+                _form.Error.Show(L.T("Command executable is required for Stdio transport.", "Stdio 协议必须填写启动命令。"));
                 _cmdBox.Focus();
                 return;
             }
@@ -1002,36 +928,12 @@ public sealed class AddMCPServerScreen : IPaletteScreen
 
         _onSaved?.Invoke();
         _host.ShowNotice(L.T($"Added MCP server @{handle}", $"已添加 MCP 服务 @{handle}"));
-        Cancel();
-    }
-
-    private void Cancel()
-    {
-        if (!_host.PopScreen()) _host.Dismiss();
-    }
-
-    private void ShowError(string msg)
-    {
-        _errorMessage = msg;
-        _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", msg, NoticeBannerTone.Danger, _theme);
-        _errorHost.IsVisible = true;
-    }
-
-    private void ClearError()
-    {
-        if (_errorHost.IsVisible)
-        {
-            _errorHost.IsVisible = false;
-            _errorHost.Content = null;
-            _errorMessage = null;
-        }
+        _host.PopOrDismiss();
     }
 
     private void ApplyTheme(PaletteTheme theme)
     {
-        _theme = theme;
-        _headerTitle.Foreground = theme.TextPrimary;
-        _headerHint.Foreground = theme.TextTertiary;
+        _form.ApplyTheme(theme);
         _nameLabel.Foreground = theme.TextSecondary;
         _handleLabel.Foreground = theme.TextSecondary;
         _transportLabel.Foreground = theme.TextSecondary;
@@ -1039,11 +941,6 @@ public sealed class AddMCPServerScreen : IPaletteScreen
         _argsLabel.Foreground = theme.TextSecondary;
         _urlLabel.Foreground = theme.TextSecondary;
         _tokenLabel.Foreground = theme.TextSecondary;
-
-        if (_errorHost.IsVisible && !string.IsNullOrEmpty(_errorMessage))
-        {
-            _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", _errorMessage, NoticeBannerTone.Danger, theme);
-        }
     }
 
     private static TextBlock MakeLabel(string text) => new()

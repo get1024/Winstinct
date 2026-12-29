@@ -23,9 +23,8 @@ using Winstinct.Core.SystemActions;
 using Winstinct.Core.Updates;
 using Winstinct.Core.Widgets;
 using Winstinct.Core.WindowManagement;
+using Winstinct.Features;
 using Winstinct.Features.AI;
-using Winstinct.Features.Automations;
-using Winstinct.Features.Backup;
 using Winstinct.Features.Calculator;
 using Winstinct.Features.Calendar;
 using Winstinct.Features.Camera;
@@ -34,17 +33,12 @@ using Winstinct.Features.CloudSync;
 using Winstinct.Features.CustomCommands;
 using Winstinct.Features.DeepLinks;
 using Winstinct.Features.Dictation;
-using Winstinct.Features.Dictionary;
-using Winstinct.Features.Emoji;
-using Winstinct.Features.Extensions;
 using Winstinct.Features.HotKeys;
 using Winstinct.Features.Hud;
 using Winstinct.Features.MCP;
-using Winstinct.Features.MenuSearch;
 using Winstinct.Features.Notes;
 using Winstinct.Features.Onboarding;
 using Winstinct.Features.QuickActions;
-using Winstinct.Features.Quicklinks;
 using Winstinct.Features.Settings;
 using Winstinct.Features.Snippets;
 using Winstinct.Features.Support;
@@ -61,7 +55,7 @@ using Winstinct.UI;
 namespace Winstinct;
 
 /// <summary>
-/// The composition root: wires shared services and Wave 1 core stores once and gives each resource
+/// The composition root: wires shared services and domain stores once and gives each resource
 /// a single owner. Feature modules register callbacks here so every caller gets the same policy.
 /// </summary>
 public sealed class AppCore
@@ -69,6 +63,7 @@ public sealed class AppCore
     private static readonly Func<DateTimeOffset> UtcNow = () => DateTimeOffset.UtcNow;
 
     private readonly List<IDisposable> _disposables = [];
+    private bool _quitting;
     private string? _everythingPath;
     private WinstinctSettings _lastSavedSnapshot;
 
@@ -85,7 +80,6 @@ public sealed class AppCore
     public EmojiUsageStore EmojiUsage { get; }
     public CurrencyRateSnapshot CurrencyRates { get; set; } = CurrencyRateSnapshot.Fallback;
 
-    // Wave 2 Core Stores
     public WindowActionMemory WindowMemory { get; } = new();
     public WindowLayoutStore WindowLayouts { get; }
     public RoomParkingLedger RoomParking { get; }
@@ -95,7 +89,6 @@ public sealed class AppCore
     public DeepLinkConsentStore DeepLinkConsents { get; }
     public OnboardingStore Onboarding { get; }
 
-    // Wave 3 Core Stores
     public AIChatStore AIChats { get; }
     public MCPTrustStore MCPTrust { get; }
     public QuickActionStore QuickActions { get; }
@@ -126,7 +119,7 @@ public sealed class AppCore
     /// <summary>Hook invoked to open the native Settings window (optionally selecting a tab id).</summary>
     public Action<string?>? SettingsOpener { get; set; }
 
-    /// <summary>Hook invoked for feature commands (Wave 1 &amp; Wave 2).</summary>
+    /// <summary>Hook invoked for feature commands.</summary>
     public Func<CommandId, IPaletteHost, string, bool>? CommandHandler { get; set; }
 
     /// <summary>Hook invoked to execute one of the 39 Window Management commands.</summary>
@@ -162,7 +155,6 @@ public sealed class AppCore
     /// <summary>Triggers an on-demand GitHub Releases update check.</summary>
     public Func<bool, Task>? CheckForUpdatesHandler { get; set; }
 
-    // Wave 3 Feature Hooks
     /// <summary>Provides the live 12-track Liquid Glass Widget Row / Join Meeting banner on empty root search.</summary>
     public Func<PaletteTheme, IPaletteHost, Control?>? RootWidgetRowProvider { get; set; }
 
@@ -256,7 +248,6 @@ public sealed class AppCore
         DeepLinkConsents = new DeepLinkConsentStore(AppPaths.DeepLinkConsents, UtcNow);
         Onboarding = new OnboardingStore(AppPaths.Onboarding);
 
-        // Wave 3 Stores
         Directory.CreateDirectory(AppPaths.ExtensionsDir);
         AIChats = new AIChatStore(AppPaths.AIChatsDb, UtcNow);
         MCPTrust = new MCPTrustStore(AppPaths.MCPTrust, UtcNow);
@@ -274,10 +265,18 @@ public sealed class AppCore
 
     public void Start()
     {
+#if DEBUG
+        // The live summon test only needs the palette. Leave login items, protocol
+        // associations and global feature hooks with the user's installed instance.
+        if (PaletteWindow.IsBackdropVerification)
+        {
+            Palette = new PaletteWindow(this, integrateWithShell: false);
+            return;
+        }
+#endif
         LoginItem.Apply(Settings.LaunchAtLogin);
         Palette = new PaletteWindow(this);
 
-        // Wave 1 modules
         SettingsFeature.Attach(this);
         ClipboardFeature.Attach(this);
         SnippetsFeature.Attach(this);
@@ -285,7 +284,6 @@ public sealed class AppCore
         var (multiHotKeys, _) = HotKeysFeature.Attach(this);
         Index.Changed += () => multiHotKeys.Reload();
 
-        // Wave 2 modules
         HudFeature.Attach(this);
         WindowManagementFeature.Attach(this);
         SystemActionsFeature.Attach(this);
@@ -296,7 +294,6 @@ public sealed class AppCore
         UpdatesFeature.Attach(this);
         OnboardingFeature.Attach(this);
 
-        // Wave 3 modules
         WidgetsFeature.Attach(this);
         AIFeature.Attach(this);
         MCPFeature.Attach(this);
@@ -307,169 +304,9 @@ public sealed class AppCore
         CloudSyncFeature.Attach(this);
         SupportFeature.Attach(this);
 
-        CommandHandler = DispatchCommand;
+        CommandHandler = new FeatureCommands(this).TryExecute;
 
         _ = Index.RefreshAsync();
-    }
-
-    private bool DispatchCommand(CommandId command, IPaletteHost host, string argument)
-    {
-        switch (command)
-        {
-            case CommandId.ClipboardHistory:
-                host.PushScreen(ClipboardFeature.CreateHistoryScreen(this, host), argument);
-                return true;
-            case CommandId.PasteSequentially:
-                host.PushScreen(ClipboardFeature.CreateSequentialPasteScreen(this, host), argument);
-                return true;
-            case CommandId.SearchSnippets:
-                host.PushScreen(SnippetsFeature.CreateSearchScreen(this, host), argument);
-                return true;
-            case CommandId.CreateSnippet:
-                host.PushScreen(SnippetsFeature.CreateEditorScreen(this, host));
-                return true;
-            case CommandId.SearchQuicklinks:
-                host.PushScreen(QuicklinksFeature.CreateSearchScreen(this, host), argument);
-                return true;
-            case CommandId.CreateQuicklink:
-                host.PushScreen(QuicklinksFeature.CreateEditorScreen(this, host));
-                return true;
-            case CommandId.SearchEmoji:
-                host.PushScreen(EmojiFeature.CreateScreen(this, host), argument);
-                return true;
-            case CommandId.CalculatorHistory:
-                host.PushScreen(CalculatorFeature.CreateHistoryScreen(this, host), argument);
-                return true;
-
-            // Wave 2 Power User Commands
-            case CommandId.SwitchWindows:
-                host.PushScreen(WindowManagementFeature.CreateSwitcherScreen(this, host, backwards: false), argument);
-                return true;
-            case CommandId.SwitchWindowsBackwards:
-                host.PushScreen(WindowManagementFeature.CreateSwitcherScreen(this, host, backwards: true), argument);
-                return true;
-            case CommandId.WindowLayouts:
-                host.PushScreen(WindowManagementFeature.CreateLayoutsScreen(this, host), argument);
-                return true;
-            case CommandId.WindowRooms:
-                host.PushScreen(WindowManagementFeature.CreateRoomsScreen(this, host), argument);
-                return true;
-            case CommandId.SearchMenuItems:
-                host.PushScreen(MenuSearchFeature.CreateScreen(this, host), argument);
-                return true;
-            case CommandId.ShowNotes:
-                NotesFeature.ShowOrFocus(this);
-                host.Dismiss();
-                return true;
-            case CommandId.CreateNote:
-                NotesFeature.ShowOrFocus(this, createNew: true);
-                host.Dismiss();
-                return true;
-            case CommandId.SearchNotes:
-                host.PushScreen(NotesFeature.CreateSearchScreen(this, host), argument);
-                return true;
-            case CommandId.DefineWord:
-                host.PushScreen(DictionaryFeature.CreateScreen(this, host, argument), argument);
-                return true;
-            case CommandId.SearchCustomCommands:
-                host.PushScreen(CustomCommandsFeature.CreateSearchScreen(this, host), argument);
-                return true;
-            case CommandId.CreateCustomCommand:
-                host.PushScreen(CustomCommandsFeature.CreateEditorScreen(this, host));
-                return true;
-            case CommandId.RunShellCommand:
-                if (string.IsNullOrWhiteSpace(argument))
-                {
-                    host.PushScreen(CustomCommandsFeature.CreateSearchScreen(this, host), "");
-                }
-                else
-                {
-                    RunShellCommandHandler?.Invoke(argument, host);
-                }
-                return true;
-            case CommandId.UninstallApplications:
-                host.PushScreen(UninstallFeature.CreateScreen(this, host), argument);
-                return true;
-            case CommandId.WindowsAutomations:
-                host.PushScreen(AutomationsFeature.CreateScreen(this, host), argument);
-                return true;
-            case CommandId.ExportBackup:
-                host.PushScreen(BackupFeature.CreateExportScreen(this, host));
-                return true;
-            case CommandId.ImportBackup:
-                host.PushScreen(BackupFeature.CreateImportScreen(this, host));
-                return true;
-            case CommandId.ImportRaycast:
-                host.PushScreen(BackupFeature.CreateRaycastImportScreen(this, host));
-                return true;
-            case CommandId.WelcomeGuide:
-                OpenWelcomeWizard?.Invoke();
-                host.Dismiss();
-                return true;
-            case CommandId.CheckForUpdates:
-                _ = CheckForUpdatesHandler?.Invoke(true);
-                return true;
-
-            // Wave 3 AI, MCP, Calendar, Camera, Widgets, Dictation, Extensions & Sync Commands
-            case CommandId.QuickAI:
-                host.PushScreen(AIFeature.CreateQuickAIScreen(this, host, argument), argument);
-                return true;
-            case CommandId.AIChat:
-                AIFeature.ShowChatWindow(this);
-                host.Dismiss();
-                return true;
-            case CommandId.QuickActions:
-                host.PushScreen(QuickActionsFeature.CreateScreen(this, host), argument);
-                return true;
-            case CommandId.FixGrammar:
-                RunQuickActionHandler?.Invoke("builtin-fix-grammar", host);
-                return true;
-            case CommandId.RewriteText:
-                RunQuickActionHandler?.Invoke("builtin-rewrite", host);
-                return true;
-            case CommandId.TranslateText:
-                RunQuickActionHandler?.Invoke("builtin-translate", host);
-                return true;
-            case CommandId.SummarizeText:
-                RunQuickActionHandler?.Invoke("builtin-summarize", host);
-                return true;
-            case CommandId.McpServers:
-                host.PushScreen(MCPFeature.CreateServersScreen(this, host), argument);
-                return true;
-            case CommandId.MySchedule:
-                host.PushScreen(CalendarFeature.CreateScheduleScreen(this, host), argument);
-                return true;
-            case CommandId.JoinNextMeeting:
-                CalendarFeature.JoinNextMeeting(this, host);
-                return true;
-            case CommandId.CreateEvent:
-                host.PushScreen(CalendarFeature.CreateEventScreen(this, host));
-                return true;
-            case CommandId.OpenCamera:
-                OpenCameraWindow?.Invoke();
-                host.Dismiss();
-                return true;
-            case CommandId.ManageWidgets:
-                host.PushScreen(WidgetsFeature.CreateManageScreen(this, host));
-                return true;
-            case CommandId.StartDictation:
-                host.Dismiss();
-                ToggleDictationHandler?.Invoke();
-                return true;
-            case CommandId.SearchExtensions:
-                host.PushScreen(ExtensionsFeature.CreateScreen(this, host), argument);
-                return true;
-            case CommandId.SyncNow:
-                _ = SyncNowHandler?.Invoke(true);
-                return true;
-            case CommandId.SupportWinstinct:
-                OpenSupportWindow?.Invoke();
-                host.Dismiss();
-                return true;
-
-            default:
-                return false;
-        }
     }
 
     public void RegisterDisposable(IDisposable disposable)
@@ -587,6 +424,9 @@ public sealed class AppCore
 
     public void Quit()
     {
+        if (_quitting) return;
+        _quitting = true;
+
         static void TryDispose(IDisposable resource)
         {
             try { resource.Dispose(); }
@@ -604,6 +444,7 @@ public sealed class AppCore
         TryDispose(AIChats);
 
         Palette.Shutdown();
+        TryDispose(Icons);
         if (Avalonia.Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             desktop.Shutdown();

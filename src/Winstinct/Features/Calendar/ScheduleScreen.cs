@@ -42,6 +42,7 @@ public sealed class ScheduleScreen : IPaletteScreen
     public bool UsesSplitPane => true;
     public string? EmptyMessage => L.T("No matching meetings or events", "未找到匹配的日程或会议");
     public string? FilterButtonTitle => SpanTitle(_span);
+    public double? FilterMenuWidth => PaletteTheme.Size.ClipboardFilterMenuWidth;
     public string? FilterButtonGlyph => SpanGlyph(_span);
     public int ActiveFilterIndex => (int)_span;
     public IReadOnlyList<Row> Rows { get; private set; } = [];
@@ -296,16 +297,7 @@ public sealed class ScheduleScreen : IPaletteScreen
             theme));
         stack.Children.Add(infoSection);
 
-        var scroller = new ScrollViewer
-        {
-            Focusable = false,
-            Padding = new Thickness(16, 10, 16, 14),
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            Content = stack,
-        };
-        EdgeDissolve.AttachToScrollViewer(scroller, topBand: 32, bottomBand: 28);
-        return scroller;
+        return PreviewUi.WrapScroll(stack);
     }
 
     public void Deactivate()
@@ -1007,27 +999,21 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
     private readonly CalendarSyncService? _syncService;
     private readonly Action? _onUpdated;
 
-    private readonly ScrollViewer _body;
-    private readonly TextBlock _headerTitle;
-    private readonly TextBlock _headerHint;
+    private readonly PaletteEditorForm _form;
     private readonly List<TextBlock> _sectionLabels = [];
     private readonly TextBox _nameBox;
     private readonly TextBox _sourceBox;
     private readonly Button _browseButton;
     private readonly List<(Button Btn, string Hex)> _colorButtons = [];
     private readonly StackPanel _feedsList;
-    private readonly ContentControl _errorHost;
-    private readonly Button _cancelButton;
-    private readonly Button _addButton;
 
-    private string? _errorMessage;
     private string _selectedColor = ColorPalette[0];
     private PaletteTheme _theme;
 
     public string Placeholder => string.Empty;
     public bool ShowSearchBox => false;
     public IReadOnlyList<Row> Rows => [];
-    public Control? CustomBody => _body;
+    public Control? CustomBody => _form.Body;
     public string? CustomPrimaryTitle => L.T("Add Feed", "添加订阅");
 
     public event Action? RowsChanged { add { } remove { } }
@@ -1044,36 +1030,10 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
         _onUpdated = onUpdated;
         _theme = host.CurrentTheme;
 
-        var root = new StackPanel
-        {
-            Spacing = 10,
-            Margin = new Thickness(18, 4, 18, 10),
-        };
-
-        var header = new Grid { ColumnSpacing = 8 };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        _headerTitle = new TextBlock
-        {
-            Text = L.T("Calendar .ics Feeds", ".ics 日历订阅"),
-            FontSize = 17,
-            FontWeight = FontWeight.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        _headerHint = new TextBlock
-        {
-            Text = L.T("Supports https://, webcal://, or local .ics files", "支持 https://、webcal:// 或本地 .ics 文件"),
-            FontSize = 11.5,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        Grid.SetColumn(_headerHint, 1);
-        header.Children.Add(_headerTitle);
-        header.Children.Add(_headerHint);
-        root.Children.Add(header);
-
-        _errorHost = new ContentControl { IsVisible = false };
-        root.Children.Add(_errorHost);
+        _form = new PaletteEditorForm(
+            host, L.T("Calendar .ics Feeds", ".ics 日历订阅"), AddFeed,
+            submitLabel: L.T("Add Feed", "添加订阅"), cancelLabel: L.T("Back", "返回"),
+            hint: L.T("Supports https://, webcal://, or local .ics files", "支持 https://、webcal:// 或本地 .ics 文件"));
 
         // Name + Color
         var topRow = new Grid { ColumnSpacing = 12 };
@@ -1082,7 +1042,7 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
 
         var nameStack = new StackPanel { Spacing = 4 };
         _nameBox = PreviewUi.CreateFormTextBox(watermark: L.T("e.g. Work Calendar", "例如：工作日历"));
-        _nameBox.TextChanged += (_, _) => ClearError();
+        _nameBox.TextChanged += (_, _) => _form.Error.Clear();
         nameStack.Children.Add(AddSectionLabel(L.T("Calendar Name", "日历名称")));
         nameStack.Children.Add(PreviewUi.CreateFormField(_nameBox));
         topRow.Children.Add(nameStack);
@@ -1115,7 +1075,7 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
         colorStack.Children.Add(colorRow);
         Grid.SetColumn(colorStack, 1);
         topRow.Children.Add(colorStack);
-        root.Children.Add(topRow);
+        _form.AddField(topRow);
 
         // Source URL or file path + Browse button
         var sourceStack = new StackPanel { Spacing = 4 };
@@ -1127,7 +1087,7 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
             watermark: L.T("https://calendar.example.com/feed.ics or C:\\path\\calendar.ics", "https://…/feed.ics 或本地 .ics 文件路径"),
             monospace: true,
             fontSize: 12.5);
-        _sourceBox.TextChanged += (_, _) => ClearError();
+        _sourceBox.TextChanged += (_, _) => _form.Error.Clear();
         sourceRow.Children.Add(PreviewUi.CreateFormField(_sourceBox));
 
         _browseButton = PreviewUi.CreateModalButton(
@@ -1140,37 +1100,14 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
 
         sourceStack.Children.Add(AddSectionLabel(L.T(".ics Feed URL or Local File Path", ".ics 订阅地址或本地文件路径")));
         sourceStack.Children.Add(sourceRow);
-        root.Children.Add(sourceStack);
+        _form.AddField(sourceStack);
 
         // Existing feeds list
         var feedsSection = new StackPanel { Spacing = 6 };
         _feedsList = new StackPanel { Spacing = 5 };
         feedsSection.Children.Add(AddSectionLabel(L.T("Subscribed Feeds", "已订阅的日历")));
         feedsSection.Children.Add(_feedsList);
-        root.Children.Add(feedsSection);
-
-        // Footer
-        var footer = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 2, 0, 0),
-        };
-
-        _cancelButton = PreviewUi.CreateModalButton(L.T("Back", "返回"), ModalButtonRole.Cancel, GoBack);
-        _addButton = PreviewUi.CreateModalButton(L.T("Add Feed", "添加订阅"), ModalButtonRole.Primary, AddFeed);
-        footer.Children.Add(_cancelButton);
-        footer.Children.Add(_addButton);
-        root.Children.Add(footer);
-
-        _body = new ScrollViewer
-        {
-            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-            Content = root,
-        };
-        EdgeDissolve.AttachToScrollViewer(_body, topBand: 32, bottomBand: 28);
+        _form.AddField(feedsSection);
 
         RebuildFeedsList();
         ApplyTheme(_theme);
@@ -1190,18 +1127,10 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
     public IReadOnlyList<PaletteMenuItem>? CustomActions() =>
     [
         new(L.T("Add Feed", "添加订阅"), "\uE710", AddFeed) { Shortcut = new Chord(VirtualKey.S, Control: true) },
-        new(L.Cancel, "\uE711", GoBack),
+        new(L.Cancel, "\uE711", _host.PopOrDismiss),
     ];
 
-    public bool HandleKeyDown(KeyEventArgs e)
-    {
-        if (e.KeyModifiers == KeyModifiers.Control && e.Key is Key.S or Key.Enter)
-        {
-            AddFeed();
-            return true;
-        }
-        return false;
-    }
+    public bool HandleKeyDown(KeyEventArgs e) => _form.HandleKeyDown(e);
 
     public void OnThemeChanged(PaletteTheme theme)
     {
@@ -1214,7 +1143,7 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
     {
         try
         {
-            var topLevel = TopLevel.GetTopLevel(_body);
+            var topLevel = TopLevel.GetTopLevel(_form.Body);
             if (topLevel?.StorageProvider is not { } storage) return;
 
             var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
@@ -1240,7 +1169,7 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
         }
         catch (Exception ex)
         {
-            ShowError(ex.Message);
+            _form.Error.Show(ex.Message);
         }
     }
 
@@ -1249,7 +1178,7 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
         var source = (_sourceBox.Text ?? string.Empty).Trim().Trim('"');
         if (source.Length == 0)
         {
-            ShowError(L.T("Enter an .ics URL or local file path.", "请输入 .ics 订阅链接或本地文件路径。"));
+            _form.Error.Show(L.T("Enter an .ics URL or local file path.", "请输入 .ics 订阅链接或本地文件路径。"));
             _sourceBox.Focus();
             return;
         }
@@ -1258,7 +1187,7 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
 
         if (!isRemote && !File.Exists(source))
         {
-            ShowError(L.T("Local .ics file not found.", "未找到该本地 .ics 文件。"));
+            _form.Error.Show(L.T("Local .ics file not found.", "未找到该本地 .ics 文件。"));
             _sourceBox.Focus();
             return;
         }
@@ -1289,7 +1218,7 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
         }
         catch (Exception ex)
         {
-            ShowError(ex.Message);
+            _form.Error.Show(ex.Message);
         }
     }
 
@@ -1372,31 +1301,6 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
         }
     }
 
-    private void GoBack()
-    {
-        if (!_host.PopScreen())
-        {
-            _host.Dismiss();
-        }
-    }
-
-    private void ShowError(string message)
-    {
-        _errorMessage = message;
-        _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", message, NoticeBannerTone.Danger, _theme);
-        _errorHost.IsVisible = true;
-    }
-
-    private void ClearError()
-    {
-        if (_errorHost.IsVisible)
-        {
-            _errorHost.IsVisible = false;
-            _errorHost.Content = null;
-            _errorMessage = null;
-        }
-    }
-
     private void UpdateColorSelection()
     {
         foreach (var (btn, hex) in _colorButtons)
@@ -1415,16 +1319,10 @@ internal sealed class AddCalendarFeedScreen : IPaletteScreen
 
     private void ApplyTheme(PaletteTheme theme)
     {
-        _headerTitle.Foreground = theme.TextPrimary;
-        _headerHint.Foreground = theme.TextTertiary;
+        _form.ApplyTheme(theme);
         foreach (var label in _sectionLabels)
         {
             label.Foreground = theme.TextSecondary;
-        }
-
-        if (_errorHost.IsVisible && !string.IsNullOrEmpty(_errorMessage))
-        {
-            _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", _errorMessage, NoticeBannerTone.Danger, theme);
         }
 
         UpdateColorSelection();

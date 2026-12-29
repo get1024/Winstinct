@@ -298,23 +298,10 @@ public sealed class QuickActionStore
             profilesSnapshot = new Dictionary<string, SearchProfile>(_profiles, StringComparer.OrdinalIgnoreCase);
         }
 
-        var parsedQuery = new LauncherOrder.Query(query ?? string.Empty);
-        if (parsedQuery.IsEmpty)
-        {
-            return eligible.Take(limit).ToList();
-        }
-
-        return LauncherOrder.Ranked(
-            eligible,
-            parsedQuery,
-            sensitivity,
-            limit,
+        return LauncherOrder.SearchCatalog(
+            eligible, query, sensitivity, limit,
             e => profilesSnapshot.TryGetValue(e.Id, out var profile) ? profile : BuildProfile(e),
-            e => new LauncherOrder.Signals(
-                !string.IsNullOrWhiteSpace(e.Alias) ? new SearchText(e.Alias, transliterated: false) : null,
-                LauncherUsage.Unused,
-                e.IsBuiltIn ? 3 : 2,
-                e.Name));
+            e => LauncherOrder.Signals.ForCatalog(e.Name, e.IsBuiltIn ? 3 : 2, e.Alias));
     }
 
     private void EnsureAvailable()
@@ -416,6 +403,6 @@ public sealed class QuickActionStore
             Version = 1,
             Actions = _entries.ToList(),
         };
-        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, CoreJsonOptions.IndentedWithCamelEnums));
+        JsonFile.TryWrite(_filePath, doc, CoreJsonOptions.IndentedWithCamelEnums);
     }
 }

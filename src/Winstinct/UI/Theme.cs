@@ -83,7 +83,7 @@ public sealed class PaletteTheme
         public IBrush Inserted { get; }
         public IBrush Deleted { get; }
 
-        internal SyntaxPalette(bool isDark)
+        internal SyntaxPalette(bool isDark, bool onGlass)
         {
             IBrush Pair(uint dark, uint light) => new SolidColorBrush(Rgb(isDark ? dark : light));
             Keyword = Pair(0xFC5FA3, 0xAD3DA4);
@@ -92,11 +92,11 @@ public sealed class PaletteTheme
             Comment = Pair(0x7F8C98, 0x5D6C79);
             Type = Pair(0x5DD8FF, 0x1F7A85);
             Function = Pair(0x67B7A4, 0x2B6A72);
-            Constant = Pair(0xD0A8FF, 0x6C36A9);
+            Constant = onGlass ? Pair(0xF7F1FF, 0x300956) : Pair(0xD0A8FF, 0x6C36A9);
             Attribute = Pair(0xFD8F3F, 0x78492A);
             Property = Pair(0x6BBCDD, 0x0F68A0);
-            Inserted = Pair(0x67D97E, 0x1F7F3A);
-            Deleted = Pair(0xFC6A5D, 0xC0301F);
+            Inserted = onGlass ? Pair(0xACFFC3, 0x003719) : Pair(0x67D97E, 0x1F7F3A);
+            Deleted = onGlass ? Pair(0xFFD5CE, 0x570916) : Pair(0xFC6A5D, 0xC0301F);
         }
     }
 
@@ -108,6 +108,12 @@ public sealed class PaletteTheme
     public static PaletteTheme Dark { get; } = new(true);
     public static PaletteTheme Light { get; } = new(false);
     public static PaletteTheme For(ThemeVariant? variant) => variant == ThemeVariant.Light ? Light : Dark;
+
+    // Keep small labels, markdown and diff tokens legible on the changing
+    // desktop without adding opaque backing plates beneath the text.
+    private static readonly PaletteTheme DarkGlass = new(true, onGlass: true);
+    private static readonly PaletteTheme LightGlass = new(false, onGlass: true);
+    internal PaletteTheme OnGlass => IsDark ? DarkGlass : LightGlass;
 
     private static SolidColorBrush Ink(byte value, double alpha) =>
         new(Color.FromArgb((byte)Math.Round(alpha * 255), value, value, value));
@@ -129,7 +135,7 @@ public sealed class PaletteTheme
         return brush;
     }
 
-    private PaletteTheme(bool isDark)
+    private PaletteTheme(bool isDark, bool onGlass = false)
     {
         IsDark = isDark;
         IBrush Ramp(double dark, double light) => isDark ? Ink(255, dark) : Ink(0, light);
@@ -197,7 +203,8 @@ public sealed class PaletteTheme
 
         _tintedSurfaces = Enum.GetValues<IconTint>().ToDictionary(t => t, t =>
         {
-            var c = TileFill(t).Top;
+            var tile = TileFill(t);
+            var c = onGlass && isDark ? tile.Bottom : tile.Top;
             return (IBrush)new SolidColorBrush(Rgba(c.R, c.G, c.B, isDark ? 0.15 : 0.11));
         });
         _tintedBorders = Enum.GetValues<IconTint>().ToDictionary(t => t, t =>
@@ -206,7 +213,23 @@ public sealed class PaletteTheme
             return (IBrush)new SolidColorBrush(Rgba(c.R, c.G, c.B, isDark ? 0.40 : 0.34));
         });
 
-        Syntax = new SyntaxPalette(isDark);
+        Syntax = new SyntaxPalette(isDark, onGlass);
+        if (onGlass)
+        {
+            TextSecondary = Ramp(0.98, 0.95);
+            TextTertiary = Ramp(0.96, 0.92);
+            InlineCodeInk = TextPrimary;
+            CardFill = isDark ? Ink(0, 0.08) : Ink(255, 0.12);
+            byte control = isDark ? (byte)96 : (byte)156;
+            ControlSurface = Ink(control, 0.15);
+            ControlHover = Ink(control, 0.32);
+            ControlPressed = Ink(control, 0.46);
+            Accent = new SolidColorBrush(Rgb(isDark ? 0xE1F4FFu : 0x002458u));
+            Success = Syntax.Inserted;
+            Destructive = Syntax.Deleted;
+            SuccessSurface = new SolidColorBrush(isDark ? Rgba(0, 78, 32, 0.30) : Rgba(99, 250, 156, 0.26));
+            DangerSurface = new SolidColorBrush(isDark ? Rgba(119, 6, 24, 0.30) : Rgba(255, 148, 161, 0.28));
+        }
     }
 
     private readonly Dictionary<IconTint, IBrush> _tintedSurfaces;
@@ -295,6 +318,17 @@ public sealed class PaletteTheme
     /// <summary>Cached top-to-bottom gradient brush for a command tile tint.</summary>
     public static IBrush TileBrush(IconTint tint) =>
         TileBrushes.TryGetValue(tint, out var brush) ? brush : TileBrushes[IconTint.Gray];
+
+    // Unlike icons, action tiles carry small white text. Bound the weighted
+    // channel RMS to leave headroom for the 14% white hover highlight.
+    internal static IBrush ActionBrush(IconTint tint)
+    {
+        var color = TileFill(tint).Bottom;
+        var rms = Math.Sqrt(0.2126 * color.R * color.R + 0.7152 * color.G * color.G + 0.0722 * color.B * color.B);
+        var scale = Math.Min(1, 89 / rms);
+        Color Shade(double s) => Color.FromRgb((byte)(color.R * s), (byte)(color.G * s), (byte)(color.B * s));
+        return Linear(new Point(0, 0), new Point(0, 1), (0, Shade(scale)), (1, Shade(scale * 0.8)));
+    }
 
     /// <summary>Command tile grounds synced verbatim to Tinycast <c>Theme.IconTile.fill</c>.</summary>
     public static (Color Top, Color Bottom) TileFill(IconTint tint) => tint switch

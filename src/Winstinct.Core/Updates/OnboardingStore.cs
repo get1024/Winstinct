@@ -1,6 +1,3 @@
-using System.Text.Json;
-using Winstinct.Core.Launcher;
-
 namespace Winstinct.Core.Updates;
 
 /// <summary>Immutable snapshot of persisted onboarding and update-check state.</summary>
@@ -45,24 +42,21 @@ public sealed class OnboardingStore
     public int SupportPromptCount { get { lock (_gate) return _supportPromptCount; } }
 
     public OnboardingStore(string? filePath = null)
+        : this(filePath, JsonFile.ReadOrDefault<PersistedDocument>(filePath, CoreJsonOptions.Indented)) { }
+
+    internal static OnboardingState ReadRequired(string path) =>
+        new OnboardingStore(null, JsonFile.ReadRequired<PersistedDocument>(path, CoreJsonOptions.Indented)).Snapshot();
+
+    private OnboardingStore(string? filePath, PersistedDocument? doc)
     {
         _filePath = filePath;
-        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return;
+        if (doc is null) return;
 
-        try
-        {
-            var doc = JsonSerializer.Deserialize<PersistedDocument>(File.ReadAllText(filePath), CoreJsonOptions.Indented);
-            if (doc is null) return;
-
-            _completedVersion = string.IsNullOrWhiteSpace(doc.CompletedVersion) ? null : doc.CompletedVersion.Trim();
-            _hasCompletedOnboarding = doc.HasCompletedOnboarding || _completedVersion is not null;
-            _lastUpdateCheckUtc = doc.LastUpdateCheckUtc?.ToUniversalTime();
-            _dismissedUpdateVersion = string.IsNullOrWhiteSpace(doc.DismissedUpdateVersion) ? null : doc.DismissedUpdateVersion.Trim();
-            _supportPromptCount = Math.Max(0, doc.SupportPromptCount);
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
-        {
-        }
+        _completedVersion = string.IsNullOrWhiteSpace(doc.CompletedVersion) ? null : doc.CompletedVersion.Trim();
+        _hasCompletedOnboarding = doc.HasCompletedOnboarding || _completedVersion is not null;
+        _lastUpdateCheckUtc = doc.LastUpdateCheckUtc?.ToUniversalTime();
+        _dismissedUpdateVersion = string.IsNullOrWhiteSpace(doc.DismissedUpdateVersion) ? null : doc.DismissedUpdateVersion.Trim();
+        _supportPromptCount = Math.Max(0, doc.SupportPromptCount);
     }
 
     /// <summary>Returns an immutable snapshot of all tracked fields.</summary>
@@ -185,6 +179,6 @@ public sealed class OnboardingStore
             DismissedUpdateVersion = _dismissedUpdateVersion,
             SupportPromptCount = _supportPromptCount,
         };
-        AtomicFile.WriteAllText(_filePath, JsonSerializer.Serialize(doc, CoreJsonOptions.Indented));
+        JsonFile.TryWrite(_filePath, doc, CoreJsonOptions.Indented);
     }
 }
