@@ -1,158 +1,197 @@
 <h1 align="center">
-  <a href="https://github.com/get1024/Winstinct"><img src="docs/images/icon.png" alt="Winstinct app icon" width="128" height="128"></a><br>
-  Winstinct
+  <a href="https://github.com/get1024/Winstinct"><img src="docs/images/icon.png" alt="Winstinct app icon" width="112" height="112"></a><br>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/winstinct-wordmark-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/winstinct-wordmark-light.svg">
+    <img src="docs/images/winstinct-wordmark-light.svg" alt="Winstinct — Win + instinct" width="340">
+  </picture>
 </h1>
 
 <p align="center">
-  A native Windows launcher with Liquid Glass craft. Fast, lightweight, and open source.
+  <strong>It doesn't feel like a launcher. It feels like Winstinct.</strong><br>
+  Press <kbd>Alt</kbd>+<kbd>Space</kbd> to launch apps, preview files, search your clipboard and arrange windows.
 </p>
 
 <p align="center">
   <a href="#features"><strong>Features</strong></a> ·
   <a href="#install"><strong>Install</strong></a> ·
-  <a href="#keyboard"><strong>Keyboard</strong></a> ·
-  <a href="docs/architecture.md"><strong>Architecture</strong></a> ·
+  <a href="#usage"><strong>Usage</strong></a> ·
+  <a href="#shortcuts"><strong>Shortcuts</strong></a> ·
+  <a href="#privacy--code-signing"><strong>Privacy</strong></a> ·
   <a href="README.zh-CN.md"><strong>简体中文</strong></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/get1024/Winstinct/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/release/get1024/Winstinct.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;label=RELEASE&amp;logo=lu:Tag&amp;valueColor=60A5FA" /><img alt="Latest release" src="https://shieldcn.dev/github/release/get1024/Winstinct.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;label=RELEASE&amp;logo=lu:Tag&amp;valueColor=2563EB" /></picture></a>
+  <a href="https://github.com/get1024/Winstinct/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/DOWNLOAD-LATEST.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;logo=lu:Download&amp;valueColor=60A5FA" /><img alt="Download the latest release" src="https://shieldcn.dev/badge/DOWNLOAD-LATEST.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;logo=lu:Download&amp;valueColor=2563EB" /></picture></a>
   <a href="https://github.com/get1024/Winstinct/releases"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/downloads/get1024/Winstinct.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;label=DOWNLOADS&amp;logo=lu:CloudDownload&amp;valueColor=A78BFA" /><img alt="Total downloads" src="https://shieldcn.dev/github/downloads/get1024/Winstinct.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;label=DOWNLOADS&amp;logo=lu:CloudDownload&amp;valueColor=7C3AED" /></picture></a>
-  <a href="https://github.com/get1024/Winstinct/actions/workflows/release.yml"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/ci/get1024/Winstinct.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;workflow=release.yml&amp;label=BUILD&amp;logo=lu:Hammer&amp;valueColor=4ADE80" /><img alt="Release build status" src="https://shieldcn.dev/github/ci/get1024/Winstinct.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;workflow=release.yml&amp;label=BUILD&amp;logo=lu:Hammer&amp;valueColor=16A34A" /></picture></a>
+  <a href="https://github.com/get1024/Winstinct/actions/workflows/ci.yml"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/ci/get1024/Winstinct.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;workflow=ci.yml&amp;label=BUILD&amp;logo=lu:Hammer&amp;valueColor=4ADE80" /><img alt="CI build status" src="https://shieldcn.dev/github/ci/get1024/Winstinct.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;workflow=ci.yml&amp;label=BUILD&amp;logo=lu:Hammer&amp;valueColor=16A34A" /></picture></a>
   <br>
-  <picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/WINDOWS-10%2B.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;logo=lu:Monitor&amp;valueColor=38BDF8" /><img alt="Windows 10 or 11" src="https://shieldcn.dev/badge/WINDOWS-10%2B.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;logo=lu:Monitor&amp;valueColor=0284C7" /></picture>
-  <picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/AVALONIA-12%20%2B%20.NET%2010.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;logo=dotnet&amp;valueColor=A78BFA" /><img alt="Avalonia 12 &amp; .NET 10" src="https://shieldcn.dev/badge/AVALONIA-12%20%2B%20.NET%2010.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;logo=dotnet&amp;valueColor=7C3AED" /></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/WINDOWS-10%20%2F%2011.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;logo=lu:Monitor&amp;valueColor=38BDF8" /><img alt="Windows 10 and 11" src="https://shieldcn.dev/badge/WINDOWS-10%20%2F%2011.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;logo=lu:Monitor&amp;valueColor=0284C7" /></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/ELECTRON-ZERO.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;logo=lu:Zap&amp;valueColor=60A5FA" /><img alt="Zero Electron" src="https://shieldcn.dev/badge/ELECTRON-ZERO.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;logo=lu:Zap&amp;valueColor=2563EB" /></picture>
   <a href="LICENSE"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/LICENSE-AGPL--3.0.svg?variant=ghost&amp;font=geist-mono&amp;mode=dark&amp;logo=lu:Scale" /><img alt="License: AGPL-3.0" src="https://shieldcn.dev/badge/LICENSE-AGPL--3.0.svg?variant=ghost&amp;font=geist-mono&amp;mode=light&amp;logo=lu:Scale" /></picture></a>
 </p>
 
 <p align="center">
-  <img src="docs/screenshot.png" alt="Winstinct command palette">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/screenshot-light.png">
+    <img src="docs/screenshot.png" width="768" alt="Winstinct Liquid Glass launcher on Windows">
+  </picture>
 </p>
 
-Built with Avalonia 12, SkiaSharp SkSL shaders, and .NET 10. Real optical Liquid Glass, native Windows integration, zero Electron, zero telemetry.
-
-> Originated as a Windows port of [Tinycast](https://github.com/abue-ammar/tinycast) and evolved into an independent native Windows launcher. On macOS? Go use the original **Tinycast**!
+---
 
 ## Features
 
-- **Real SkSL Liquid Glass Palette**: summon anywhere with <kbd>Alt</kbd>+<kbd>Space</kbd>. Features an exact 26px G² continuous squircle silhouette, Snell's Law rim refraction with subtle RGB dispersion, live glass-over-glass floating capsules, and automatic Dark / Light adaptation.
-- **Instant App & Windows Settings Launcher**: indexes desktop and Store/MSIX apps from `shell:AppsFolder` plus 55 curated bilingual Windows Settings (`ms-settings:*` and Control Panel tools) with fuzzy alignment, custom aliases, per-entry hotkeys, and built-in ICU romanization / Chinese Pinyin (`wx` finds 微信) — rendered with premultiplied Lanczos-3 crisp app icons.
-- **Inline Calculator, Units, Currency, Date & Color**: type math expressions, unit conversions (`180 cm in ft`), currency (`100 USD to CNY`), date math (`3 weeks from today`), or colors (`#3B82F6`) directly in search for an instant Liquid Glass result banner and searchable history.
-- **Clipboard History, OCR & Sequential Paste**: SQLite + FTS5 clipboard history capturing text, links, colors, images (with optional Windows OCR indexing), and files — with split-pane previews, pinning, editing, excluded-app privacy rules, and a FIFO/LIFO sequential paste queue.
-- **Snippets & Text Expansion**: Markdown-backed snippets with YAML frontmatter, dynamic placeholders (`{clipboard}`, `{date}`, `{time}`, `{uuid}`, `{cursor}`, `{argument}`), and optional global keyword auto-expansion.
-- **Quicklinks & 2D Emoji Grid**: parametric web/path/app quicklinks with inline `{argument}` prompts and keyword prefixes (`g query`), plus a 650+ bilingual EN/ZH/Pinyin Emoji & Symbols picker with 2D arrow navigation and Fitzpatrick skin-tone tones.
-- **Everything-Powered File Search**: integrates with [voidtools Everything](https://www.voidtools.com/) for instant NTFS search, inline hits from three characters, and a split-pane **Search Files** (<kbd>Tab</kbd>) view with type filters, thumbnails, and monospaced source previews.
-- **Window Management, Layouts, Rooms & Switcher**: 39 DWM-border-compensated window commands (halves, thirds, quarters, multi-monitor throw, center, undo), presets (FancyZones / Rectangle / Magnet / Spectacle), saved multi-monitor Layouts, virtual Rooms with parking/restore, and an MRU Window Switcher.
-- **System Actions, Liquid Glass HUD & Menu Search**: 32 native Windows actions (volume, brightness, Dark/Light mode, Bluetooth, Wi-Fi, Sleep/Lock/Trash with destructive confirmation) with a click-through Liquid Glass HUD, plus live UI Automation Menu Search for the active application.
-- **Floating Markdown Notes, Offline Dictionary & Custom Commands**: always-on-top Markdown Quick Notes with interactive checkboxes, an offline bilingual dictionary with IPA & morphological stemming, streaming Job-Object Custom Commands, safe Recycle-Bin-only App Uninstaller, and Windows Automations.
-- **BYOK AI Chat, Quick AI, MCP & Quick Actions**: streaming multi-provider AI (OpenAI, Anthropic, Gemini, OpenRouter, Ollama, CLI) with `<think>` folding, citations, token/cost telemetry, `@handle` MCP tool integration (with PKCE OAuth & 3-way trust), and selection-aware Quick Actions with an inline word-level diff window — API keys stored strictly in Windows DPAPI (`secrets.dpapi`).
-- **Calendar, Mirrored Camera, 12-Column Widgets, Local Dictation & Extensions**: ICS/meeting detection (Zoom, Teams, Meet, Feishu, DingTalk, Tencent Meeting) with optional auto-join and instant-shutoff WinRT Camera preview, 12-column live Liquid Glass dashboard widgets (CPU/RAM/Net sparklines, World Clocks, Weather, Now Playing, Agenda), local speech Dictation with a 21-band audio HUD, and out-of-process JSON-RPC Extensions.
-- **Native 24-Tab Settings, E2EE Cloud Sync, Backup & Deep Links**: 24 live Fluent + Liquid Glass Settings tabs with live fuzzy search, interactive shortcut recorder, per-command / Hyper Key hotkeys, encrypted `.rayconfig` import/export, `winstinct://` deep links, zero-knowledge AES-256-GCM Cloud Sync (Folder / OneDrive / WebDAV), and GitHub Releases updater.
+### Liquid Glass on Windows
+
+Press <kbd>Alt</kbd>+<kbd>Space</kbd> to open the palette over your work. The background follows changes on the desktop. Press <kbd>Ctrl</kbd>+<kbd>K</kbd> to see actions for the selected result.
+
+<p align="center">
+  <img src="docs/images/features/01-liquid-glass.gif" alt="Scrolling through the palette over a document and a code editor" width="760">
+</p>
+
+The [v1.2.4 fixes](https://github.com/get1024/Winstinct/commit/164f86dc02201adf65fcda9a382897f97fc742c8) smooth the palette corners, keep menu borders continuous and prevent vertical bands when the cursor blinks.
+
+### Dark and light themes
+
+In **Settings → Appearance**, follow Windows or choose [Dark Glass](docs/screenshot.png) or [Light Glass](docs/screenshot-light.png). Start with a compact search bar that expands as you type, or keep the full panel open.
+
+<p align="center">
+  <img src="docs/images/features/08-dark-to-light.gif" alt="Automatic Dark and Light Liquid Glass adaptation" width="760">
+</p>
+
+### Apps, settings and Pinyin search
+
+Type `wx` to find 微信 (WeChat) by its Pinyin initials. Search desktop apps, Store apps and Windows Settings with fuzzy matching, or assign your own aliases and hotkeys.
+
+<p align="center">
+  <img src="docs/images/features/02-instant-search.gif" alt="Instant app and Pinyin search" width="760">
+</p>
+
+### Calculator, currency, units and colors
+
+Try `100 USD to CNY` for a conversion using cached rates, `180 cm in ft` for units or `#4DA3FF` for a color swatch. Press <kbd>Enter</kbd> to copy the result.
+
+<p align="center">
+  <img src="docs/images/features/03-inline-calculator.gif" alt="Inline calculator, currency, and color converter" width="760">
+</p>
+
+### File search and preview
+
+Press <kbd>Tab</kbd> to carry your query into **Search Files**. Filter by type with <kbd>Ctrl</kbd>+<kbd>P</kbd> and move through the results to preview source code, text or thumbnails on the right.
+
+<p align="center">
+  <img src="docs/images/features/04-file-search.gif" alt="Instant file search and split-pane preview" width="760">
+</p>
+
+### Clipboard history and image OCR
+
+Find a copied link, command or color, pin it, or paste several items in sequence. In **Settings → Clipboard History**, exclude sensitive apps or turn on Windows OCR to search for text in copied images.
+
+<p align="center">
+  <img src="docs/images/features/05-clipboard-ocr.gif" alt="Previewing copied text, a command and a color in the clipboard history" width="760">
+</p>
+
+### Window management
+
+Snap an editor to the left and stack a browser and terminal on the right. Save multi-monitor layouts, group windows into **Rooms** or jump between them with **Window Switcher**.
+
+<p align="center">
+  <img src="docs/images/features/06-window-management.gif" alt="Desktop window snapping and management" width="760">
+</p>
+
+### Live widgets
+
+Check CPU and memory usage or compare world clocks without leaving the palette. Add weather, playback information and upcoming meetings to the same view.
+
+<p align="center">
+  <img src="docs/images/features/07-widgets-ai.gif" alt="Live Liquid Glass dashboard widgets" width="760">
+</p>
+
+### AI Chat and Quick Actions
+
+Use a local Ollama model or connect OpenAI, Anthropic, Gemini or OpenRouter with your own key. Select text and run **Quick Actions** to review each edit before replacing the original. The glass windows resize independently, and shortcut hints wrap in narrow windows.
+
+<p align="center">
+  <img src="docs/images/features/ai-suite-en.png" alt="Liquid Glass AI Chat and Quick Actions inline word diff" width="760">
+</p>
+
+### Also Built In
+
+| | | |
+| :--- | :--- | :--- |
+| **Snippets & Text Expansion** | **Quicklinks & Web Search** | **650+ Emoji & Symbols Grid** |
+| **Floating Markdown Notes** | **Offline Bilingual Dictionary** | **32 Native System Controls** |
+| **Active App Menu Search** | **Calendar & One-Click Join** | **Mirrored Camera Preview** |
+| **Local Voice Dictation** | **Custom Commands & Extensions** | **Optional Encrypted Sync** |
 
 > [!NOTE]
-> File search requires **Everything 1.4 or later** to be running. Winstinct communicates with it via the MIT-licensed Everything SDK; if Everything is not running, Search Files offers one-click launch or download.
+> Instant file search uses [voidtools Everything](https://www.voidtools.com/) (1.4 or later). If Everything isn't running yet, Winstinct offers a one-click launch or download button right inside **Search Files**.
+
+---
 
 ## Install
 
-On Windows 10 (1903+) or Windows 11 (`x64` and `ARM64`):
+Requires **Windows 10 (1903+)** or **Windows 11** (`x64` or `ARM64`). Everything is self-contained — **no separate runtime installation needed**.
 
-- **Windows Installer (Recommended)**: Download `Winstinct-*-win-x64-Setup.exe` (or `win-arm64-Setup.exe`) from [Releases](https://github.com/get1024/Winstinct/releases) and run the installer. Supports per-user installation without admin privileges or optional system-wide installation.
-- **Portable**: Download the self-contained `.zip` archive from [Releases](https://github.com/get1024/Winstinct/releases), extract it anywhere, and run `Winstinct.exe`.
+1. **Windows Installer (Recommended)** — Download `Winstinct-*-win-x64-Setup.exe` (or `win-arm64-Setup.exe`) from [**GitHub Releases**](https://github.com/get1024/Winstinct/releases) and run it. Installs cleanly for your user account without admin rights (or system-wide if you prefer).
+2. **Portable Zip** — Download the `.zip` archive from [**GitHub Releases**](https://github.com/get1024/Winstinct/releases), unzip anywhere, and run `Winstinct.exe`.
 
-No separate .NET runtime installation is required.
+---
 
-## Keyboard
+## Usage
+
+1. Press <kbd>Alt</kbd>+<kbd>Space</kbd> to summon Winstinct on your active screen.
+2. Start typing any app name, calculation, Windows setting, or built-in command — press <kbd>Enter</kbd> to run it.
+3. Press <kbd>Tab</kbd> to jump straight into **Search Files**, <kbd>Ctrl</kbd>+<kbd>K</kbd> to see extra actions for any item, or run **Winstinct Settings** to customize hotkeys, themes, widgets, and features.
+
+---
+
+## Shortcuts
 
 | Keys | Action |
 | --- | --- |
-| <kbd>Alt</kbd>+<kbd>Space</kbd> | Show or hide the palette (configurable) |
-| <kbd>↑</kbd> <kbd>↓</kbd> | Move selection; <kbd>↓</kbd> on the compact bar expands it |
+| <kbd>Alt</kbd>+<kbd>Space</kbd> | Show or hide Winstinct (customizable) |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Move selection (press <kbd>↓</kbd> in compact bar to expand) |
 | <kbd>Enter</kbd> | Run primary action |
-| <kbd>Ctrl</kbd>+<kbd>K</kbd> | Open the Actions menu for the selected row |
-| <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Open file location / Show in Explorer |
+| <kbd>Ctrl</kbd>+<kbd>K</kbd> | Open Actions menu for the selected item |
+| <kbd>Tab</kbd> | Switch between root search and **Search Files** |
+| <kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | Launch a numbered favorite when the main search box is empty |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> | Add or remove from Favorites |
+| <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Reveal file or app location in Explorer |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> | Run as administrator |
-| <kbd>Alt</kbd>+<kbd>Enter</kbd> | File properties |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> | Copy path (apps) / copy file (files) |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> | Add to or remove from Favorites |
-| <kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | Launch a favorite directly |
-| <kbd>Ctrl</kbd>+<kbd>P</kbd> | File type filter (Search Files) |
-| <kbd>Ctrl</kbd>+<kbd>Delete</kbd> | Move file to Recycle Bin |
-| <kbd>Tab</kbd> | Hop between root search and Search Files, carrying the query |
-| <kbd>Esc</kbd> | Clear query → go back → collapse → hide |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> | Copy path or file |
+| <kbd>Ctrl</kbd>+<kbd>P</kbd> | Filter by file type (in **Search Files**) |
+| <kbd>Esc</kbd> | Clear the query, go back, collapse or hide the panel |
+| <kbd>Ctrl</kbd>+<kbd>Esc</kbd> | Return to the main search |
 
-## Settings
+---
 
-Preferences live in `%LOCALAPPDATA%\Winstinct\settings.json` (Debug builds use `Winstinct Dev`) and reload automatically on summon. Open it from the palette menu, tray icon, or the **Winstinct Settings** command.
-
-```json
-{
-  "hotkey": "Alt+Space",
-  "windowMode": "compact",
-  "searchSensitivity": "medium",
-  "fileResultsInLauncher": true,
-  "showSuggestions": true,
-  "followCursor": true,
-  "popToRootSeconds": 90,
-  "launchAtLogin": false
-}
-```
-
-Learned ranking (`launcher-ranking.json`) and favorites (`favorites.json`) stay strictly local in the same folder.
-
-## Build from Source
-
-Requires Windows 10 1903+ (Windows 11 recommended) and the [.NET 10 SDK](https://dotnet.microsoft.com/download). Visual Studio is not required.
-
-```powershell
-dotnet test --project tests/Winstinct.Core.Tests
-dotnet build src/Winstinct/Winstinct.csproj -p:Platform=x64
-.\src\Winstinct\bin\x64\Debug\net10.0-windows10.0.22621.0\Winstinct.exe
-```
-
-Publish a self-contained portable release:
-
-```powershell
-dotnet publish src/Winstinct/Winstinct.csproj -c Release -r win-x64 -p:Platform=x64 -o publish
-```
-
-See [docs/architecture.md](docs/architecture.md) for an overview of the architecture and design.
-
-## Code Signing Policy
-
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-
-### What Is Signed
-- **Winstinct binaries**: `Winstinct.exe`, `Winstinct.dll`, and `Winstinct.Core.dll` (for `win-x64` and `win-arm64`), included in both the portable `.zip` archive and the Windows installer.
-- **Windows installers**: `Winstinct-*-win-x64-Setup.exe` and `Winstinct-*-win-arm64-Setup.exe`.
-- **Build provenance**: All signed releases are built exclusively from tagged commits in this public repository via GitHub Actions on GitHub-hosted runners. Local developer builds are never signed.
-- **Excluded third-party binaries**: Third-party components retain their original vendor signatures and are never re-signed with Winstinct's certificate — including voidtools' MIT-licensed `Everything64.dll` and `EverythingARM64.dll` (signed by `voidtools PTY LTD`) and self-contained .NET / runtime libraries (signed by Microsoft).
-
-### Team Roles
-- **Authors / Committers**: [@get1024](https://github.com/get1024) (repository maintainers with commit access).
-- **Reviewers**: [@get1024](https://github.com/get1024) (all external pull requests are reviewed before merging).
-- **Approvers**: [@get1024](https://github.com/get1024) (manually reviews build provenance and approves every release signing request in SignPath).
-- Multi-factor authentication (MFA) is enforced on all GitHub and SignPath accounts with repository or signing access.
+## Privacy & Code Signing
 
 ### Privacy Policy
-This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
-Winstinct stores settings, clipboard history, AI chat history, snippets, notes, quicklinks, learned ranking, and favorites strictly locally under `%LOCALAPPDATA%\Winstinct\`; API keys, OAuth tokens, and sync secrets are encrypted per-user via Windows DPAPI in `secrets.dpapi` and never written to `settings.json`. Optional file search communicates locally via IPC with [voidtools Everything](https://www.voidtools.com/). All network access is strictly user-configured or toggleable in Settings with zero telemetry: Calculator currency conversion (`api.frankfurter.dev`), optional GitHub Releases update checks (`api.github.com`), optional Weather widget (`api.met.no`), optional ICS calendar feeds, user-configured BYOK AI / MCP endpoints, and optional zero-knowledge AES-256-GCM Cloud Sync (local/OneDrive folder or user-supplied WebDAV server).
+Winstinct stores settings, favorites, clipboard history, notes, snippets and chat history locally, with **zero telemetry**. Windows protects API keys and sync credentials per user. Update checks, exchange rates and weather can make network requests with the default settings. Calendar feeds, remote AI providers and encrypted sync use the services you configure.
 
-### Verifying Signatures
-Right-click any downloaded installer or `Winstinct.exe` → **Properties** → **Digital Signatures** and confirm the signer is **SignPath Foundation**, or run in PowerShell:
+### Code Signing Policy
 
-```powershell
-Get-AuthenticodeSignature .\Winstinct-*-Setup.exe | Format-List Status, SignerCertificate
-```
+**The v1.2.3 and [v1.2.4](https://github.com/get1024/Winstinct/releases/tag/v1.2.4) installers are unsigned.** Winstinct has applied to the [SignPath Foundation](https://signpath.org/) for free code signing. The automated [release workflow](.github/workflows/release.yml) requires [SignPath](https://signpath.io/) signatures and verifies the publisher before publishing.
+
+- GitHub Actions builds `Winstinct.exe`, `Winstinct.dll`, `Winstinct.Core.dll` and the x64 and ARM64 installers from tagged commits. The Everything SDK and .NET runtime retain their vendor signatures.
+- [@get1024](https://github.com/get1024) handles commits, code review and signing approvals.
+- To **verify a signed download**, right-click the installer or `Winstinct.exe`, open **Properties → Digital Signatures** and check for [SignPath Foundation](https://signpath.org/).
+
+---
+
+## For Developers
+
+Curious how Winstinct is structured under the hood or want to build from source? See [docs/architecture.md](docs/architecture.md).
 
 ## Acknowledgments
 
-Winstinct started as a Windows port and re-implementation of [Tinycast](https://github.com/abue-ammar/tinycast) by [@abue-ammar](https://github.com/abue-ammar), which is built natively for macOS.
-
-Huge thanks to Abue Ammar for the clean architecture, ranking design, and fast, local-first philosophy that laid the foundation for this project. Building on those ideas, Winstinct is rewritten in .NET 10 / Avalonia 12 and expanded specifically for Windows with SkSL Liquid Glass rendering, Everything file search, ICU/Pinyin matching, clipboard OCR, and a native settings suite.
-
-Winstinct is an independent community project and is not affiliated with or endorsed by Tinycast — please report Windows-specific issues here rather than upstream. If you are on macOS, check out [Tinycast](https://github.com/abue-ammar/tinycast)!
+Winstinct began as a Windows tribute to [Tinycast](https://github.com/abue-ammar/tinycast) by [@abue-ammar](https://github.com/abue-ammar). Huge thanks to Abue Ammar for the crisp, local-first philosophy that sparked this project. Winstinct is an independent community project — if you're on macOS, check out **Tinycast**!
 
 ## License
 
-Winstinct is licensed under the [AGPL-3.0 license](LICENSE). The redistributed Everything SDK DLLs in `third_party/Everything-SDK` are © David Carpenter under the MIT license (see [NOTICE.md](NOTICE.md)).
+Licensed under [AGPL-3.0](LICENSE). The redistributed Everything SDK DLLs are © David Carpenter under the MIT license (see [NOTICE.md](NOTICE.md)).
