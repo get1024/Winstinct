@@ -6,7 +6,6 @@ using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Winstinct.Launcher;
 using Winstinct.UI;
 
 namespace Winstinct.Features.Notes;
@@ -18,20 +17,6 @@ namespace Winstinct.Features.Notes;
 /// </summary>
 internal static partial class NoteMarkdownRenderer
 {
-    private static readonly (Color Top, Color Bottom) BlueAccent = PaletteTheme.TileFill(IconTint.Blue);
-    private static readonly IBrush DarkLinkBrush = new SolidColorBrush(BlueAccent.Top);
-    private static readonly IBrush LightLinkBrush = new SolidColorBrush(BlueAccent.Bottom);
-    private static readonly IBrush DarkInlineCodeBrush = new SolidColorBrush(Color.FromArgb(255, 165, 214, 255));
-    private static readonly IBrush LightInlineCodeBrush = new SolidColorBrush(Color.FromArgb(255, 18, 92, 206));
-    private static readonly IBrush DarkCodeBlockBg = new SolidColorBrush(Color.FromArgb(135, 10, 14, 22));
-    private static readonly IBrush LightCodeBlockBg = new SolidColorBrush(Color.FromArgb(175, 240, 245, 253));
-    private static readonly IBrush DarkBulletBrush = new SolidColorBrush(Color.FromArgb(200, BlueAccent.Top.R, BlueAccent.Top.G, BlueAccent.Top.B));
-    private static readonly IBrush LightBulletBrush = new SolidColorBrush(Color.FromArgb(185, BlueAccent.Top.R, BlueAccent.Top.G, BlueAccent.Top.B));
-    private static readonly IBrush DarkQuoteBarBrush = new SolidColorBrush(Color.FromArgb(210, BlueAccent.Top.R, BlueAccent.Top.G, BlueAccent.Top.B));
-    private static readonly IBrush LightQuoteBarBrush = new SolidColorBrush(Color.FromArgb(190, BlueAccent.Top.R, BlueAccent.Top.G, BlueAccent.Top.B));
-    private static readonly IBrush DarkQuoteBg = new SolidColorBrush(Color.FromArgb(24, BlueAccent.Top.R, BlueAccent.Top.G, BlueAccent.Top.B));
-    private static readonly IBrush LightQuoteBg = new SolidColorBrush(Color.FromArgb(20, BlueAccent.Top.R, BlueAccent.Top.G, BlueAccent.Top.B));
-
     /// <summary>Builds a vertical stack of styled Markdown blocks for <paramref name="markdown"/>.</summary>
     public static Control Build(
         string? markdown,
@@ -288,7 +273,7 @@ internal static partial class NoteMarkdownRenderer
         {
             Width = 5,
             Height = 5,
-            Fill = theme.IsDark ? DarkBulletBrush : LightBulletBrush,
+            Fill = theme.TextSecondary,
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(2, compact ? 7 : 8, 0, 0),
         };
@@ -350,7 +335,7 @@ internal static partial class NoteMarkdownRenderer
         {
             Width = 3,
             CornerRadius = new CornerRadius(1.5),
-            Background = theme.IsDark ? DarkQuoteBarBrush : LightQuoteBarBrush,
+            Background = theme.TextSecondary,
         };
 
         var textBlock = CreateInlineTextBlock(
@@ -364,8 +349,8 @@ internal static partial class NoteMarkdownRenderer
 
         return new Border
         {
-            CornerRadius = new CornerRadius(8),
-            Background = theme.IsDark ? DarkQuoteBg : LightQuoteBg,
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
+            Background = theme.CardFill,
             BorderBrush = theme.CardStroke,
             BorderThickness = new Thickness(1),
             Padding = new Thickness(10, 8),
@@ -406,11 +391,11 @@ internal static partial class NoteMarkdownRenderer
 
         return new Border
         {
-            CornerRadius = new CornerRadius(9),
-            Background = theme.IsDark ? DarkCodeBlockBg : LightCodeBlockBg,
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.CodeBlock),
+            Background = theme.CodeBlockFill,
             BorderBrush = theme.CardStroke,
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(11, 8),
+            Padding = new Thickness(12, 9),
             Child = body,
         };
     }
@@ -456,8 +441,8 @@ internal static partial class NoteMarkdownRenderer
             return tb;
         }
 
-        var linkBrush = theme.IsDark ? DarkLinkBrush : LightLinkBrush;
-        var codeBrush = theme.IsDark ? DarkInlineCodeBrush : LightInlineCodeBrush;
+        var linkBrush = theme.Accent;
+        var codeBrush = theme.InlineCodeInk;
 
         var pos = 0;
         foreach (Match m in InlineTokenRegex().Matches(text))

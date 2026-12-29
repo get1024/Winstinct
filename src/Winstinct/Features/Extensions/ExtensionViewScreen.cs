@@ -327,9 +327,7 @@ public sealed class ExtensionViewScreen : IPaletteScreen
                     metaRow.Children.Add(PreviewUi.MakePill(
                         item.Accessory,
                         theme,
-                        cornerRadius: 7,
-                        background: theme.ControlSurface,
-                        borderBrush: theme.CardStroke));
+                        cornerRadius: PaletteTheme.Radius.KeyCap));
                 }
                 header.Children.Add(metaRow);
             }
@@ -339,15 +337,9 @@ public sealed class ExtensionViewScreen : IPaletteScreen
 
         if (!string.IsNullOrWhiteSpace(markdown))
         {
-            stack.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-                Background = theme.CardFill,
-                BorderBrush = theme.CardStroke,
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(12, 10),
-                Child = NoteMarkdownRenderer.Build(markdown, theme, compact: true),
-            });
+            stack.Children.Add(PreviewUi.CreateGlassCard(
+                NoteMarkdownRenderer.Build(markdown, theme, compact: true),
+                padding: new Thickness(12, 10)));
         }
 
         return MakeScrollViewer(stack, new Thickness(16, 10, 16, 14));
@@ -720,7 +712,14 @@ public sealed class ExtensionViewScreen : IPaletteScreen
             foreach (var action in tree.Actions.Take(2))
             {
                 var captured = action;
-                var btn = MakeActionButton(captured.Title, isPrimary: ReferenceEquals(captured, tree.Actions[0]), theme,
+                var role = captured.IsDestructive
+                    ? ModalButtonRole.Destructive
+                    : ReferenceEquals(captured, tree.Actions[0])
+                        ? ModalButtonRole.Primary
+                        : ModalButtonRole.Secondary;
+                var btn = PreviewUi.CreateModalButton(
+                    captured.Title,
+                    role,
                     () => InvokeExtensionAction(captured, itemId: null, formValues: null));
                 actionStrip.Children.Add(btn);
             }
@@ -735,15 +734,9 @@ public sealed class ExtensionViewScreen : IPaletteScreen
             ? L.T("_No content returned._", "_插件未返回详情内容。_")
             : tree.DetailMarkdown;
 
-        stack.Children.Add(new Border
-        {
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(16, 14),
-            Child = NoteMarkdownRenderer.Build(md, theme, compact: false),
-        });
+        stack.Children.Add(PreviewUi.CreateGlassCard(
+            NoteMarkdownRenderer.Build(md, theme, compact: false),
+            padding: new Thickness(16, 14)));
 
         return MakeScrollViewer(stack, new Thickness(20, 8, 20, 14));
     }
@@ -782,15 +775,9 @@ public sealed class ExtensionViewScreen : IPaletteScreen
 
         if (!string.IsNullOrWhiteSpace(tree.DetailMarkdown))
         {
-            form.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(10),
-                Background = theme.CardFill,
-                BorderBrush = theme.CardStroke,
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(12, 9),
-                Child = NoteMarkdownRenderer.Build(tree.DetailMarkdown, theme, compact: true),
-            });
+            form.Children.Add(PreviewUi.CreateGlassCard(
+                NoteMarkdownRenderer.Build(tree.DetailMarkdown, theme, compact: true),
+                padding: new Thickness(12, 9)));
         }
 
         // Dynamic fields
@@ -826,7 +813,6 @@ public sealed class ExtensionViewScreen : IPaletteScreen
                     Content = field.Label,
                     IsChecked = initial,
                     FontSize = 13,
-                    Foreground = theme.TextPrimary,
                 };
                 _formValueReaders[field.Id] = () => cb.IsChecked == true ? "true" : "false";
                 form.Children.Add(cb);
@@ -849,12 +835,8 @@ public sealed class ExtensionViewScreen : IPaletteScreen
                 {
                     ItemsSource = options,
                     HorizontalAlignment = HorizontalAlignment.Stretch,
+                    Height = 32,
                     FontSize = 13,
-                    Foreground = theme.TextPrimary,
-                    Background = theme.ControlSurface,
-                    BorderBrush = theme.CardStroke,
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(9),
                 };
 
                 var matchIdx = !string.IsNullOrWhiteSpace(field.DefaultValue)
@@ -870,35 +852,22 @@ public sealed class ExtensionViewScreen : IPaletteScreen
             {
                 var isMultiline = kind is "textarea" or "multiline" or "markdown";
                 var isPassword = kind is "password" or "secret";
-                var box = new TextBox
+                var box = PreviewUi.CreateFormTextBox(
+                    watermark: field.Placeholder,
+                    text: field.DefaultValue,
+                    multiline: isMultiline);
+                if (isPassword) box.PasswordChar = '•';
+                if (isMultiline)
                 {
-                    Text = field.DefaultValue ?? string.Empty,
-                    PlaceholderText = field.Placeholder,
-                    PasswordChar = isPassword ? '•' : default,
-                    AcceptsReturn = isMultiline,
-                    TextWrapping = isMultiline ? TextWrapping.Wrap : TextWrapping.NoWrap,
-                    MinHeight = isMultiline ? 78 : 20,
-                    FontSize = 13.5,
-                    Foreground = theme.TextPrimary,
-                    CaretBrush = theme.TextPrimary,
-                    Background = Brushes.Transparent,
-                    BorderThickness = new Thickness(0),
-                    Padding = new Thickness(0),
-                    VerticalContentAlignment = isMultiline ? VerticalAlignment.Top : VerticalAlignment.Center,
-                    Classes = { "palette-search" },
-                };
+                    box.MinHeight = 78;
+                    box.MaxHeight = 160;
+                }
 
                 _formValueReaders[field.Id] = () => box.Text ?? string.Empty;
 
-                fieldSection.Children.Add(new Border
-                {
-                    CornerRadius = new CornerRadius(10),
-                    Background = theme.ControlSurface,
-                    BorderBrush = theme.CardStroke,
-                    BorderThickness = new Thickness(1),
-                    Padding = new Thickness(10, isMultiline ? 8 : 6),
-                    Child = box,
-                });
+                fieldSection.Children.Add(PreviewUi.CreateFormField(
+                    box,
+                    padding: new Thickness(10, isMultiline ? 8 : 7)));
             }
 
             form.Children.Add(fieldSection);
@@ -918,10 +887,14 @@ public sealed class ExtensionViewScreen : IPaletteScreen
         for (var i = actions.Count - 1; i >= 0; i--)
         {
             var captured = actions[i];
-            footer.Children.Add(MakeActionButton(
+            var role = captured.IsDestructive
+                ? ModalButtonRole.Destructive
+                : i == 0
+                    ? ModalButtonRole.Primary
+                    : ModalButtonRole.Secondary;
+            footer.Children.Add(PreviewUi.CreateModalButton(
                 captured.Title,
-                isPrimary: i == 0,
-                theme,
+                role,
                 () => InvokeExtensionAction(captured, itemId: null, formValues: CollectFormValues())));
         }
         form.Children.Add(footer);
@@ -1049,7 +1022,7 @@ public sealed class ExtensionViewScreen : IPaletteScreen
                     Padding = new Thickness(10, 10),
                     CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
                     Background = isSelected ? theme.Selection : theme.CardFill,
-                    BorderBrush = isSelected ? theme.SelectionStroke : theme.CardStroke,
+                    BorderBrush = isSelected ? theme.Border : theme.CardStroke,
                     BorderThickness = new Thickness(1),
                     Cursor = new Cursor(StandardCursorType.Hand),
                     Child = tileContent,
@@ -1136,7 +1109,7 @@ public sealed class ExtensionViewScreen : IPaletteScreen
         if (_gridSelectedIndex < _gridTileBorders.Count)
         {
             _gridTileBorders[_gridSelectedIndex].Background = theme.Selection;
-            _gridTileBorders[_gridSelectedIndex].BorderBrush = theme.SelectionStroke;
+            _gridTileBorders[_gridSelectedIndex].BorderBrush = theme.Border;
             _gridTileBorders[_gridSelectedIndex].BringIntoView();
         }
         UpdateGridDetailStrip();
@@ -1297,39 +1270,18 @@ public sealed class ExtensionViewScreen : IPaletteScreen
             ? tree.Actions
             : [new ExtAction("submit", L.T("Submit", "提交"), "\uE73E", null)];
 
-    private static ScrollViewer MakeScrollViewer(Control content, Thickness padding) => new()
+    private static ScrollViewer MakeScrollViewer(Control content, Thickness padding)
     {
-        Focusable = false,
-        Padding = padding,
-        HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-        VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-        Content = content,
-    };
-
-    private static Button MakeActionButton(string label, bool isPrimary, PaletteTheme theme, Action onClick)
-    {
-        var text = new TextBlock
+        var scroller = new ScrollViewer
         {
-            Text = label,
-            FontSize = 12.5,
-            FontWeight = isPrimary ? FontWeight.SemiBold : FontWeight.Medium,
-            Foreground = isPrimary ? Brushes.White : theme.TextPrimary,
-            VerticalAlignment = VerticalAlignment.Center,
+            Focusable = false,
+            Padding = padding,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+            Content = content,
         };
-
-        var btn = new Button
-        {
-            Height = 30,
-            Padding = new Thickness(13, 0),
-            CornerRadius = new CornerRadius(9),
-            Background = isPrimary ? PaletteTheme.TileBrush(IconTint.Blue) : theme.ControlSurface,
-            BorderBrush = isPrimary ? theme.SelectionStroke : theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = text,
-        };
-        btn.Click += (_, _) => onClick();
-        return btn;
+        EdgeDissolve.AttachToScrollViewer(scroller, topBand: 32, bottomBand: 28);
+        return scroller;
     }
 
     private void CancelPendingWork()

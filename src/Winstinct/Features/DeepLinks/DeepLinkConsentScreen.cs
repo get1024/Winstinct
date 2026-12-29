@@ -19,22 +19,22 @@ namespace Winstinct.Features.DeepLinks;
 public sealed class DeepLinkConsentScreen : IPaletteScreen
 {
     private readonly IPaletteHost _host;
+    private readonly DeepLinkRequest _request;
     private readonly Action<bool> _onApprove;
 
     private readonly ScrollViewer _root;
+    private readonly Border _iconTile;
+    private readonly TextBlock _iconGlyph;
     private readonly TextBlock _headingText;
     private readonly TextBlock _subtitleText;
-    private readonly Border _riskCard;
-    private readonly TextBlock _riskBadgeText;
-    private readonly TextBlock _riskDescription;
+    private readonly ContentControl _riskBannerHost;
+    private readonly Border _targetPill;
+    private readonly TextBlock _targetPillText;
     private readonly TextBlock? _argumentsText;
-    private readonly Border _uriCard;
     private readonly TextBlock _uriHeading;
     private readonly SelectableTextBlock _uriText;
     private readonly Button _cancelButton;
-    private readonly TextBlock _cancelLabel;
     private readonly Button _alwaysAllowButton;
-    private readonly TextBlock _alwaysAllowLabel;
     private readonly Button _runOnceButton;
 
     public string Placeholder => "";
@@ -52,56 +52,69 @@ public sealed class DeepLinkConsentScreen : IPaletteScreen
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(request);
         _host = host;
+        _request = request;
         _onApprove = onApprove;
 
-        var stack = new StackPanel { Spacing = 14 };
+        var theme = host.CurrentTheme;
+        var cardStack = new StackPanel { Spacing = PaletteTheme.Spacing.Xl };
 
-        // Header
-        var header = new Grid { ColumnSpacing = 12 };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        // Tinycast DialogSymbol (52×52, r=16) + Title & Description
+        _iconGlyph = new TextBlock
+        {
+            Text = "\uE72E",
+            FontFamily = PaletteTheme.GlyphFont,
+            FontSize = PaletteTheme.Size.DialogSymbol,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        _iconTile = new Border
+        {
+            Width = PaletteTheme.Size.DialogSymbolContainer,
+            Height = PaletteTheme.Size.DialogSymbolContainer,
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.DialogSymbol),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Child = _iconGlyph,
+        };
 
-        var tile = new IconTile { Width = 38, Height = 38, CornerRadius = new CornerRadius(10) };
-        tile.Bind("\uE72E", IconTint.Orange);
-        header.Children.Add(tile);
+        var headerRow = new Grid { ColumnSpacing = 12 };
+        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        headerRow.Children.Add(_iconTile);
 
-        var titleStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        var titleStack = new StackPanel { Spacing = PaletteTheme.Spacing.Xs, VerticalAlignment = VerticalAlignment.Center };
         _headingText = new TextBlock
         {
             Text = L.T("Confirm External Deep Link", "确认外部深层链接请求"),
-            FontSize = 16.5,
+            FontSize = PaletteTheme.Typography.PanelTitle,
             FontWeight = FontWeight.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
         };
         _subtitleText = new TextBlock
         {
             Text = L.T("An external app or link requested Winstinct to perform an action.",
                 "外部应用或链接请求 Winstinct 执行以下操作。"),
-            FontSize = 12,
+            FontSize = 12.5,
+            TextWrapping = TextWrapping.Wrap,
         };
         titleStack.Children.Add(_headingText);
         titleStack.Children.Add(_subtitleText);
         Grid.SetColumn(titleStack, 1);
-        header.Children.Add(titleStack);
-        stack.Children.Add(header);
+        headerRow.Children.Add(titleStack);
+        cardStack.Children.Add(headerRow);
 
-        // Risk explanation card
-        var riskStack = new StackPanel { Spacing = 6 };
-        _riskBadgeText = new TextBlock
-        {
-            Text = $"{DeepLinkParser.ToSlug(request.Kind).ToUpperInvariant()} · {request.TargetId}",
-            FontFamily = PaletteTheme.MonoFont,
-            FontSize = 11.5,
-            FontWeight = FontWeight.SemiBold,
-        };
-        riskStack.Children.Add(_riskBadgeText);
-        _riskDescription = new TextBlock
-        {
-            Text = DeepLinkConsentPolicy.DescribeRisk(request),
-            FontSize = 13.5,
-            FontWeight = FontWeight.Medium,
-            TextWrapping = TextWrapping.Wrap,
-        };
-        riskStack.Children.Add(_riskDescription);
+        // Target pill + Risk warning banner
+        _targetPill = PreviewUi.MakePill(
+            $"{DeepLinkParser.ToSlug(request.Kind).ToUpperInvariant()} · {request.TargetId}",
+            theme,
+            fontSize: 11,
+            cornerRadius: PaletteTheme.Radius.KeyCap,
+            monospace: true);
+        _targetPill.HorizontalAlignment = HorizontalAlignment.Left;
+        _targetPillText = (TextBlock)_targetPill.Child!;
+        cardStack.Children.Add(_targetPill);
+
+        _riskBannerHost = new ContentControl();
+        cardStack.Children.Add(_riskBannerHost);
 
         if (request.Arguments.Count > 0)
         {
@@ -112,86 +125,88 @@ public sealed class DeepLinkConsentScreen : IPaletteScreen
                 FontSize = 11.5,
                 TextWrapping = TextWrapping.Wrap,
             };
-            riskStack.Children.Add(_argumentsText);
+            cardStack.Children.Add(_argumentsText);
         }
 
-        _riskCard = new Border
-        {
-            CornerRadius = new CornerRadius(12),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(13, 11),
-            Child = riskStack,
-        };
-        stack.Children.Add(_riskCard);
-
         // Raw URI inspection card
-        var uriStack = new StackPanel { Spacing = 5 };
+        var uriStack = new StackPanel { Spacing = 4 };
         _uriHeading = new TextBlock
         {
             Text = L.T("Requested URI", "完整链接"),
-            FontSize = 12,
+            FontSize = PaletteTheme.Typography.SectionHeader,
             FontWeight = FontWeight.SemiBold,
         };
         _uriText = new SelectableTextBlock
         {
             Text = request.RawUri,
             FontFamily = PaletteTheme.MonoFont,
-            FontSize = 12,
-            LineHeight = 18,
+            FontSize = 11.5,
+            LineHeight = 17,
             TextWrapping = TextWrapping.Wrap,
         };
-        _uriCard = new Border
-        {
-            CornerRadius = new CornerRadius(11),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 9),
-            Child = _uriText,
-        };
         uriStack.Children.Add(_uriHeading);
-        uriStack.Children.Add(_uriCard);
-        stack.Children.Add(uriStack);
+        uriStack.Children.Add(PreviewUi.CreateGlassCard(
+            _uriText,
+            padding: new Thickness(10, 8),
+            cornerRadius: PaletteTheme.Radius.CodeBlock));
+        cardStack.Children.Add(uriStack);
 
-        // Action buttons: Cancel, Always Allow, Run Once
-        var buttons = new StackPanel
+        // Capsule Modal Action Buttons: Cancel, Always Allow, Run Once
+        _cancelButton = PreviewUi.CreateModalButton(
+            L.Cancel,
+            ModalButtonRole.Cancel,
+            Cancel,
+            fillsWidth: true,
+            tooltip: "Esc");
+
+        _alwaysAllowButton = PreviewUi.CreateModalButton(
+            L.T("Always Allow", "始终允许"),
+            ModalButtonRole.Secondary,
+            () => Approve(alwaysAllow: true),
+            fillsWidth: true,
+            tooltip: "Shift+↵");
+
+        _runOnceButton = PreviewUi.CreateModalButton(
+            L.T("Run Once", "仅运行本次"),
+            ModalButtonRole.Primary,
+            () => Approve(alwaysAllow: false),
+            fillsWidth: true,
+            tooltip: "↵");
+
+        var buttons = new Grid
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 6, 0, 0),
+            ColumnSpacing = PaletteTheme.Spacing.Md,
+            Margin = new Thickness(0, PaletteTheme.Spacing.Xs, 0, 0),
         };
-
-        _cancelLabel = new TextBlock { Text = L.Cancel, FontSize = 13, FontWeight = FontWeight.Medium };
-        _cancelButton = MakeActionButton(_cancelLabel, 14, Cancel);
-
-        _alwaysAllowLabel = new TextBlock { Text = L.T("Always Allow", "始终允许"), FontSize = 13, FontWeight = FontWeight.SemiBold };
-        _alwaysAllowButton = MakeActionButton(_alwaysAllowLabel, 14, () => Approve(alwaysAllow: true));
-
-        _runOnceButton = MakeActionButton(
-            new TextBlock
-            {
-                Text = L.T("Run Once", "仅运行本次"),
-                FontSize = 13,
-                FontWeight = FontWeight.SemiBold,
-                Foreground = Brushes.White,
-            },
-            16,
-            () => Approve(alwaysAllow: false));
-
+        buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         buttons.Children.Add(_cancelButton);
+        Grid.SetColumn(_alwaysAllowButton, 1);
         buttons.Children.Add(_alwaysAllowButton);
+        Grid.SetColumn(_runOnceButton, 2);
         buttons.Children.Add(_runOnceButton);
-        stack.Children.Add(buttons);
+        cardStack.Children.Add(buttons);
+
+        var dialogCard = PreviewUi.CreateGlassCard(
+            cardStack,
+            padding: new Thickness(PaletteTheme.Spacing.DialogInset),
+            cornerRadius: PaletteTheme.Radius.Dialog);
+        dialogCard.Width = PaletteTheme.Size.DialogWidth;
+        dialogCard.HorizontalAlignment = HorizontalAlignment.Center;
+        dialogCard.VerticalAlignment = VerticalAlignment.Center;
 
         _root = new ScrollViewer
         {
             Focusable = false,
-            Padding = new Thickness(22, 12, 22, 16),
+            Padding = new Thickness(16, 10, 16, 12),
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-            Content = stack,
+            Content = dialogCard,
         };
+        EdgeDissolve.AttachToScrollViewer(_root, topBand: 32, bottomBand: 28);
 
-        ApplyTheme(_host.CurrentTheme);
+        ApplyTheme(theme);
     }
 
     public void Update(string query) { }
@@ -240,46 +255,24 @@ public sealed class DeepLinkConsentScreen : IPaletteScreen
         }
     }
 
-    private static Button MakeActionButton(Control content, double horizontalPadding, Action onClick)
-    {
-        var button = new Button
-        {
-            Height = 32,
-            Padding = new Thickness(horizontalPadding, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = content,
-        };
-        button.Click += (_, _) => onClick();
-        return button;
-    }
-
     private void ApplyTheme(PaletteTheme theme)
     {
+        _iconTile.Background = theme.WarningSurface;
+        _iconGlyph.Foreground = theme.Warning;
         _headingText.Foreground = theme.TextPrimary;
         _subtitleText.Foreground = theme.TextSecondary;
-        _riskDescription.Foreground = theme.TextPrimary;
+        _targetPill.Background = theme.ControlSurface;
+        _targetPillText.Foreground = theme.TextSecondary;
+
+        _riskBannerHost.Content = PreviewUi.CreateNoticeBanner(
+            "\uE7BA",
+            DeepLinkConsentPolicy.DescribeRisk(_request),
+            NoticeBannerTone.Warning,
+            theme);
+
         if (_argumentsText is not null) _argumentsText.Foreground = theme.TextSecondary;
-        var warningAmber = theme.WarningAmber is ISolidColorBrush wb ? wb.Color : Colors.Orange;
-        _riskBadgeText.Foreground = theme.WarningAmber;
-        _riskCard.Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)34 : (byte)24, warningAmber.R, warningAmber.G, warningAmber.B));
-        _riskCard.BorderBrush = new SolidColorBrush(Color.FromArgb(120, warningAmber.R, warningAmber.G, warningAmber.B));
 
         _uriHeading.Foreground = theme.TextSecondary;
-        _uriCard.Background = theme.CardFill;
-        _uriCard.BorderBrush = theme.CardStroke;
-        _uriText.Foreground = theme.TextPrimary;
-
-        _cancelLabel.Foreground = theme.TextPrimary;
-        _cancelButton.Background = theme.ControlSurface;
-        _cancelButton.BorderBrush = theme.CardStroke;
-
-        _alwaysAllowLabel.Foreground = theme.TextPrimary;
-        _alwaysAllowButton.Background = theme.CardFill;
-        _alwaysAllowButton.BorderBrush = theme.CardStroke;
-
-        _runOnceButton.Background = PaletteTheme.TileBrush(IconTint.Blue);
-        _runOnceButton.BorderBrush = theme.SelectionStroke;
+        _uriText.Foreground = theme.InlineCodeInk;
     }
 }

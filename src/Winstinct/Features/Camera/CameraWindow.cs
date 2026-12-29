@@ -16,6 +16,7 @@ using Winstinct.Core.Settings;
 using Winstinct.Launcher;
 using Winstinct.Services;
 using Winstinct.UI;
+using Winstinct.UI.LiquidGlass;
 using Windows.Devices.Enumeration;
 using Windows.Graphics.Imaging;
 using Windows.Media.Capture;
@@ -51,7 +52,7 @@ public sealed class CameraWindow : Window
 
     // Chrome & themeable layout containers
     private readonly Grid _windowRoot;
-    private readonly Border _topHairline;
+    private readonly SubWindowGlassOverlay _glassOverlay;
     private readonly Grid _titleBar;
     private readonly TextBlock _windowTitleText;
     private readonly Ellipse _liveDot;
@@ -72,7 +73,7 @@ public sealed class CameraWindow : Window
     private readonly TextBlock _emptySubtitle;
     private readonly Button _privacyButton;
     private readonly Button _retryButton;
-    private readonly Border _toastPill;
+    private readonly LiquidGlassSurface _toastPill;
     private readonly TextBlock _toastGlyph;
     private readonly TextBlock _toastText;
 
@@ -104,6 +105,7 @@ public sealed class CameraWindow : Window
     private volatile bool _closing;
     private volatile bool _stoppingCapture;
     private bool _syncingTheme;
+    private bool _toastIsError;
     private PaletteTheme _theme = PaletteTheme.Dark;
 
     public bool IsOpen { get; private set; } = true;
@@ -119,9 +121,7 @@ public sealed class CameraWindow : Window
         MinWidth = 380;
         MinHeight = 310;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        SubWindowChrome.Configure(this, titleBarHeight: 36);
-        TransparencyLevelHint = [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.None];
-        Background = Brushes.Transparent;
+        SubWindowChrome.ConfigureTranslucentWindow(this, titleBarHeight: 36);
         Topmost = true;
 
         SubWindowChrome.ApplyWindowIcon(this);
@@ -208,13 +208,6 @@ public sealed class CameraWindow : Window
         Grid.SetColumn(_resolutionBadge, 2);
         _titleBar.Children.Add(_resolutionBadge);
 
-        _topHairline = new Border
-        {
-            Height = 1,
-            VerticalAlignment = VerticalAlignment.Top,
-            IsHitTestVisible = false,
-        };
-        _windowRoot.Children.Add(_topHairline);
         _windowRoot.Children.Add(_titleBar);
 
         // 1. Center Video Viewport
@@ -252,7 +245,6 @@ public sealed class CameraWindow : Window
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             CornerRadius = new CornerRadius(12),
-            BorderThickness = new Thickness(1),
             Padding = new Thickness(18, 12),
             Child = new StackPanel
             {
@@ -261,6 +253,7 @@ public sealed class CameraWindow : Window
                 Children = { _loadingGlyph, _loadingText },
             },
         };
+        _loadingOverlay.Classes.Add("glass-card");
         viewportStage.Children.Add(_loadingOverlay);
 
         // Frosted Empty / Privacy Denied State Card
@@ -303,25 +296,22 @@ public sealed class CameraWindow : Window
                     new TextBlock { Text = L.T("Open Windows Camera Privacy", "打开 Windows 相机隐私设置"), FontSize = 12, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center },
                 },
             },
-            Padding = new Thickness(13, 7),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            BorderBrush = PaletteTheme.Transparent,
-            Cursor = new Cursor(StandardCursorType.Hand),
+            Padding = new Thickness(14, 7),
+            CornerRadius = new CornerRadius(15),
             Focusable = false,
         };
+        _privacyButton.Classes.Add("glass-accent");
         _privacyButton.Click += (_, _) => OpenWindowsCameraPrivacy();
 
         _retryButton = new Button
         {
             Content = L.T("Retry", "重试"),
             Padding = new Thickness(12, 7),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(15),
             FontSize = 12,
-            Cursor = new Cursor(StandardCursorType.Hand),
             Focusable = false,
         };
+        _retryButton.Classes.Add("glass-pill");
         _retryButton.Click += (_, _) => _ = DiscoverAndStartAsync(preferredDeviceId: _state.SelectedDeviceId);
 
         var emptyActions = new StackPanel
@@ -340,7 +330,6 @@ public sealed class CameraWindow : Window
             Margin = new Thickness(20),
             Padding = new Thickness(20, 18),
             CornerRadius = new CornerRadius(16),
-            BorderThickness = new Thickness(1),
             IsVisible = false,
             Child = new StackPanel
             {
@@ -349,9 +338,10 @@ public sealed class CameraWindow : Window
                 Children = { _emptyGlyph, _emptyTitle, _emptySubtitle, emptyActions },
             },
         };
+        _emptyStateCard.Classes.Add("glass-card");
         viewportStage.Children.Add(_emptyStateCard);
 
-        // Floating Liquid Glass Toast Pill inside viewport
+        // Floating Liquid Glass Toast Pill inside viewport (theme-adaptive in Dark & Light modes)
         _toastGlyph = new TextBlock
         {
             Text = "\uE73E",
@@ -365,23 +355,24 @@ public sealed class CameraWindow : Window
             FontWeight = FontWeight.Medium,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        _toastPill = new Border
-        {
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(12, 0, 12, 12),
-            Padding = new Thickness(12, 6),
-            CornerRadius = new CornerRadius(14),
-            BorderThickness = new Thickness(1),
-            IsVisible = false,
-            IsHitTestVisible = false,
-            Child = new StackPanel
+        _toastPill = SubWindowChrome.CreateGlassSurface(
+            LiquidGlassVariant.Capsule,
+            child: new Border
             {
-                Orientation = Orientation.Horizontal,
-                Spacing = 6,
-                Children = { _toastGlyph, _toastText },
+                Padding = new Thickness(12, 6),
+                Child = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 6,
+                    Children = { _toastGlyph, _toastText },
+                },
             },
-        };
+            cornerRadius: 14);
+        _toastPill.HorizontalAlignment = HorizontalAlignment.Center;
+        _toastPill.VerticalAlignment = VerticalAlignment.Bottom;
+        _toastPill.Margin = new Thickness(12, 0, 12, 12);
+        _toastPill.IsVisible = false;
+        _toastPill.IsHitTestVisible = false;
         viewportStage.Children.Add(_toastPill);
 
         _viewportFrame = new Border
@@ -423,11 +414,9 @@ public sealed class CameraWindow : Window
         _copyButton = new Button
         {
             Height = 30,
+            MinHeight = 30,
             Padding = new Thickness(12, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            BorderBrush = PaletteTheme.Transparent,
-            Cursor = new Cursor(StandardCursorType.Hand),
+            CornerRadius = new CornerRadius(15),
             Focusable = false,
             Content = new StackPanel
             {
@@ -440,6 +429,7 @@ public sealed class CameraWindow : Window
                 },
             },
         };
+        _copyButton.Classes.Add("glass-accent");
         ToolTip.SetTip(_copyButton, L.T("Copy PNG to clipboard (Ctrl+C / Space)", "复制 PNG 照片到剪贴板 (Ctrl+C / 空格)"));
 
         var rightControls = new StackPanel
@@ -460,6 +450,14 @@ public sealed class CameraWindow : Window
         };
         Grid.SetRow(_footerHost, 3);
         _windowRoot.Children.Add(_footerHost);
+
+        _glassOverlay = new SubWindowGlassOverlay
+        {
+            CornerRadiusValue = 8,
+            IsHitTestVisible = false,
+        };
+        Grid.SetRowSpan(_glassOverlay, _windowRoot.RowDefinitions.Count);
+        _windowRoot.Children.Add(_glassOverlay);
 
         Content = _windowRoot;
 
@@ -1101,9 +1099,14 @@ public sealed class CameraWindow : Window
                 _loadingOverlay.IsVisible = false;
                 _emptyStateCard.IsVisible = false;
                 _previewImage.IsVisible = true;
+                UpdateViewportBackground();
             }
 
             _previewImage.InvalidateVisual();
+            if (_toastPill.IsVisible)
+            {
+                _toastPill.InvalidateVisual();
+            }
         }
         finally
         {
@@ -1369,10 +1372,12 @@ public sealed class CameraWindow : Window
         }
         if (_closing || !IsOpen) return;
 
+        _toastIsError = isError;
         _toastGlyph.Text = isError ? "\uE783" : "\uE73E";
-        _toastGlyph.Foreground = isError ? _theme.Destructive : Brushes.White;
+        _toastGlyph.Foreground = isError ? _theme.Destructive : _theme.TextPrimary;
         _toastText.Text = message;
         _toastPill.IsVisible = true;
+        _toastPill.InvalidateVisual();
         _toastTimer.Stop();
         _toastTimer.Start();
     }
@@ -1392,15 +1397,19 @@ public sealed class CameraWindow : Window
         }
     }
 
+    private void UpdateViewportBackground()
+    {
+        _viewportFrame.Background = (_state.IsActive && _previewImage.IsVisible)
+            ? Brushes.Black
+            : _theme.CardFill;
+    }
+
     private void ApplyTheme()
     {
         var theme = _theme;
 
-        _windowRoot.Background = SubWindowChrome.WindowCanvas(theme);
-
-        _topHairline.Background = new SolidColorBrush(theme.IsDark
-            ? Color.FromArgb(52, 255, 255, 255)
-            : Color.FromArgb(215, 255, 255, 255));
+        _windowRoot.Background = SubWindowChrome.WindowCanvas(theme, _core.Settings.LiquidGlassIntensity);
+        _glassOverlay.IsDark = theme.IsDark;
 
         _windowTitleText.Foreground = theme.TextPrimary;
         _deviceNameText.Foreground = theme.TextSecondary;
@@ -1410,20 +1419,12 @@ public sealed class CameraWindow : Window
         _resolutionBadge.BorderBrush = theme.CardStroke;
         _resolutionText.Foreground = theme.TextSecondary;
 
-        _viewportFrame.Background = new SolidColorBrush(theme.IsDark
-            ? Color.FromArgb(215, 8, 11, 18)
-            : Color.FromArgb(190, 224, 232, 244));
+        UpdateViewportBackground();
         _viewportFrame.BorderBrush = theme.CardStroke;
 
-        _loadingOverlay.Background = theme.CardFill;
-        _loadingOverlay.BorderBrush = theme.CardStroke;
         _loadingGlyph.Foreground = theme.TextSecondary;
         _loadingText.Foreground = theme.TextSecondary;
 
-        _emptyStateCard.Background = theme.IsDark
-            ? new SolidColorBrush(Color.FromArgb(212, 24, 30, 44))
-            : new SolidColorBrush(Color.FromArgb(228, 250, 252, 255));
-        _emptyStateCard.BorderBrush = theme.CardStroke;
         _emptyGlyph.Foreground = theme.TextSecondary;
         _emptyTitle.Foreground = theme.TextPrimary;
         _emptySubtitle.Foreground = theme.TextSecondary;
@@ -1432,18 +1433,12 @@ public sealed class CameraWindow : Window
         _privacyButton.Background = accentGradient;
         _copyButton.Background = accentGradient;
 
-        _retryButton.Background = theme.ControlSurface;
-        _retryButton.BorderBrush = theme.CardStroke;
-        _retryButton.Foreground = theme.TextPrimary;
-
-        _toastPill.Background = new SolidColorBrush(Color.FromArgb(224, 16, 20, 30));
-        _toastPill.BorderBrush = new SolidColorBrush(Color.FromArgb(92, 255, 255, 255));
-        _toastText.Foreground = Brushes.White;
+        _toastPill.IsDark = theme.IsDark;
+        _toastText.Foreground = theme.TextPrimary;
+        _toastGlyph.Foreground = _toastIsError ? theme.Destructive : theme.TextPrimary;
 
         _footerDivider.Fill = theme.Separator;
-        _footerHost.Background = new SolidColorBrush(theme.IsDark
-            ? Color.FromArgb(28, 255, 255, 255)
-            : Color.FromArgb(128, 255, 255, 255));
+        _footerHost.Background = SubWindowChrome.SidebarCanvas(theme);
 
         UpdateControlStates();
     }
@@ -1451,14 +1446,14 @@ public sealed class CameraWindow : Window
     private void UpdateControlStates()
     {
         var theme = _theme;
-        var (accentTop, accentBottom) = PaletteTheme.TileFill(IconTint.Blue);
-        var activeBg = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)56 : (byte)36, accentTop.R, accentTop.G, accentTop.B));
-        var activeBorder = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)130 : (byte)110, accentTop.R, accentTop.G, accentTop.B));
-        var activeFg = new SolidColorBrush(theme.IsDark ? accentTop : accentBottom);
+        var activeBg = theme.TintedSurface(IconTint.Blue);
+        var activeBorder = theme.TintedBorder(IconTint.Blue);
+
+        UpdateViewportBackground();
 
         _mirrorButton.Background = _state.IsMirrored ? activeBg : theme.ControlSurface;
         _mirrorButton.BorderBrush = _state.IsMirrored ? activeBorder : theme.CardStroke;
-        _mirrorGlyph.Foreground = _state.IsMirrored ? activeFg : theme.TextSecondary;
+        _mirrorGlyph.Foreground = _state.IsMirrored ? theme.Accent : theme.TextSecondary;
         _mirrorLabel.Foreground = _state.IsMirrored ? theme.TextPrimary : theme.TextSecondary;
 
         _switchButton.Background = theme.ControlSurface;
@@ -1469,20 +1464,20 @@ public sealed class CameraWindow : Window
             ? L.T($"Switch ({_devices.Count})", $"切换 ({_devices.Count})")
             : L.T("Switch", "切换");
 
-        _pinButton.Background = Topmost ? activeBg : theme.ControlSurface;
-        _pinButton.BorderBrush = Topmost ? activeBorder : theme.CardStroke;
+        _pinButton.Background = Topmost ? activeBg : Brushes.Transparent;
+        _pinButton.BorderBrush = Topmost ? activeBorder : Brushes.Transparent;
+        _pinButton.BorderThickness = Topmost ? new Thickness(1) : new Thickness(0);
         _pinGlyph.Text = Topmost ? "\uE840" : "\uE718";
-        _pinGlyph.Foreground = Topmost ? activeFg : theme.TextSecondary;
+        _pinGlyph.Foreground = Topmost ? theme.Accent : theme.TextSecondary;
 
-        _saveButton.Background = theme.ControlSurface;
-        _saveButton.BorderBrush = theme.CardStroke;
+        _saveButton.Background = Brushes.Transparent;
+        _saveButton.BorderBrush = Brushes.Transparent;
+        _saveButton.BorderThickness = new Thickness(0);
         _saveGlyph.Foreground = theme.TextPrimary;
 
         var hasFrame = _state.IsActive && _latestWidth > 0 && _latestHeight > 0;
         _copyButton.IsEnabled = hasFrame;
         _saveButton.IsEnabled = hasFrame;
-        _copyButton.Opacity = hasFrame ? 1.0 : 0.45;
-        _saveButton.Opacity = hasFrame ? 1.0 : 0.45;
     }
 
     private static (Button Button, TextBlock Glyph, TextBlock Label) CreateDockPillButton(string glyphText, string text, string tooltip)
@@ -1504,10 +1499,9 @@ public sealed class CameraWindow : Window
         var button = new Button
         {
             Height = 30,
+            MinHeight = 30,
             Padding = new Thickness(10, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
+            CornerRadius = new CornerRadius(15),
             Focusable = false,
             Content = new StackPanel
             {
@@ -1516,6 +1510,7 @@ public sealed class CameraWindow : Window
                 Children = { glyph, label },
             },
         };
+        button.Classes.Add("glass-pill");
         ToolTip.SetTip(button, tooltip);
         return (button, glyph, label);
     }
@@ -1534,13 +1529,12 @@ public sealed class CameraWindow : Window
         {
             Width = 30,
             Height = 30,
+            MinHeight = 30,
             Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Focusable = false,
             Content = glyph,
         };
+        button.Classes.Add("bar-button");
+        button.Classes.Add("rounded");
         ToolTip.SetTip(button, tooltip);
         return (button, glyph);
     }

@@ -3,7 +3,6 @@ using System.Text;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
-using Avalonia.Controls.Shapes;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -489,17 +488,15 @@ internal static class ClipboardPreviewBuilder
         var stageRow = 0;
         if (hasBanner)
         {
-            var bannerLabel = new TextBlock
-            {
-                Text = headerBanner,
-                FontSize = 11.5,
-                FontWeight = FontWeight.SemiBold,
-                Foreground = theme.TextSecondary,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                Margin = new Thickness(0, 0, 0, 8),
-            };
-            Grid.SetRow(bannerLabel, 0);
-            root.Children.Add(bannerLabel);
+            var bannerPill = PreviewUi.MakePill(
+                headerBanner!,
+                theme,
+                fontSize: 11.5,
+                cornerRadius: PaletteTheme.Radius.KeyCap);
+            bannerPill.HorizontalAlignment = HorizontalAlignment.Left;
+            bannerPill.Margin = new Thickness(0, 0, 0, PaletteTheme.Spacing.Md);
+            Grid.SetRow(bannerPill, 0);
+            root.Children.Add(bannerPill);
             stageRow = 1;
         }
 
@@ -540,7 +537,7 @@ internal static class ClipboardPreviewBuilder
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
-            Padding = new Thickness(14, 8, 14, 10),
+            Padding = new Thickness(PaletteTheme.Spacing.Xl, PaletteTheme.Spacing.Md, PaletteTheme.Spacing.Xl, PaletteTheme.Spacing.Lg),
             Background = PaletteTheme.Transparent,
             Child = root,
         };
@@ -553,7 +550,7 @@ internal static class ClipboardPreviewBuilder
             ? fullText[..MaxPreviewTextChars] + $"\n\n… (+{fullText.Length - MaxPreviewTextChars:N0} {L.T("chars", "字符")})"
             : fullText;
 
-        return new ScrollViewer
+        var scroller = new ScrollViewer
         {
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -573,6 +570,8 @@ internal static class ClipboardPreviewBuilder
                 VerticalAlignment = VerticalAlignment.Top,
             },
         };
+        EdgeDissolve.AttachToScrollViewer(scroller, topBand: 28, bottomBand: 28);
+        return scroller;
     }
 
     private static Control BuildColorStage(ClipboardEntry entry, PaletteTheme theme)
@@ -635,7 +634,7 @@ internal static class ClipboardPreviewBuilder
 
         return new StackPanel
         {
-            Spacing = 12,
+            Spacing = PaletteTheme.Spacing.Lg,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             Children = { swatchCard, label },
@@ -656,7 +655,7 @@ internal static class ClipboardPreviewBuilder
         {
             if (imageW is not > 0 && srcW > 0) imageW = srcW;
             if (imageH is not > 0 && srcH > 0) imageH = srcH;
-            return BuildFramedPreviewImage(bitmap, theme);
+            return BuildFramedPreviewImage(bitmap);
         }
 
         return BuildMissingAssetStage(
@@ -744,7 +743,7 @@ internal static class ClipboardPreviewBuilder
             {
                 if (extraCount <= 0)
                 {
-                    host.Children.Add(BuildFramedPreviewImage(bmp, theme));
+                    host.Children.Add(BuildFramedPreviewImage(bmp));
                 }
                 else
                 {
@@ -752,7 +751,7 @@ internal static class ClipboardPreviewBuilder
                     grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
                     grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-                    var img = BuildFramedPreviewImage(bmp, theme);
+                    var img = BuildFramedPreviewImage(bmp);
                     Grid.SetRow(img, 0);
                     grid.Children.Add(img);
 
@@ -816,21 +815,30 @@ internal static class ClipboardPreviewBuilder
                 UseLayoutRounding = true,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
-                IsVisible = false,
             };
             RenderOptions.SetBitmapInterpolationMode(previewImage, BitmapInterpolationMode.HighQuality);
-            iconSlot.Children.Add(previewImage);
+
+            var previewFrame = new Border
+            {
+                CornerRadius = new CornerRadius(isDir ? 0 : PaletteTheme.Radius.Thumbnail),
+                ClipToBounds = !isDir,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsVisible = false,
+                Child = previewImage,
+            };
+            iconSlot.Children.Add(previewFrame);
 
             var cached = icons.Cached(path, 160, thumbnail: !isDir);
             if (cached is not null)
             {
                 previewImage.Source = cached;
-                previewImage.IsVisible = true;
+                previewFrame.IsVisible = true;
                 fallbackGlyph.IsVisible = false;
             }
             else
             {
-                _ = LoadShellPreviewAsync(icons, path, isDir, previewImage, fallbackGlyph);
+                _ = LoadShellPreviewAsync(icons, path, isDir, previewImage, previewFrame, fallbackGlyph);
             }
         }
 
@@ -873,16 +881,17 @@ internal static class ClipboardPreviewBuilder
         string path,
         bool isDir,
         Image target,
+        Border frame,
         TextBlock fallback)
     {
         var bmp = await icons.GetAsync(path, 160, transient: true, thumbnail: !isDir);
         if (bmp is null) return;
         target.Source = bmp;
-        target.IsVisible = true;
+        frame.IsVisible = true;
         fallback.IsVisible = false;
     }
 
-    private static Control BuildFramedPreviewImage(Bitmap bitmap, PaletteTheme theme)
+    private static Control BuildFramedPreviewImage(Bitmap bitmap)
     {
         var image = new Image
         {
@@ -893,26 +902,11 @@ internal static class ClipboardPreviewBuilder
         };
         RenderOptions.SetBitmapInterpolationMode(image, BitmapInterpolationMode.HighQuality);
 
-        var clipped = new Border
-        {
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-            ClipToBounds = true,
-            Child = image,
-        };
-        var stroke = new Border
-        {
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            IsHitTestVisible = false,
-        };
-
-        return new Grid
-        {
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Children = { clipped, stroke },
-        };
+        var card = PreviewUi.CreateGlassCard(image);
+        card.ClipToBounds = true;
+        card.HorizontalAlignment = HorizontalAlignment.Center;
+        card.VerticalAlignment = VerticalAlignment.Center;
+        return card;
     }
 
     private static Control BuildMissingAssetStage(string glyph, string message, PaletteTheme theme) =>
@@ -1024,61 +1018,29 @@ internal static class ClipboardPreviewBuilder
         var list = new StackPanel { Spacing = 0 };
         for (var i = 0; i < rows.Count; i++)
         {
-            if (i > 0)
-            {
-                list.Children.Add(new Rectangle
-                {
-                    Height = 1,
-                    Fill = theme.Separator,
-                });
-            }
-
             var (label, value, tooltip) = rows[i];
-            var rowGrid = new Grid
-            {
-                ColumnSpacing = 12,
-                Margin = new Thickness(0, 5, 0, 5),
-            };
-            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            rowGrid.Children.Add(new TextBlock
-            {
-                Text = label,
-                FontSize = 12.5,
-                Foreground = theme.TextSecondary,
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-
-            var valBlock = new SelectableTextBlock
-            {
-                Text = value,
-                FontSize = 12.5,
-                Foreground = theme.TextPrimary,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                TextAlignment = TextAlignment.Right,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxLines = 1,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            ToolTip.SetTip(valBlock, tooltip ?? value);
-            Grid.SetColumn(valBlock, 1);
-            rowGrid.Children.Add(valBlock);
-
-            list.Children.Add(rowGrid);
+            var infoRow = PreviewUi.MakeInfoRow(
+                label,
+                value,
+                theme,
+                fontSize: PaletteTheme.Typography.RowTrailing,
+                verticalPadding: PaletteTheme.Spacing.Sm,
+                showBottomBorder: i < rows.Count - 1);
+            ToolTip.SetTip(infoRow, tooltip ?? value);
+            list.Children.Add(infoRow);
         }
 
         return new StackPanel
         {
-            Spacing = 4,
-            Margin = new Thickness(0, 12, 0, 0),
+            Spacing = PaletteTheme.Spacing.Sm,
+            Margin = new Thickness(0, PaletteTheme.Spacing.Xl, 0, 0),
             Children =
             {
                 new TextBlock
                 {
                     Text = L.Information,
-                    FontSize = 11.5,
-                    FontWeight = FontWeight.SemiBold,
+                    FontSize = PaletteTheme.Typography.SectionHeader,
+                    FontWeight = FontWeight.Medium,
                     Foreground = theme.TextSecondary,
                 },
                 list,

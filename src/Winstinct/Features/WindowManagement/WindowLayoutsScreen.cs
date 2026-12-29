@@ -388,14 +388,8 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
         }
         else
         {
-            stack.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-                Background = theme.CardFill,
-                BorderBrush = theme.CardStroke,
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(16, 22),
-                Child = new TextBlock
+            stack.Children.Add(PreviewUi.CreateGlassCard(
+                new TextBlock
                 {
                     Text = L.T("No visible non-minimized windows detected right now.", "当前未检测到可见的非最小化窗口。"),
                     FontSize = 12.5,
@@ -403,7 +397,7 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
                     HorizontalAlignment = HorizontalAlignment.Center,
                     TextAlignment = TextAlignment.Center,
                 },
-            });
+                padding: new Thickness(16, 22)));
         }
 
         return WindowManagementUi.WrapPreviewScroll(stack);
@@ -515,9 +509,7 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
             // Subtle desktop grid lines inside the miniature monitor.
             var midX = Math.Round(effectiveWidth / 2);
             var midY = Math.Round(canvasHeight / 2);
-            var guideBrush = new SolidColorBrush(theme.IsDark
-                ? Color.FromArgb(24, 255, 255, 255)
-                : Color.FromArgb(24, 0, 0, 0));
+            var guideBrush = PaletteTheme.Dark.Separator;
 
             var vGuide = new Border { Width = 1, Height = canvasHeight, Background = guideBrush };
             Canvas.SetLeft(vGuide, midX);
@@ -530,6 +522,7 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
             canvas.Children.Add(hGuide);
 
             // Render each WindowLayoutSlot rectangle scaled onto the miniature monitor canvas.
+            var isFirstInGroup = true;
             foreach (var (slot, colorIndex) in group)
             {
                 var x = Math.Clamp(slot.X, 0.0, 1.0);
@@ -537,25 +530,11 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
                 var w = Math.Clamp(slot.Width, 0.05, Math.Max(0.05, 1.0 - x));
                 var h = Math.Clamp(slot.Height, 0.08, Math.Max(0.08, 1.0 - y));
 
-                const double pad = 2.0;
+                const double pad = 3.0;
                 var pxLeft = x * effectiveWidth + pad;
                 var pxTop = y * canvasHeight + pad;
                 var pxW = Math.Max(18.0, w * effectiveWidth - pad * 2);
                 var pxH = Math.Max(16.0, h * canvasHeight - pad * 2);
-
-                var tint = SlotPalette[colorIndex % SlotPalette.Length];
-                var (topColor, bottomColor) = PaletteTheme.TileFill(tint);
-                var fillBrush = new LinearGradientBrush
-                {
-                    StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-                    EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-                    GradientStops =
-                    {
-                        new GradientStop { Offset = 0, Color = Color.FromArgb(theme.IsDark ? (byte)115 : (byte)96, topColor.R, topColor.G, topColor.B) },
-                        new GradientStop { Offset = 1, Color = Color.FromArgb(theme.IsDark ? (byte)75 : (byte)64, bottomColor.R, bottomColor.G, bottomColor.B) },
-                    },
-                };
-                var borderBrush = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)220 : (byte)195, topColor.R, topColor.G, topColor.B));
 
                 var labelStack = new StackPanel
                 {
@@ -574,7 +553,7 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
                     Text = appLabel,
                     FontSize = pxW < 76 ? 9.5 : 11,
                     FontWeight = FontWeight.SemiBold,
-                    Foreground = theme.IsDark ? Brushes.White : theme.TextPrimary,
+                    Foreground = PaletteTheme.Dark.TextPrimary,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     MaxLines = 1,
@@ -587,9 +566,7 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
                         Text = $"{Math.Round(slot.Width * 100):0}%×{Math.Round(slot.Height * 100):0}%",
                         FontFamily = PaletteTheme.MonoFont,
                         FontSize = 9.5,
-                        Foreground = theme.IsDark
-                            ? new SolidColorBrush(Color.FromArgb(205, 255, 255, 255))
-                            : theme.TextSecondary,
+                        Foreground = PaletteTheme.Dark.TextSecondary,
                         HorizontalAlignment = HorizontalAlignment.Center,
                     });
                 }
@@ -598,13 +575,14 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
                 {
                     Width = pxW,
                     Height = pxH,
-                    CornerRadius = new CornerRadius(6),
-                    Background = fillBrush,
-                    BorderBrush = borderBrush,
-                    BorderThickness = new Thickness(1.25),
+                    CornerRadius = new CornerRadius(PaletteTheme.Radius.Thumbnail),
+                    Background = isFirstInGroup ? theme.LayoutPreviewWindowSelected : theme.LayoutPreviewWindow,
+                    BorderBrush = theme.LayoutPreviewFrameStroke,
+                    BorderThickness = new Thickness(1),
                     ClipToBounds = true,
                     Child = labelStack,
                 };
+                isFirstInGroup = false;
 
                 var tooltipText = string.IsNullOrWhiteSpace(slot.TitleContains)
                     ? $"{appLabel} ({Math.Round(slot.X * 100):0}%, {Math.Round(slot.Y * 100):0}% · {Math.Round(slot.Width * 100):0}%×{Math.Round(slot.Height * 100):0}%)"
@@ -712,14 +690,7 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
             });
         }
 
-        section.Children.Add(new Border
-        {
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Child = listCard,
-        });
+        section.Children.Add(PreviewUi.CreateGlassCard(listCard));
 
         return section;
     }
@@ -737,13 +708,12 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
         private readonly TextBlock _heading;
         private readonly TextBlock _subtitle;
         private readonly TextBlock _label;
-        private readonly Border _inputFrame;
         private readonly TextBox _nameBox;
-        private readonly TextBlock _errorText;
-        private readonly Border _errorBanner;
+        private readonly ContentControl _errorHost;
         private readonly Button _cancelButton;
         private readonly Button _saveButton;
-        private readonly TextBlock _cancelLabel;
+        private string? _errorMessage;
+        private PaletteTheme _theme;
         private bool _focused;
 
         public string Placeholder => string.Empty;
@@ -765,6 +735,7 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
             _host = host;
             _existing = existing;
             _onSaved = onSaved;
+            _theme = host.CurrentTheme;
 
             var form = new StackPanel { Spacing = 14 };
 
@@ -787,8 +758,8 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
             };
             form.Children.Add(new StackPanel { Spacing = 4, Children = { _heading, _subtitle } });
 
-            _errorBanner = WindowManagementUi.CreateErrorBanner(out _errorText);
-            form.Children.Add(_errorBanner);
+            _errorHost = new ContentControl { IsVisible = false };
+            form.Children.Add(_errorHost);
 
             _label = new TextBlock
             {
@@ -796,27 +767,14 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
                 FontSize = 12,
                 FontWeight = FontWeight.SemiBold,
             };
-            _nameBox = new TextBox
-            {
-                Text = initialName,
-                FontSize = 14,
-                Background = Brushes.Transparent,
-                BorderThickness = new Thickness(0),
-                Padding = new Thickness(0),
-                MinHeight = 22,
-                VerticalContentAlignment = VerticalAlignment.Center,
-                Classes = { "palette-search" },
-            };
-            _nameBox.TextChanged += (_, _) => _errorBanner.IsVisible = false;
+            _nameBox = PreviewUi.CreateFormTextBox(text: initialName, fontSize: 14);
+            _nameBox.TextChanged += (_, _) => ClearError();
 
-            _inputFrame = new Border
+            form.Children.Add(new StackPanel
             {
-                CornerRadius = new CornerRadius(10),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(12, 8),
-                Child = _nameBox,
-            };
-            form.Children.Add(new StackPanel { Spacing = 6, Children = { _label, _inputFrame } });
+                Spacing = 6,
+                Children = { _label, PreviewUi.CreateFormField(_nameBox, padding: new Thickness(12, 8)) },
+            });
 
             form.Children.Add(WindowManagementUi.CreateFormActionButtons(
                 existing is null ? L.T("Capture & Save", "捕获并保存") : L.Save,
@@ -824,7 +782,6 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
                 Cancel,
                 Save,
                 out _cancelButton,
-                out _cancelLabel,
                 out _saveButton));
 
             _root = new ScrollViewer
@@ -835,8 +792,9 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
                 VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
                 Content = form,
             };
+            EdgeDissolve.AttachToScrollViewer(_root, topBand: 32, bottomBand: 28);
 
-            ApplyTheme(_host.CurrentTheme);
+            ApplyTheme(_theme);
         }
 
         public void Update(string query)
@@ -871,8 +829,7 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
             var name = (_nameBox.Text ?? string.Empty).Trim();
             if (name.Length == 0)
             {
-                _errorText.Text = L.T("Please enter a layout name.", "请输入布局名称。");
-                _errorBanner.IsVisible = true;
+                ShowError(L.T("Please enter a layout name.", "请输入布局名称。"));
                 _nameBox.Focus();
                 return;
             }
@@ -897,8 +854,22 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
             }
             catch (Exception ex)
             {
-                _errorText.Text = ex.Message;
-                _errorBanner.IsVisible = true;
+                ShowError(ex.Message);
+            }
+        }
+
+        private void ShowError(string message)
+        {
+            _errorMessage = message;
+            WindowManagementUi.SetErrorBanner(_errorHost, message, _theme);
+        }
+
+        private void ClearError()
+        {
+            if (_errorMessage is not null)
+            {
+                _errorMessage = null;
+                WindowManagementUi.SetErrorBanner(_errorHost, null, _theme);
             }
         }
 
@@ -906,15 +877,14 @@ public sealed class WindowLayoutsScreen : IPaletteScreen
 
         private void ApplyTheme(PaletteTheme theme)
         {
+            _theme = theme;
             _heading.Foreground = theme.TextPrimary;
             _subtitle.Foreground = theme.TextSecondary;
             _label.Foreground = theme.TextSecondary;
-            _nameBox.Foreground = theme.TextPrimary;
-            _nameBox.CaretBrush = theme.TextPrimary;
-            _inputFrame.Background = theme.ControlSurface;
-            _inputFrame.BorderBrush = theme.CardStroke;
-            WindowManagementUi.ApplyErrorBannerTheme(_errorBanner, _errorText, theme);
-            WindowManagementUi.ApplyFormActionButtonsTheme(_cancelButton, _cancelLabel, _saveButton, IconTint.Blue, theme);
+            if (_errorMessage is not null)
+            {
+                WindowManagementUi.SetErrorBanner(_errorHost, _errorMessage, theme);
+            }
         }
     }
 }

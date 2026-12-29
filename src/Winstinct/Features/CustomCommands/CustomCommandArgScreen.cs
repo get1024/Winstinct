@@ -22,8 +22,6 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
     private sealed record ArgField(
         CustomCommandArgument Spec,
         TextBox Input,
-        TextBlock Prompt,
-        Border Frame,
         TextBlock Label,
         TextBlock Badge);
 
@@ -35,18 +33,15 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
     private readonly ScrollViewer _root;
     private readonly TextBlock _titleText;
     private readonly TextBlock _subtitleText;
-    private readonly Border _confirmBanner;
-    private readonly TextBlock _confirmGlyph;
-    private readonly TextBlock _confirmText;
-    private readonly Border _errorBanner;
-    private readonly TextBlock _errorText;
+    private readonly ContentControl _confirmHost;
+    private readonly ContentControl _errorHost;
     private readonly TextBlock _previewHeading;
-    private readonly Border _previewCard;
     private readonly SelectableTextBlock _previewText;
     private readonly Button _cancelButton;
     private readonly Button _runButton;
-    private readonly TextBlock _cancelLabel;
 
+    private string? _errorMessage;
+    private PaletteTheme _theme;
     private bool _initialized;
 
     public string Placeholder => "";
@@ -65,6 +60,7 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
         _core = core;
         _host = host;
         _entry = entry;
+        _theme = host.CurrentTheme;
 
         var stack = new StackPanel { Spacing = 14 };
 
@@ -99,44 +95,12 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
         stack.Children.Add(headerGrid);
 
         // Confirmation warning banner when RequiresConfirmation is enabled
-        var confirmRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        _confirmGlyph = new TextBlock
-        {
-            Text = "\uE7BA",
-            FontFamily = PaletteTheme.GlyphFont,
-            FontSize = 14,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        confirmRow.Children.Add(_confirmGlyph);
-        _confirmText = new TextBlock
-        {
-            Text = L.T("This command requires explicit confirmation before execution.", "此命令需要确认后才会执行。"),
-            FontSize = 12.5,
-            TextWrapping = TextWrapping.Wrap,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        confirmRow.Children.Add(_confirmText);
-        _confirmBanner = new Border
-        {
-            CornerRadius = new CornerRadius(10),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(11, 8),
-            IsVisible = entry.RequiresConfirmation,
-            Child = confirmRow,
-        };
-        stack.Children.Add(_confirmBanner);
+        _confirmHost = new ContentControl { IsVisible = entry.RequiresConfirmation };
+        stack.Children.Add(_confirmHost);
 
         // Validation error banner
-        _errorText = new TextBlock { FontSize = 12.5, TextWrapping = TextWrapping.Wrap };
-        _errorBanner = new Border
-        {
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(10, 7),
-            IsVisible = false,
-            Child = _errorText,
-        };
-        stack.Children.Add(_errorBanner);
+        _errorHost = new ContentControl { IsVisible = false };
+        stack.Children.Add(_errorHost);
 
         // Argument fields (1..3)
         for (var i = 0; i < entry.Arguments.Count && i < CustomCommandEntry.MaxArguments; i++)
@@ -174,48 +138,19 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
             var initial = initialArgs is not null && i < initialArgs.Count && !string.IsNullOrEmpty(initialArgs[i])
                 ? initialArgs[i]!
                 : "";
-            var prompt = new TextBlock
-            {
-                Text = spec.Placeholder ?? spec.DefaultValue ?? L.T($"Enter {spec.Name}…", $"输入 {spec.Name}…"),
-                FontSize = 14,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                IsVisible = initial.Length == 0,
-            };
-
-            var input = new TextBox
-            {
-                FontSize = 14,
-                Text = initial,
-                Background = Brushes.Transparent,
-                BorderThickness = new Thickness(0),
-                Padding = new Thickness(0),
-                MinHeight = 22,
-                VerticalContentAlignment = VerticalAlignment.Center,
-                Classes = { "palette-search" },
-            };
+            var input = PreviewUi.CreateFormTextBox(
+                watermark: spec.Placeholder ?? spec.DefaultValue ?? L.T($"Enter {spec.Name}…", $"输入 {spec.Name}…"),
+                text: initial,
+                fontSize: 14);
             input.TextChanged += (_, _) =>
             {
-                prompt.IsVisible = string.IsNullOrEmpty(input.Text);
-                _errorBanner.IsVisible = false;
+                ClearError();
                 UpdatePreview();
             };
 
-            var inputGrid = new Grid();
-            inputGrid.Children.Add(prompt);
-            inputGrid.Children.Add(input);
+            fieldPanel.Children.Add(PreviewUi.CreateFormField(input, padding: new Thickness(12, 8)));
 
-            var frame = new Border
-            {
-                CornerRadius = new CornerRadius(10),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(12, 8),
-                Child = inputGrid,
-            };
-            fieldPanel.Children.Add(frame);
-
-            _fields.Add(new ArgField(spec, input, prompt, frame, label, badge));
+            _fields.Add(new ArgField(spec, input, label, badge));
             stack.Children.Add(fieldPanel);
         }
 
@@ -235,15 +170,12 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
             LineHeight = 18,
             TextWrapping = TextWrapping.Wrap,
         };
-        _previewCard = new Border
-        {
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 10),
-            Child = _previewText,
-        };
+        var previewCard = PreviewUi.CreateGlassCard(
+            _previewText,
+            padding: new Thickness(12, 10),
+            cornerRadius: PaletteTheme.Radius.CodeBlock);
         previewSection.Children.Add(_previewHeading);
-        previewSection.Children.Add(_previewCard);
+        previewSection.Children.Add(previewCard);
         stack.Children.Add(previewSection);
 
         // Footer action buttons
@@ -255,18 +187,10 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
             Margin = new Thickness(0, 4, 0, 0),
         };
 
-        _cancelLabel = new TextBlock { Text = L.Cancel, FontSize = 13, FontWeight = FontWeight.SemiBold };
-        _cancelButton = MakeFooterButton(_cancelLabel, 14, Cancel);
-
-        _runButton = MakeFooterButton(
-            new TextBlock
-            {
-                Text = entry.RequiresConfirmation ? L.T("Confirm & Run", "确认并运行") : L.RunCommand,
-                FontSize = 13,
-                FontWeight = FontWeight.SemiBold,
-                Foreground = Brushes.White,
-            },
-            16,
+        _cancelButton = PreviewUi.CreateModalButton(L.Cancel, ModalButtonRole.Cancel, Cancel);
+        _runButton = PreviewUi.CreateModalButton(
+            entry.RequiresConfirmation ? L.T("Confirm & Run", "确认并运行") : L.RunCommand,
+            ModalButtonRole.Primary,
             Submit);
 
         buttonRow.Children.Add(_cancelButton);
@@ -281,9 +205,10 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             Content = stack,
         };
+        EdgeDissolve.AttachToScrollViewer(_root, topBand: 32, bottomBand: 28);
 
         UpdatePreview();
-        ApplyTheme(_host.CurrentTheme);
+        ApplyTheme(_theme);
     }
 
     public void Update(string query)
@@ -351,10 +276,9 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
             var value = (field.Input.Text ?? "").Trim();
             if (field.Spec.IsRequired && value.Length == 0)
             {
-                _errorText.Text = L.T(
+                ShowError(L.T(
                     $"Please enter a value for \"{field.Spec.Name}\".",
-                    $"请填写“{field.Spec.Name}”。");
-                _errorBanner.IsVisible = true;
+                    $"请填写“{field.Spec.Name}”。"));
                 field.Input.Focus();
                 return;
             }
@@ -363,6 +287,23 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
 
         _host.PopScreen();
         CustomCommandsFeature.ExecuteCommand(_core, _host, _entry, values, skipPrompt: true);
+    }
+
+    private void ShowError(string message)
+    {
+        _errorMessage = message;
+        _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", message, NoticeBannerTone.Danger, _theme);
+        _errorHost.IsVisible = true;
+    }
+
+    private void ClearError()
+    {
+        if (_errorHost.IsVisible)
+        {
+            _errorHost.IsVisible = false;
+            _errorHost.Content = null;
+            _errorMessage = null;
+        }
     }
 
     private void Cancel()
@@ -404,56 +345,33 @@ public sealed class CustomCommandArgScreen : IPaletteScreen
         _fields[next].Input.CaretIndex = _fields[next].Input.Text?.Length ?? 0;
     }
 
-    private static Button MakeFooterButton(Control content, double horizontalPadding, Action onClick)
-    {
-        var button = new Button
-        {
-            Height = 32,
-            Padding = new Thickness(horizontalPadding, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = content,
-        };
-        button.Click += (_, _) => onClick();
-        return button;
-    }
-
     private void ApplyTheme(PaletteTheme theme)
     {
+        _theme = theme;
         _titleText.Foreground = theme.TextPrimary;
         _subtitleText.Foreground = theme.TextSecondary;
-        var warningAmber = theme.WarningAmber is ISolidColorBrush wb ? wb.Color : Colors.Orange;
-        _confirmGlyph.Foreground = theme.WarningAmber;
-        _confirmText.Foreground = theme.TextPrimary;
-        _confirmBanner.Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)36 : (byte)26, warningAmber.R, warningAmber.G, warningAmber.B));
-        _confirmBanner.BorderBrush = new SolidColorBrush(Color.FromArgb(120, warningAmber.R, warningAmber.G, warningAmber.B));
 
-        _errorText.Foreground = theme.Destructive;
-        _errorBanner.Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)36 : (byte)24, 255, 69, 58));
-        _errorBanner.BorderBrush = new SolidColorBrush(Color.FromArgb(110, 255, 69, 58));
+        if (_entry.RequiresConfirmation)
+        {
+            _confirmHost.Content = PreviewUi.CreateNoticeBanner(
+                "\uE7BA",
+                L.T("This command requires explicit confirmation before execution.", "此命令需要确认后才会执行。"),
+                NoticeBannerTone.Warning,
+                theme);
+        }
+
+        if (_errorHost.IsVisible && !string.IsNullOrEmpty(_errorMessage))
+        {
+            _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", _errorMessage, NoticeBannerTone.Danger, theme);
+        }
 
         _previewHeading.Foreground = theme.TextSecondary;
-        _previewCard.Background = theme.CardFill;
-        _previewCard.BorderBrush = theme.CardStroke;
-        _previewText.Foreground = theme.TextPrimary;
-
-        _cancelLabel.Foreground = theme.TextPrimary;
-        _cancelButton.Background = theme.ControlSurface;
-        _cancelButton.BorderBrush = theme.CardStroke;
-
-        _runButton.Background = PaletteTheme.TileBrush(_entry.RequiresConfirmation ? IconTint.Orange : IconTint.Blue);
-        _runButton.BorderBrush = theme.SelectionStroke;
+        _previewText.Foreground = theme.InlineCodeInk;
 
         foreach (var field in _fields)
         {
             field.Label.Foreground = theme.TextPrimary;
             field.Badge.Foreground = theme.TextTertiary;
-            field.Prompt.Foreground = theme.TextTertiary;
-            field.Frame.Background = theme.ControlSurface;
-            field.Frame.BorderBrush = theme.CardStroke;
-            field.Input.Foreground = theme.TextPrimary;
-            field.Input.CaretBrush = theme.TextPrimary;
         }
     }
 }

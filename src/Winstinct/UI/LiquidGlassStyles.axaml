@@ -1,0 +1,1021 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:lg="using:Winstinct.UI.LiquidGlass">
+
+    <!--
+        Winstinct Liquid Glass Design System (Tinycast pixel-parity token & style catalog).
+        Single reusable StyleInclude loaded once in App.axaml after FluentTheme so every palette
+        screen, popover, dialog, HUD, and sub-window inherits unified neutral alpha-ramped chrome.
+    -->
+    <Styles.Resources>
+        <ResourceDictionary>
+            <SolidColorBrush x:Key="TitleBarBackgroundBrush" Color="Transparent" />
+
+            <ResourceDictionary.ThemeDictionaries>
+                <!-- DARK: frozen baseline matching Tinycast Theme.Colors dark branch verbatim. -->
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="TitleBarBackgroundBrush" Color="Transparent" />
+
+                    <!-- Surface & scrim tokens -->
+                    <SolidColorBrush x:Key="PanelScrim" Color="#66000000" />
+                    <SolidColorBrush x:Key="SubWindowScrimBrush" Color="#940C0C0E" />
+                    <SolidColorBrush x:Key="GlassSidebarBrush" Color="#29000000" />
+                    <SolidColorBrush x:Key="DialogDimmingBrush" Color="#57000000" />
+                    <SolidColorBrush x:Key="TerminalSurfaceBrush" Color="#FF121212" />
+
+                    <!-- Core alpha ramp (white ink over dark surface) -->
+                    <SolidColorBrush x:Key="SelectionBrush" Color="#1AFFFFFF" />
+                    <SolidColorBrush x:Key="RowHoverBrush" Color="#0DFFFFFF" />
+                    <SolidColorBrush x:Key="MenuHoverBrush" Color="#1AFFFFFF" />
+                    <SolidColorBrush x:Key="SeparatorBrush" Color="#1AFFFFFF" />
+                    <SolidColorBrush x:Key="ControlSurfaceBrush" Color="#1AFFFFFF" />
+                    <SolidColorBrush x:Key="ControlHoverBrush" Color="#29FFFFFF" />
+                    <SolidColorBrush x:Key="ControlPressedBrush" Color="#3DFFFFFF" />
+                    <SolidColorBrush x:Key="BorderBrush" Color="#33FFFFFF" />
+
+                    <!-- Typography & icon ink ramp -->
+                    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#FFFFFFFF" />
+                    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#99FFFFFF" />
+                    <SolidColorBrush x:Key="TextTertiaryBrush" Color="#66FFFFFF" />
+                    <SolidColorBrush x:Key="MenuSymbolBrush" Color="#B3FFFFFF" />
+                    <SolidColorBrush x:Key="NoteTextBrush" Color="#E6FFFFFF" />
+                    <SolidColorBrush x:Key="IconPlaceholderBrush" Color="#0FFFFFFF" />
+
+                    <!-- Cards & form chrome -->
+                    <SolidColorBrush x:Key="CardFillBrush" Color="#0DFFFFFF" />
+                    <SolidColorBrush x:Key="CardStrokeBrush" Color="#1AFFFFFF" />
+
+                    <!-- Emoji grid tokens -->
+                    <SolidColorBrush x:Key="EmojiCellBrush" Color="#0BFFFFFF" />
+                    <SolidColorBrush x:Key="EmojiHoverBorderBrush" Color="#6BFFFFFF" />
+                    <SolidColorBrush x:Key="EmojiSelectionBorderBrush" Color="#EBFFFFFF" />
+                    <SolidColorBrush x:Key="EmojiInnerBorderBrush" Color="#B8000000" />
+
+                    <!-- Semantic & modal action tokens -->
+                    <SolidColorBrush x:Key="AccentBrush" Color="#FF4DA3FF" />
+                    <SolidColorBrush x:Key="AccentFillBrush" Color="#334DA3FF" />
+                    <SolidColorBrush x:Key="AccentHoverBrush" Color="#474DA3FF" />
+                    <SolidColorBrush x:Key="AccentPressedBrush" Color="#5C4DA3FF" />
+                    <SolidColorBrush x:Key="AccentStrokeBrush" Color="#4D4DA3FF" />
+
+                    <SolidColorBrush x:Key="DestructiveBrush" Color="#FFFF453A" />
+                    <SolidColorBrush x:Key="DestructiveFillBrush" Color="#33FF453A" />
+                    <SolidColorBrush x:Key="DestructiveHoverBrush" Color="#47FF453A" />
+                    <SolidColorBrush x:Key="DestructivePressedBrush" Color="#5CFF453A" />
+                    <SolidColorBrush x:Key="DestructiveStrokeBrush" Color="#59FF453A" />
+
+                    <SolidColorBrush x:Key="SuccessBrush" Color="#FF30D158" />
+                    <SolidColorBrush x:Key="WarningBrush" Color="#FFFF9F0A" />
+                    <SolidColorBrush x:Key="BrandBrush" Color="#FF863BFF" />
+
+                    <!-- Composer Send disc -->
+                    <SolidColorBrush x:Key="ComposerSendBrush" Color="#EBFFFFFF" />
+                    <SolidColorBrush x:Key="ComposerSendInkBrush" Color="#D9000000" />
+
+                    <!-- Thin overlay scrollbar ramp (0.30 -> 0.42 -> 0.50, rail 0.10) -->
+                    <SolidColorBrush x:Key="ScrollThumbBrush" Color="#4DFFFFFF" />
+                    <SolidColorBrush x:Key="ScrollThumbHoverBrush" Color="#6BFFFFFF" />
+                    <SolidColorBrush x:Key="ScrollThumbDragBrush" Color="#80FFFFFF" />
+                    <SolidColorBrush x:Key="ScrollRailBrush" Color="#1AFFFFFF" />
+
+                    <!-- Frosted smoked neutral popup / tooltip surfaces (blocks FluentTheme gray) -->
+                    <SolidColorBrush x:Key="GlassPopupBackgroundBrush" Color="#DE141518" />
+                    <SolidColorBrush x:Key="GlassPopupBorderBrush" Color="#2EFFFFFF" />
+                    <SolidColorBrush x:Key="GlassTooltipBackgroundBrush" Color="#E6141518" />
+
+                    <!-- FluentTheme global overrides: eliminates opaque gray hover/focus across bare controls -->
+                    <SolidColorBrush x:Key="ButtonBackground" Color="#1AFFFFFF" />
+                    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#29FFFFFF" />
+                    <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#3DFFFFFF" />
+                    <SolidColorBrush x:Key="ButtonBorderBrush" Color="#1AFFFFFF" />
+                    <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="#33FFFFFF" />
+                    <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="#33FFFFFF" />
+                    <SolidColorBrush x:Key="ButtonForeground" Color="#FFFFFFFF" />
+                    <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#FFFFFFFF" />
+                    <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#FFFFFFFF" />
+
+                    <SolidColorBrush x:Key="TextControlBackground" Color="#0DFFFFFF" />
+                    <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#14FFFFFF" />
+                    <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#14FFFFFF" />
+                    <SolidColorBrush x:Key="TextControlBorderBrush" Color="#1AFFFFFF" />
+                    <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#2EFFFFFF" />
+                    <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#33FFFFFF" />
+                    <SolidColorBrush x:Key="TextControlForeground" Color="#FFFFFFFF" />
+                    <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#66FFFFFF" />
+
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillUnchecked" Color="#0DFFFFFF" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillUncheckedPointerOver" Color="#1AFFFFFF" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillUncheckedPressed" Color="#29FFFFFF" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeUnchecked" Color="#33FFFFFF" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeUncheckedPointerOver" Color="#66FFFFFF" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="#FF4DA3FF" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" Color="#FF64B1FF" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeChecked" Color="#FF4DA3FF" />
+
+                    <SolidColorBrush x:Key="ToggleSwitchFillOff" Color="#1AFFFFFF" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOffPointerOver" Color="#29FFFFFF" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOffPressed" Color="#3DFFFFFF" />
+                    <SolidColorBrush x:Key="ToggleSwitchStrokeOff" Color="#33FFFFFF" />
+                    <SolidColorBrush x:Key="ToggleSwitchKnobFillOff" Color="#CCFFFFFF" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#FF4DA3FF" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#FF64B1FF" />
+                    <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#FFFFFFFF" />
+
+                    <SolidColorBrush x:Key="ComboBoxBackground" Color="#0DFFFFFF" />
+                    <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="#1AFFFFFF" />
+                    <SolidColorBrush x:Key="ComboBoxBackgroundPressed" Color="#29FFFFFF" />
+                    <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="#1AFFFFFF" />
+                    <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver" Color="#33FFFFFF" />
+                    <SolidColorBrush x:Key="ComboBoxBorderBrushPressed" Color="#33FFFFFF" />
+                    <SolidColorBrush x:Key="ComboBoxForeground" Color="#FFFFFFFF" />
+                    <SolidColorBrush x:Key="ComboBoxDropDownGlyphForeground" Color="#99FFFFFF" />
+                    <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#DE141518" />
+                    <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#2EFFFFFF" />
+                    <SolidColorBrush x:Key="ComboBoxItemBackgroundPointerOver" Color="#1AFFFFFF" />
+                    <SolidColorBrush x:Key="ComboBoxItemBackgroundSelected" Color="#1AFFFFFF" />
+                    <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPointerOver" Color="#29FFFFFF" />
+                    <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPressed" Color="#3DFFFFFF" />
+
+                    <SolidColorBrush x:Key="FlyoutPresenterBackground" Color="#DE141518" />
+                    <SolidColorBrush x:Key="FlyoutBorderThemeBrush" Color="#2EFFFFFF" />
+                    <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#DE141518" />
+                    <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#2EFFFFFF" />
+                    <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="#1AFFFFFF" />
+                    <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPressed" Color="#29FFFFFF" />
+                    <SolidColorBrush x:Key="ToolTipBackground" Color="#E6141518" />
+                    <SolidColorBrush x:Key="ToolTipBorderBrush" Color="#2EFFFFFF" />
+                    <SolidColorBrush x:Key="ToolTipForeground" Color="#FFFFFFFF" />
+                </ResourceDictionary>
+
+                <!-- LIGHT: inverted ink alpha ramp matching Tinycast Theme.Colors light branch verbatim. -->
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="TitleBarBackgroundBrush" Color="Transparent" />
+
+                    <!-- Surface & scrim tokens -->
+                    <SolidColorBrush x:Key="PanelScrim" Color="#8CFFFFFF" />
+                    <SolidColorBrush x:Key="SubWindowScrimBrush" Color="#BFFCFCFE" />
+                    <SolidColorBrush x:Key="GlassSidebarBrush" Color="#0D000000" />
+                    <SolidColorBrush x:Key="DialogDimmingBrush" Color="#57000000" />
+                    <SolidColorBrush x:Key="TerminalSurfaceBrush" Color="#FFFCFCFC" />
+
+                    <!-- Core alpha ramp (black ink over light surface) -->
+                    <SolidColorBrush x:Key="SelectionBrush" Color="#17000000" />
+                    <SolidColorBrush x:Key="RowHoverBrush" Color="#0B000000" />
+                    <SolidColorBrush x:Key="MenuHoverBrush" Color="#17000000" />
+                    <SolidColorBrush x:Key="SeparatorBrush" Color="#1F000000" />
+                    <SolidColorBrush x:Key="ControlSurfaceBrush" Color="#14000000" />
+                    <SolidColorBrush x:Key="ControlHoverBrush" Color="#24000000" />
+                    <SolidColorBrush x:Key="ControlPressedBrush" Color="#33000000" />
+                    <SolidColorBrush x:Key="BorderBrush" Color="#2E000000" />
+
+                    <!-- Typography & icon ink ramp -->
+                    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#FF000000" />
+                    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#99000000" />
+                    <SolidColorBrush x:Key="TextTertiaryBrush" Color="#6B000000" />
+                    <SolidColorBrush x:Key="MenuSymbolBrush" Color="#B3000000" />
+                    <SolidColorBrush x:Key="NoteTextBrush" Color="#D9000000" />
+                    <SolidColorBrush x:Key="IconPlaceholderBrush" Color="#0F000000" />
+
+                    <!-- Cards & form chrome -->
+                    <SolidColorBrush x:Key="CardFillBrush" Color="#0A000000" />
+                    <SolidColorBrush x:Key="CardStrokeBrush" Color="#1A000000" />
+
+                    <!-- Emoji grid tokens -->
+                    <SolidColorBrush x:Key="EmojiCellBrush" Color="#0A000000" />
+                    <SolidColorBrush x:Key="EmojiHoverBorderBrush" Color="#57000000" />
+                    <SolidColorBrush x:Key="EmojiSelectionBorderBrush" Color="#B8000000" />
+                    <SolidColorBrush x:Key="EmojiInnerBorderBrush" Color="#B8FFFFFF" />
+
+                    <!-- Semantic & modal action tokens (readable crimson Destructive on light glass) -->
+                    <SolidColorBrush x:Key="AccentBrush" Color="#FF007AFF" />
+                    <SolidColorBrush x:Key="AccentFillBrush" Color="#33007AFF" />
+                    <SolidColorBrush x:Key="AccentHoverBrush" Color="#47007AFF" />
+                    <SolidColorBrush x:Key="AccentPressedBrush" Color="#5C007AFF" />
+                    <SolidColorBrush x:Key="AccentStrokeBrush" Color="#4D007AFF" />
+
+                    <SolidColorBrush x:Key="DestructiveBrush" Color="#FFD70015" />
+                    <SolidColorBrush x:Key="DestructiveFillBrush" Color="#29D70015" />
+                    <SolidColorBrush x:Key="DestructiveHoverBrush" Color="#3DD70015" />
+                    <SolidColorBrush x:Key="DestructivePressedBrush" Color="#52D70015" />
+                    <SolidColorBrush x:Key="DestructiveStrokeBrush" Color="#52D70015" />
+
+                    <SolidColorBrush x:Key="SuccessBrush" Color="#FF28CD41" />
+                    <SolidColorBrush x:Key="WarningBrush" Color="#FFFF9500" />
+                    <SolidColorBrush x:Key="BrandBrush" Color="#FF863BFF" />
+
+                    <!-- Composer Send disc -->
+                    <SolidColorBrush x:Key="ComposerSendBrush" Color="#EB000000" />
+                    <SolidColorBrush x:Key="ComposerSendInkBrush" Color="#FFFFFFFF" />
+
+                    <!-- Thin overlay scrollbar ramp (0.30 -> 0.42 -> 0.50, rail 0.10) -->
+                    <SolidColorBrush x:Key="ScrollThumbBrush" Color="#4D000000" />
+                    <SolidColorBrush x:Key="ScrollThumbHoverBrush" Color="#6B000000" />
+                    <SolidColorBrush x:Key="ScrollThumbDragBrush" Color="#80000000" />
+                    <SolidColorBrush x:Key="ScrollRailBrush" Color="#1A000000" />
+
+                    <!-- Frosted neutral popup / tooltip surfaces (blocks FluentTheme gray) -->
+                    <SolidColorBrush x:Key="GlassPopupBackgroundBrush" Color="#F0FFFFFF" />
+                    <SolidColorBrush x:Key="GlassPopupBorderBrush" Color="#24000000" />
+                    <SolidColorBrush x:Key="GlassTooltipBackgroundBrush" Color="#F5FFFFFF" />
+
+                    <!-- FluentTheme global overrides: eliminates opaque gray hover/focus across bare controls -->
+                    <SolidColorBrush x:Key="ButtonBackground" Color="#14000000" />
+                    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#24000000" />
+                    <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#33000000" />
+                    <SolidColorBrush x:Key="ButtonBorderBrush" Color="#1A000000" />
+                    <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="#2E000000" />
+                    <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="#2E000000" />
+                    <SolidColorBrush x:Key="ButtonForeground" Color="#FF000000" />
+                    <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#FF000000" />
+                    <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#FF000000" />
+
+                    <SolidColorBrush x:Key="TextControlBackground" Color="#0A000000" />
+                    <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#12000000" />
+                    <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#12000000" />
+                    <SolidColorBrush x:Key="TextControlBorderBrush" Color="#1A000000" />
+                    <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#26000000" />
+                    <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#2E000000" />
+                    <SolidColorBrush x:Key="TextControlForeground" Color="#FF000000" />
+                    <SolidColorBrush x:Key="TextControlPlaceholderForeground" Color="#6B000000" />
+
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillUnchecked" Color="#0A000000" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillUncheckedPointerOver" Color="#14000000" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillUncheckedPressed" Color="#24000000" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeUnchecked" Color="#2E000000" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeUncheckedPointerOver" Color="#59000000" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="#FF007AFF" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" Color="#FF0066D6" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeChecked" Color="#FF007AFF" />
+
+                    <SolidColorBrush x:Key="ToggleSwitchFillOff" Color="#14000000" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOffPointerOver" Color="#24000000" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOffPressed" Color="#33000000" />
+                    <SolidColorBrush x:Key="ToggleSwitchStrokeOff" Color="#2E000000" />
+                    <SolidColorBrush x:Key="ToggleSwitchKnobFillOff" Color="#99000000" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#FF007AFF" />
+                    <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#FF0066D6" />
+                    <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#FFFFFFFF" />
+
+                    <SolidColorBrush x:Key="ComboBoxBackground" Color="#0A000000" />
+                    <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="#14000000" />
+                    <SolidColorBrush x:Key="ComboBoxBackgroundPressed" Color="#24000000" />
+                    <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="#1A000000" />
+                    <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver" Color="#2E000000" />
+                    <SolidColorBrush x:Key="ComboBoxBorderBrushPressed" Color="#2E000000" />
+                    <SolidColorBrush x:Key="ComboBoxForeground" Color="#FF000000" />
+                    <SolidColorBrush x:Key="ComboBoxDropDownGlyphForeground" Color="#99000000" />
+                    <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#F0FFFFFF" />
+                    <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#24000000" />
+                    <SolidColorBrush x:Key="ComboBoxItemBackgroundPointerOver" Color="#17000000" />
+                    <SolidColorBrush x:Key="ComboBoxItemBackgroundSelected" Color="#17000000" />
+                    <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPointerOver" Color="#24000000" />
+                    <SolidColorBrush x:Key="ComboBoxItemBackgroundSelectedPressed" Color="#33000000" />
+
+                    <SolidColorBrush x:Key="FlyoutPresenterBackground" Color="#F0FFFFFF" />
+                    <SolidColorBrush x:Key="FlyoutBorderThemeBrush" Color="#24000000" />
+                    <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#F0FFFFFF" />
+                    <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#24000000" />
+                    <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="#17000000" />
+                    <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPressed" Color="#24000000" />
+                    <SolidColorBrush x:Key="ToolTipBackground" Color="#F5FFFFFF" />
+                    <SolidColorBrush x:Key="ToolTipBorderBrush" Color="#24000000" />
+                    <SolidColorBrush x:Key="ToolTipForeground" Color="#FF000000" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </Styles.Resources>
+
+    <!-- ====================================================================== -->
+    <!-- 1. TextBox: palette-search, form-input, glass-input, glass-editor      -->
+    <!-- ====================================================================== -->
+    <Style Selector="TextBox.palette-search, TextBox.form-input">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="CaretBrush" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="SelectionBrush" Value="#4D4DA3FF" />
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Hidden" />
+        <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <ScrollViewer
+                    Name="PART_ScrollViewer"
+                    HorizontalScrollBarVisibility="{TemplateBinding (ScrollViewer.HorizontalScrollBarVisibility)}"
+                    VerticalScrollBarVisibility="{TemplateBinding (ScrollViewer.VerticalScrollBarVisibility)}"
+                    IsScrollChainingEnabled="False"
+                    AllowAutoHide="True">
+                    <Panel>
+                        <TextBlock
+                            Name="PART_Watermark"
+                            Text="{TemplateBinding PlaceholderText}"
+                            Foreground="{DynamicResource TextTertiaryBrush}"
+                            FontSize="{TemplateBinding FontSize}"
+                            FontFamily="{TemplateBinding FontFamily}"
+                            TextAlignment="{TemplateBinding TextAlignment}"
+                            TextWrapping="{TemplateBinding TextWrapping}"
+                            HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                            IsVisible="{TemplateBinding Text, Converter={x:Static StringConverters.IsNullOrEmpty}}"
+                            IsHitTestVisible="False" />
+                        <TextPresenter
+                            Name="PART_TextPresenter"
+                            Text="{TemplateBinding Text, Mode=TwoWay}"
+                            CaretBlinkInterval="{TemplateBinding CaretBlinkInterval}"
+                            CaretIndex="{TemplateBinding CaretIndex}"
+                            SelectionStart="{TemplateBinding SelectionStart}"
+                            SelectionEnd="{TemplateBinding SelectionEnd}"
+                            TextAlignment="{TemplateBinding TextAlignment}"
+                            TextWrapping="{TemplateBinding TextWrapping}"
+                            LineHeight="{TemplateBinding LineHeight}"
+                            LetterSpacing="{TemplateBinding LetterSpacing}"
+                            PasswordChar="{TemplateBinding PasswordChar}"
+                            RevealPassword="{TemplateBinding RevealPassword}"
+                            SelectionBrush="{TemplateBinding SelectionBrush}"
+                            SelectionForegroundBrush="{TemplateBinding SelectionForegroundBrush}"
+                            CaretBrush="{TemplateBinding CaretBrush}"
+                            HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                    </Panel>
+                </ScrollViewer>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
+    <Style Selector="TextBox.form-input">
+        <Setter Property="FontSize" Value="13.5" />
+    </Style>
+
+    <!-- Standalone single-line & multi-line glass inputs (eliminates Fluent gray & 2px bottom underline) -->
+    <Style Selector="TextBox.glass-input, TextBox.glass-editor">
+        <Setter Property="Background" Value="{DynamicResource CardFillBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="CaretBrush" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="SelectionBrush" Value="#4D4DA3FF" />
+        <Setter Property="FontSize" Value="13.5" />
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Hidden" />
+        <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border
+                    Name="PART_BorderElement"
+                    Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="{TemplateBinding CornerRadius}"
+                    Padding="{TemplateBinding Padding}">
+                    <ScrollViewer
+                        Name="PART_ScrollViewer"
+                        HorizontalScrollBarVisibility="{TemplateBinding (ScrollViewer.HorizontalScrollBarVisibility)}"
+                        VerticalScrollBarVisibility="{TemplateBinding (ScrollViewer.VerticalScrollBarVisibility)}"
+                        IsScrollChainingEnabled="False"
+                        AllowAutoHide="True">
+                        <Panel>
+                            <TextBlock
+                                Name="PART_Watermark"
+                                Text="{TemplateBinding PlaceholderText}"
+                                Foreground="{DynamicResource TextTertiaryBrush}"
+                                FontSize="{TemplateBinding FontSize}"
+                                FontFamily="{TemplateBinding FontFamily}"
+                                TextAlignment="{TemplateBinding TextAlignment}"
+                                TextWrapping="{TemplateBinding TextWrapping}"
+                                HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                IsVisible="{TemplateBinding Text, Converter={x:Static StringConverters.IsNullOrEmpty}}"
+                                IsHitTestVisible="False" />
+                            <TextPresenter
+                                Name="PART_TextPresenter"
+                                Text="{TemplateBinding Text, Mode=TwoWay}"
+                                CaretBlinkInterval="{TemplateBinding CaretBlinkInterval}"
+                                CaretIndex="{TemplateBinding CaretIndex}"
+                                SelectionStart="{TemplateBinding SelectionStart}"
+                                SelectionEnd="{TemplateBinding SelectionEnd}"
+                                TextAlignment="{TemplateBinding TextAlignment}"
+                                TextWrapping="{TemplateBinding TextWrapping}"
+                                LineHeight="{TemplateBinding LineHeight}"
+                                LetterSpacing="{TemplateBinding LetterSpacing}"
+                                PasswordChar="{TemplateBinding PasswordChar}"
+                                RevealPassword="{TemplateBinding RevealPassword}"
+                                SelectionBrush="{TemplateBinding SelectionBrush}"
+                                SelectionForegroundBrush="{TemplateBinding SelectionForegroundBrush}"
+                                CaretBrush="{TemplateBinding CaretBrush}"
+                                HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Panel>
+                    </ScrollViewer>
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
+    <Style Selector="TextBox.glass-input">
+        <Setter Property="MinHeight" Value="34" />
+        <Setter Property="Padding" Value="10,6" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+
+    <Style Selector="TextBox.glass-editor">
+        <Setter Property="AcceptsReturn" Value="True" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="Padding" Value="10,8" />
+        <Setter Property="VerticalContentAlignment" Value="Top" />
+    </Style>
+
+    <Style Selector="TextBox.glass-input:pointerover, TextBox.glass-editor:pointerover">
+        <Setter Property="Background" Value="{DynamicResource ControlSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+    </Style>
+
+    <Style Selector="TextBox.glass-input:focus, TextBox.glass-editor:focus">
+        <Setter Property="Background" Value="{DynamicResource CardFillBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+        <Setter Property="BorderThickness" Value="2" />
+    </Style>
+
+    <!-- ====================================================================== -->
+    <!-- 2. BarButton (Tinycast BarButton: bare at rest, RowHover on hover,     -->
+    <!--    Selection when .selected; Height=28, full capsule or .rounded r=8)  -->
+    <!-- ====================================================================== -->
+    <Style Selector="Button.bar-button">
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Height" Value="28" />
+        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="Padding" Value="8,0" />
+        <Setter Property="CornerRadius" Value="14" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Panel>
+                    <Border
+                        Name="PART_Bg"
+                        Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        CornerRadius="{TemplateBinding CornerRadius}" />
+                    <Border
+                        Name="PART_StateOverlay"
+                        CornerRadius="{TemplateBinding CornerRadius}"
+                        Background="Transparent"
+                        IsHitTestVisible="False">
+                        <Border.Transitions>
+                            <Transitions>
+                                <BrushTransition Property="Background" Duration="0:0:0.12" />
+                            </Transitions>
+                        </Border.Transitions>
+                    </Border>
+                    <ContentPresenter
+                        Padding="{TemplateBinding Padding}"
+                        HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                        VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                        Content="{TemplateBinding Content}"
+                        ContentTemplate="{TemplateBinding ContentTemplate}" />
+                </Panel>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
+    <Style Selector="Button.bar-button.rounded">
+        <Setter Property="CornerRadius" Value="8" />
+    </Style>
+
+    <Style Selector="Button.bar-button.compact">
+        <Setter Property="Padding" Value="6,0" />
+    </Style>
+
+    <Style Selector="Button.bar-button:pointerover /template/ Border#PART_StateOverlay">
+        <Setter Property="Background" Value="{DynamicResource RowHoverBrush}" />
+    </Style>
+
+    <Style Selector="Button.bar-button:pressed /template/ Border#PART_StateOverlay">
+        <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+    </Style>
+
+    <!-- Selection beats hover (Tinycast BarButton.fill precedence) -->
+    <Style Selector="Button.bar-button.selected /template/ Border#PART_StateOverlay">
+        <Setter Property="Background" Value="{DynamicResource SelectionBrush}" />
+    </Style>
+
+    <Style Selector="Button.bar-button.selected:pointerover /template/ Border#PART_StateOverlay">
+        <Setter Property="Background" Value="{DynamicResource SelectionBrush}" />
+    </Style>
+
+    <Style Selector="Button.bar-button:disabled">
+        <Setter Property="Opacity" Value="0.45" />
+    </Style>
+
+    <!-- Backward-compatible palette-bar + glass-pill / glass-accent (preserves custom Background/gradient across states) -->
+    <Style Selector="Button.palette-bar, Button.glass-pill, Button.glass-accent">
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Panel>
+                    <Border
+                        Name="PART_Bg"
+                        Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        CornerRadius="{TemplateBinding CornerRadius}" />
+                    <Border
+                        Name="PART_Hover"
+                        CornerRadius="{TemplateBinding CornerRadius}"
+                        Background="Transparent"
+                        IsHitTestVisible="False">
+                        <Border.Transitions>
+                            <Transitions>
+                                <BrushTransition Property="Background" Duration="0:0:0.12" />
+                            </Transitions>
+                        </Border.Transitions>
+                    </Border>
+                    <ContentPresenter
+                        Padding="{TemplateBinding Padding}"
+                        HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                        VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                        Content="{TemplateBinding Content}"
+                        ContentTemplate="{TemplateBinding ContentTemplate}" />
+                </Panel>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
+    <Style Selector="Button.palette-bar">
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+    </Style>
+
+    <Style Selector="Button.glass-pill">
+        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="Padding" Value="12,0" />
+        <Setter Property="CornerRadius" Value="14" />
+        <Setter Property="Background" Value="{DynamicResource ControlSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+
+    <Style Selector="Button.glass-accent">
+        <Setter Property="MinHeight" Value="30" />
+        <Setter Property="Padding" Value="14,0" />
+        <Setter Property="CornerRadius" Value="15" />
+        <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Foreground" Value="#FFFFFFFF" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+
+    <Style Selector="Button.palette-bar:pointerover /template/ Border#PART_Hover, Button.glass-pill:pointerover /template/ Border#PART_Hover">
+        <Setter Property="Background" Value="{DynamicResource RowHoverBrush}" />
+    </Style>
+
+    <Style Selector="Button.palette-bar:pressed /template/ Border#PART_Hover, Button.glass-pill:pressed /template/ Border#PART_Hover">
+        <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+    </Style>
+
+    <Style Selector="Button.glass-accent:pointerover /template/ Border#PART_Hover">
+        <Setter Property="Background" Value="#24FFFFFF" />
+    </Style>
+
+    <Style Selector="Button.glass-accent:pressed /template/ Border#PART_Hover">
+        <Setter Property="Background" Value="#2E000000" />
+    </Style>
+
+    <Style Selector="Button.palette-bar.selected /template/ Border#PART_Hover, Button.glass-pill.selected /template/ Border#PART_Hover">
+        <Setter Property="Background" Value="{DynamicResource SelectionBrush}" />
+    </Style>
+
+    <Style Selector="Button.palette-bar:disabled, Button.glass-pill:disabled, Button.glass-accent:disabled">
+        <Setter Property="Opacity" Value="0.45" />
+    </Style>
+
+    <!-- ====================================================================== -->
+    <!-- 3. Modal Action Buttons (Tinycast ModalActionButtonStyle: Height=34,   -->
+    <!--    full capsule, matte alpha fills, consistent padding & 1px border)   -->
+    <!-- ====================================================================== -->
+    <Style Selector="Button.modal-primary, Button.modal-secondary, Button.modal-cancel, Button.modal-destructive">
+        <Setter Property="Height" Value="34" />
+        <Setter Property="MinHeight" Value="34" />
+        <Setter Property="Padding" Value="14,0" />
+        <Setter Property="CornerRadius" Value="17" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border
+                    Name="PART_Root"
+                    Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="{TemplateBinding CornerRadius}"
+                    Padding="{TemplateBinding Padding}">
+                    <Border.Transitions>
+                        <Transitions>
+                            <BrushTransition Property="Background" Duration="0:0:0.12" />
+                        </Transitions>
+                    </Border.Transitions>
+                    <ContentPresenter
+                        HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                        VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                        Content="{TemplateBinding Content}"
+                        ContentTemplate="{TemplateBinding ContentTemplate}" />
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
+    <Style Selector="Button.modal-primary">
+        <Setter Property="Background" Value="{DynamicResource AccentFillBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentStrokeBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+    </Style>
+    <Style Selector="Button.modal-primary:pointerover">
+        <Setter Property="Background" Value="{DynamicResource AccentHoverBrush}" />
+    </Style>
+    <Style Selector="Button.modal-primary:pressed">
+        <Setter Property="Background" Value="{DynamicResource AccentPressedBrush}" />
+    </Style>
+
+    <Style Selector="Button.modal-secondary">
+        <Setter Property="Background" Value="{DynamicResource ControlSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+    <Style Selector="Button.modal-secondary:pointerover">
+        <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+    </Style>
+    <Style Selector="Button.modal-secondary:pressed">
+        <Setter Property="Background" Value="{DynamicResource ControlPressedBrush}" />
+    </Style>
+
+    <Style Selector="Button.modal-cancel">
+        <Setter Property="Background" Value="{DynamicResource ControlSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+    </Style>
+    <Style Selector="Button.modal-cancel:pointerover">
+        <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
+    </Style>
+    <Style Selector="Button.modal-cancel:pressed">
+        <Setter Property="Background" Value="{DynamicResource ControlPressedBrush}" />
+    </Style>
+
+    <Style Selector="Button.modal-destructive">
+        <Setter Property="Background" Value="{DynamicResource DestructiveFillBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource DestructiveStrokeBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource DestructiveBrush}" />
+    </Style>
+    <Style Selector="Button.modal-destructive:pointerover">
+        <Setter Property="Background" Value="{DynamicResource DestructiveHoverBrush}" />
+    </Style>
+    <Style Selector="Button.modal-destructive:pressed">
+        <Setter Property="Background" Value="{DynamicResource DestructivePressedBrush}" />
+    </Style>
+
+    <Style Selector="Button.modal-primary:disabled, Button.modal-secondary:disabled, Button.modal-cancel:disabled, Button.modal-destructive:disabled">
+        <Setter Property="Opacity" Value="0.45" />
+    </Style>
+
+    <!-- ====================================================================== -->
+    <!-- 4. Glass Containers: Cards, Form Fields, Sidebar, Composer             -->
+    <!-- ====================================================================== -->
+    <Style Selector=":is(Border).glass-card">
+        <Setter Property="Background" Value="{DynamicResource CardFillBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="10" />
+    </Style>
+
+    <Style Selector=":is(Border).form-field">
+        <Setter Property="Background" Value="{DynamicResource CardFillBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="Padding" Value="10,7" />
+    </Style>
+
+    <Style Selector=":is(Border).form-field.focused, :is(Border).form-field:focus-within">
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+        <Setter Property="BorderThickness" Value="2" />
+    </Style>
+
+    <Style Selector=":is(Border).glass-sidebar">
+        <Setter Property="Background" Value="{DynamicResource GlassSidebarBrush}" />
+        <Setter Property="BorderThickness" Value="0" />
+    </Style>
+
+    <Style Selector=":is(Border).glass-composer">
+        <Setter Property="Background" Value="{DynamicResource CardFillBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="20" />
+    </Style>
+
+    <Style Selector=":is(Border).glass-composer.focused, :is(Border).glass-composer:focus-within">
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentStrokeBrush}" />
+    </Style>
+
+    <!-- ====================================================================== -->
+    <!-- 5. Thin Overlay ScrollBar (Tinycast ThinScrollbar: 6px -> 10px thumb,  -->
+    <!--    0.30 -> 0.42 -> 0.50 alpha, faint 0.10 rail revealed on hover)      -->
+    <!-- ====================================================================== -->
+    <Style Selector="RepeatButton.scrollbar-track-btn">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Background="Transparent" />
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
+    <Style Selector="Thumb.thin-scroll-thumb">
+        <Setter Property="Background" Value="{DynamicResource ScrollThumbBrush}" />
+        <Setter Property="CornerRadius" Value="5" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border
+                    Name="PART_ThumbPill"
+                    Background="{TemplateBinding Background}"
+                    CornerRadius="{TemplateBinding CornerRadius}">
+                    <Border.Transitions>
+                        <Transitions>
+                            <BrushTransition Property="Background" Duration="0:0:0.15" />
+                        </Transitions>
+                    </Border.Transitions>
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
+    <Style Selector="ScrollBar">
+        <Setter Property="AllowAutoHide" Value="True" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Padding" Value="0" />
+    </Style>
+
+    <Style Selector="ScrollBar:vertical">
+        <Setter Property="Width" Value="16" />
+        <Setter Property="MinWidth" Value="16" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Grid Background="Transparent">
+                    <Border
+                        Name="PART_Rail"
+                        Width="10"
+                        CornerRadius="5"
+                        Margin="0,3,3,3"
+                        HorizontalAlignment="Right"
+                        Background="{DynamicResource ScrollRailBrush}"
+                        Opacity="0"
+                        IsHitTestVisible="False">
+                        <Border.Transitions>
+                            <Transitions>
+                                <DoubleTransition Property="Opacity" Duration="0:0:0.18" />
+                            </Transitions>
+                        </Border.Transitions>
+                    </Border>
+                    <Track
+                        Name="PART_Track"
+                        Margin="0,3,3,3"
+                        Orientation="Vertical"
+                        IsDirectionReversed="True"
+                        Minimum="{TemplateBinding Minimum}"
+                        Maximum="{TemplateBinding Maximum}"
+                        Value="{TemplateBinding Value, Mode=TwoWay}"
+                        ViewportSize="{TemplateBinding ViewportSize}">
+                        <Track.DecreaseButton>
+                            <RepeatButton Name="PART_PageUpButton" Classes="scrollbar-track-btn" />
+                        </Track.DecreaseButton>
+                        <Track.IncreaseButton>
+                            <RepeatButton Name="PART_PageDownButton" Classes="scrollbar-track-btn" />
+                        </Track.IncreaseButton>
+                        <Track.Thumb>
+                            <Thumb
+                                Name="PART_Thumb"
+                                Classes="thin-scroll-thumb"
+                                Width="6"
+                                MinHeight="28"
+                                HorizontalAlignment="Right">
+                                <Thumb.Transitions>
+                                    <Transitions>
+                                        <DoubleTransition Property="Width" Duration="0:0:0.16" />
+                                    </Transitions>
+                                </Thumb.Transitions>
+                            </Thumb>
+                        </Track.Thumb>
+                    </Track>
+                </Grid>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
+    <Style Selector="ScrollBar:vertical:pointerover /template/ Border#PART_Rail">
+        <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="ScrollBar:vertical:pointerover /template/ Thumb#PART_Thumb">
+        <Setter Property="Width" Value="10" />
+        <Setter Property="Background" Value="{DynamicResource ScrollThumbHoverBrush}" />
+    </Style>
+    <Style Selector="ScrollBar:vertical /template/ Thumb#PART_Thumb:pressed">
+        <Setter Property="Width" Value="10" />
+        <Setter Property="Background" Value="{DynamicResource ScrollThumbDragBrush}" />
+    </Style>
+
+    <Style Selector="ScrollBar:horizontal">
+        <Setter Property="Height" Value="16" />
+        <Setter Property="MinHeight" Value="16" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Grid Background="Transparent">
+                    <Border
+                        Name="PART_Rail"
+                        Height="10"
+                        CornerRadius="5"
+                        Margin="3,0,3,3"
+                        VerticalAlignment="Bottom"
+                        Background="{DynamicResource ScrollRailBrush}"
+                        Opacity="0"
+                        IsHitTestVisible="False">
+                        <Border.Transitions>
+                            <Transitions>
+                                <DoubleTransition Property="Opacity" Duration="0:0:0.18" />
+                            </Transitions>
+                        </Border.Transitions>
+                    </Border>
+                    <Track
+                        Name="PART_Track"
+                        Margin="3,0,3,3"
+                        Orientation="Horizontal"
+                        IsDirectionReversed="False"
+                        Minimum="{TemplateBinding Minimum}"
+                        Maximum="{TemplateBinding Maximum}"
+                        Value="{TemplateBinding Value, Mode=TwoWay}"
+                        ViewportSize="{TemplateBinding ViewportSize}">
+                        <Track.DecreaseButton>
+                            <RepeatButton Name="PART_PageUpButton" Classes="scrollbar-track-btn" />
+                        </Track.DecreaseButton>
+                        <Track.IncreaseButton>
+                            <RepeatButton Name="PART_PageDownButton" Classes="scrollbar-track-btn" />
+                        </Track.IncreaseButton>
+                        <Track.Thumb>
+                            <Thumb
+                                Name="PART_Thumb"
+                                Classes="thin-scroll-thumb"
+                                Height="6"
+                                MinWidth="28"
+                                VerticalAlignment="Bottom">
+                                <Thumb.Transitions>
+                                    <Transitions>
+                                        <DoubleTransition Property="Height" Duration="0:0:0.16" />
+                                    </Transitions>
+                                </Thumb.Transitions>
+                            </Thumb>
+                        </Track.Thumb>
+                    </Track>
+                </Grid>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
+    <Style Selector="ScrollBar:horizontal:pointerover /template/ Border#PART_Rail">
+        <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="ScrollBar:horizontal:pointerover /template/ Thumb#PART_Thumb">
+        <Setter Property="Height" Value="10" />
+        <Setter Property="Background" Value="{DynamicResource ScrollThumbHoverBrush}" />
+    </Style>
+    <Style Selector="ScrollBar:horizontal /template/ Thumb#PART_Thumb:pressed">
+        <Setter Property="Height" Value="10" />
+        <Setter Property="Background" Value="{DynamicResource ScrollThumbDragBrush}" />
+    </Style>
+
+    <!-- Keep palette list scrollbar neatly tucked between floating header & bottom capsules, clear of 26px corners -->
+    <Style Selector="ScrollViewer.palette-list /template/ ScrollBar#PART_VerticalScrollBar">
+        <Setter Property="Margin" Value="0,56,2,54" />
+    </Style>
+
+    <!-- PopoverMenu list scrollbar: clears the 16px rounded corners and fades out at rest so checkmarks & keycaps stay unobstructed -->
+    <Style Selector="ScrollViewer.menu-list /template/ ScrollBar#PART_VerticalScrollBar">
+        <Setter Property="Margin" Value="0,12,2,12" />
+        <Setter Property="Opacity" Value="0" />
+        <Setter Property="Transitions">
+            <Transitions>
+                <DoubleTransition Property="Opacity" Duration="0:0:0.18" />
+            </Transitions>
+        </Setter>
+    </Style>
+    <Style Selector="ScrollViewer.menu-list:pointerover /template/ ScrollBar#PART_VerticalScrollBar">
+        <Setter Property="Opacity" Value="0.65" />
+    </Style>
+    <Style Selector="ScrollViewer.menu-list /template/ ScrollBar#PART_VerticalScrollBar:pointerover">
+        <Setter Property="Opacity" Value="1" />
+    </Style>
+
+    <!-- ====================================================================== -->
+    <!-- 6. Global Frosted Overrides for Controls, Popups, Menus, ToolTips      -->
+    <!-- ====================================================================== -->
+    <Style Selector="ComboBox">
+        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Padding" Value="10,4,8,4" />
+        <Setter Property="Background" Value="{DynamicResource CardFillBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="Cursor" Value="Hand" />
+    </Style>
+
+    <Style Selector="ComboBox /template/ Border#PopupBorder">
+        <Setter Property="CornerRadius" Value="12" />
+        <Setter Property="Background" Value="{DynamicResource GlassPopupBackgroundBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource GlassPopupBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="4" />
+    </Style>
+
+    <Style Selector="ComboBoxItem">
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Margin" Value="2,1" />
+        <Setter Property="Padding" Value="10,6" />
+        <Setter Property="MinHeight" Value="30" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="Cursor" Value="Hand" />
+    </Style>
+
+    <Style Selector="CheckBox">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="Cursor" Value="Hand" />
+    </Style>
+
+    <Style Selector="ToggleSwitch">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="Cursor" Value="Hand" />
+    </Style>
+
+    <Style Selector="NumericUpDown">
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="Background" Value="{DynamicResource CardFillBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+
+    <Style Selector="ProgressBar">
+        <Setter Property="Height" Value="6" />
+        <Setter Property="MinHeight" Value="6" />
+        <Setter Property="CornerRadius" Value="3" />
+        <Setter Property="Background" Value="{DynamicResource ControlSurfaceBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+    </Style>
+
+    <Style Selector="MenuFlyoutPresenter">
+        <Setter Property="CornerRadius" Value="12" />
+        <Setter Property="Background" Value="{DynamicResource GlassPopupBackgroundBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource GlassPopupBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="4" />
+    </Style>
+
+    <Style Selector="ContextMenu">
+        <Setter Property="CornerRadius" Value="12" />
+        <Setter Property="Background" Value="{DynamicResource GlassPopupBackgroundBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource GlassPopupBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="4" />
+    </Style>
+
+    <Style Selector="ContextMenu MenuItem, MenuFlyoutPresenter MenuItem">
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Padding" Value="10,6" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+
+    <Style Selector="ToolTip">
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Background" Value="{DynamicResource GlassTooltipBackgroundBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource GlassPopupBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="Padding" Value="8,5" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+</Styles>

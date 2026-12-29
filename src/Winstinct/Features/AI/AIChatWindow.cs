@@ -16,6 +16,7 @@ using Winstinct.Features.MCP;
 using Winstinct.Launcher;
 using Winstinct.Services;
 using Winstinct.UI;
+using Winstinct.UI.LiquidGlass;
 
 namespace Winstinct.Features.AI;
 
@@ -35,7 +36,7 @@ public sealed class AIChatWindow : Window
     private readonly Grid _windowRoot;
     private readonly Grid _titleBar;
     private readonly TextBlock _windowTitleText;
-    private readonly Border _topHairline;
+    private readonly SubWindowGlassOverlay _glassOverlay;
 
     // Left sidebar (~232px)
     private readonly Border _sidebarHost;
@@ -60,7 +61,8 @@ public sealed class AIChatWindow : Window
     // Right stage
     private readonly ComboBox _providerCombo;
     private readonly ComboBox _modelCombo;
-    private readonly Border _mcpBadge;
+    private readonly Button _mcpBadge;
+    private readonly TextBlock _mcpBadgeGlyph;
     private readonly TextBlock _mcpBadgeText;
     private readonly Button _settingsButton;
     private readonly TextBlock _settingsGlyph;
@@ -68,7 +70,7 @@ public sealed class AIChatWindow : Window
     private readonly ScrollViewer _messagesScroller;
     private readonly StackPanel _messagesStack;
     private readonly Rectangle _composerDivider;
-    private readonly Border _composerCard;
+    private readonly LiquidGlassSurface _composerCard;
     private readonly TextBox _composerBox;
     private readonly Button _sendStopButton;
     private readonly TextBlock _sendStopGlyph;
@@ -102,6 +104,7 @@ public sealed class AIChatWindow : Window
     private bool _syncingTheme;
     private bool _suppressSelectors;
     private bool _isPreviewOnlySample;
+    private double _lastUsageRatio;
 
     public bool IsOpen { get; private set; } = true;
 
@@ -115,9 +118,7 @@ public sealed class AIChatWindow : Window
         MinWidth = 700;
         MinHeight = 480;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        SubWindowChrome.Configure(this, titleBarHeight: 34);
-        TransparencyLevelHint = [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.None];
-        Background = Brushes.Transparent;
+        SubWindowChrome.ConfigureTranslucentWindow(this, titleBarHeight: 34);
 
         SubWindowChrome.ApplyWindowIcon(this);
 
@@ -165,14 +166,6 @@ public sealed class AIChatWindow : Window
         };
         titleBrand.Children.Add(_windowTitleText);
         _titleBar.Children.Add(titleBrand);
-
-        _topHairline = new Border
-        {
-            Height = 1,
-            VerticalAlignment = VerticalAlignment.Top,
-            IsHitTestVisible = false,
-        };
-        _windowRoot.Children.Add(_topHairline);
         _windowRoot.Children.Add(_titleBar);
 
         // 1. Main 2-column body (Sidebar 232px | 1px divider | Stage *)
@@ -194,9 +187,8 @@ public sealed class AIChatWindow : Window
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Height = 33,
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(0),
-            Cursor = new Cursor(StandardCursorType.Hand),
+            MinHeight = 33,
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.FormField),
             Content = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -224,18 +216,20 @@ public sealed class AIChatWindow : Window
                 },
             },
         };
+        _newChatButton.Classes.Add("glass-accent");
         sidebarGrid.Children.Add(_newChatButton);
 
         _sessionSearchBox = new TextBox
         {
             Height = 30,
+            MinHeight = 30,
             FontSize = 12.5,
             Padding = new Thickness(9, 4),
-            CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.FormField),
             VerticalContentAlignment = VerticalAlignment.Center,
             PlaceholderText = L.T("Search chats…", "搜索历史对话…"),
         };
+        _sessionSearchBox.Classes.Add("glass-input");
         Grid.SetRow(_sessionSearchBox, 1);
         sidebarGrid.Children.Add(_sessionSearchBox);
 
@@ -343,25 +337,18 @@ public sealed class AIChatWindow : Window
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
 
-        _usageCard = new Border
-        {
-            CornerRadius = new CornerRadius(10),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(10, 8),
-            Child = new StackPanel
+        _usageCard = SubWindowChrome.CreateGlassCard(
+            new StackPanel
             {
                 Spacing = 5,
                 Children = { usageHeader, usageValueRow, _usageBarTrack, _usageDetailText },
             },
-        };
+            padding: new Thickness(10, 8));
         Grid.SetRow(_usageCard, 5);
         sidebarGrid.Children.Add(_usageCard);
 
-        _sidebarHost = new Border
-        {
-            Padding = new Thickness(12, 6, 12, 12),
-            Child = sidebarGrid,
-        };
+        _sidebarHost = SubWindowChrome.CreateSidebar(sidebarGrid);
+        _sidebarHost.Padding = new Thickness(12, 6, 12, 12);
         mainSplit.Children.Add(_sidebarHost);
 
         _sidebarVerticalDivider = new Rectangle { Width = 1 };
@@ -404,6 +391,13 @@ public sealed class AIChatWindow : Window
         Grid.SetColumn(_modelCombo, 1);
         stageHeader.Children.Add(_modelCombo);
 
+        _mcpBadgeGlyph = new TextBlock
+        {
+            Text = "\uE968",
+            FontFamily = PaletteTheme.GlyphFont,
+            FontSize = 11,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
         _mcpBadgeText = new TextBlock
         {
             FontSize = 11.5,
@@ -412,32 +406,23 @@ public sealed class AIChatWindow : Window
             MaxWidth = 175,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
-        _mcpBadge = new Border
+        _mcpBadge = new Button
         {
             Height = 28,
-            CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1),
+            MinHeight = 28,
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
             Padding = new Thickness(9, 0),
             VerticalAlignment = VerticalAlignment.Center,
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Child = new StackPanel
+            Focusable = false,
+            Content = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 Spacing = 5,
                 VerticalAlignment = VerticalAlignment.Center,
-                Children =
-                {
-                    new TextBlock
-                    {
-                        Text = "\uE968",
-                        FontFamily = PaletteTheme.GlyphFont,
-                        FontSize = 11,
-                        VerticalAlignment = VerticalAlignment.Center,
-                    },
-                    _mcpBadgeText,
-                },
+                Children = { _mcpBadgeGlyph, _mcpBadgeText },
             },
         };
+        _mcpBadge.Classes.Add("glass-pill");
         Grid.SetColumn(_mcpBadge, 3);
         stageHeader.Children.Add(_mcpBadge);
 
@@ -453,12 +438,12 @@ public sealed class AIChatWindow : Window
         {
             Width = 30,
             Height = 30,
+            MinHeight = 30,
             Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
             Content = _settingsGlyph,
         };
+        _settingsButton.Classes.Add("bar-button");
+        _settingsButton.Classes.Add("rounded");
         ToolTip.SetTip(_settingsButton, L.T("AI & MCP Settings", "AI 与 MCP 设置"));
         Grid.SetColumn(_settingsButton, 4);
         stageHeader.Children.Add(_settingsButton);
@@ -507,16 +492,15 @@ public sealed class AIChatWindow : Window
             TextWrapping = TextWrapping.Wrap,
             FontSize = 13.5,
             LineHeight = 19.5,
-            MinHeight = 38,
+            MinHeight = 34,
             MaxHeight = 118,
-            Padding = new Thickness(10, 8),
-            BorderThickness = new Thickness(0),
-            Background = Brushes.Transparent,
+            Margin = new Thickness(2, 2, 0, 2),
             VerticalContentAlignment = VerticalAlignment.Center,
             PlaceholderText = L.T(
                 "Ask anything… Type @handle to invoke MCP tools",
                 "输入任何问题… 输入 @handle 调用 MCP 工具"),
         };
+        _composerBox.Classes.Add("palette-search");
         ScrollViewer.SetVerticalScrollBarVisibility(_composerBox, Avalonia.Controls.Primitives.ScrollBarVisibility.Auto);
         ScrollViewer.SetHorizontalScrollBarVisibility(_composerBox, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
         composerInner.Children.Add(_composerBox);
@@ -540,12 +524,11 @@ public sealed class AIChatWindow : Window
         _sendStopButton = new Button
         {
             Height = 32,
+            MinHeight = 32,
             Padding = new Thickness(13, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(16),
             VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 5, 5),
-            Cursor = new Cursor(StandardCursorType.Hand),
+            Margin = new Thickness(0, 1, 0, 1),
             Content = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -554,16 +537,18 @@ public sealed class AIChatWindow : Window
                 Children = { _sendStopGlyph, _sendStopLabel },
             },
         };
+        _sendStopButton.Classes.Add("glass-accent");
         Grid.SetColumn(_sendStopButton, 1);
         composerInner.Children.Add(_sendStopButton);
 
-        _composerCard = new Border
+        var composerClip = new Border
         {
-            CornerRadius = new CornerRadius(12),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(3, 2),
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.Dialog),
+            ClipToBounds = true,
+            Padding = new Thickness(12, 5, 6, 5),
             Child = composerInner,
         };
+        _composerCard = SubWindowChrome.CreateComposerSurface(composerClip);
         composerOuter.Children.Add(_composerCard);
 
         _composerHintText = new TextBlock
@@ -584,6 +569,15 @@ public sealed class AIChatWindow : Window
 
         Grid.SetRow(mainSplit, 1);
         _windowRoot.Children.Add(mainSplit);
+
+        _glassOverlay = new SubWindowGlassOverlay
+        {
+            CornerRadiusValue = 8,
+            IsHitTestVisible = false,
+        };
+        Grid.SetRowSpan(_glassOverlay, 2);
+        _windowRoot.Children.Add(_glassOverlay);
+
         Content = _windowRoot;
 
         WireEvents();
@@ -787,12 +781,7 @@ public sealed class AIChatWindow : Window
             _selectedModel = _models[idx];
         };
 
-        _mcpBadge.PointerPressed += (_, e) =>
-        {
-            if (!e.GetCurrentPoint(_mcpBadge).Properties.IsLeftButtonPressed) return;
-            e.Handled = true;
-            _core.OpenSettings("ai-mcp");
-        };
+        _mcpBadge.Click += (_, _) => _core.OpenSettings("ai-mcp");
 
         _settingsButton.Click += (_, _) => _core.OpenSettings("ai-mcp");
 
@@ -1428,12 +1417,10 @@ public sealed class AIChatWindow : Window
             {
                 Width = 22,
                 Height = 22,
+                MinHeight = 22,
                 Padding = new Thickness(0),
                 CornerRadius = new CornerRadius(6),
-                Background = Brushes.Transparent,
-                BorderThickness = new Thickness(0),
                 VerticalAlignment = VerticalAlignment.Center,
-                Cursor = new Cursor(StandardCursorType.Hand),
                 Opacity = 0.0,
                 Content = new TextBlock
                 {
@@ -1445,6 +1432,8 @@ public sealed class AIChatWindow : Window
                     VerticalAlignment = VerticalAlignment.Center,
                 },
             };
+            deleteBtn.Classes.Add("bar-button");
+            deleteBtn.Classes.Add("rounded");
             ToolTip.SetTip(deleteBtn, L.T("Delete Chat", "删除对话"));
             deleteBtn.Click += (_, e) =>
             {
@@ -1470,11 +1459,10 @@ public sealed class AIChatWindow : Window
 
             var border = new Border
             {
-                CornerRadius = new CornerRadius(9),
+                CornerRadius = new CornerRadius(PaletteTheme.Radius.Row),
                 Padding = new Thickness(9, 7),
-                BorderThickness = new Thickness(1),
+                BorderThickness = new Thickness(0),
                 Background = isSelected ? _theme.Selection : Brushes.Transparent,
-                BorderBrush = isSelected ? _theme.SelectionStroke : Brushes.Transparent,
                 Cursor = new Cursor(StandardCursorType.Hand),
                 Child = rowGrid,
             };
@@ -1548,14 +1536,13 @@ public sealed class AIChatWindow : Window
     {
         if (msg.Role == AIRole.User)
         {
-            var (blueTop, _) = PaletteTheme.TileFill(IconTint.Blue);
             return new Border
             {
                 HorizontalAlignment = HorizontalAlignment.Right,
                 MaxWidth = 480,
                 CornerRadius = new CornerRadius(14, 14, 4, 14),
-                Background = new SolidColorBrush(Color.FromArgb(_theme.IsDark ? (byte)56 : (byte)32, blueTop.R, blueTop.G, blueTop.B)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(_theme.IsDark ? (byte)115 : (byte)85, blueTop.R, blueTop.G, blueTop.B)),
+                Background = _theme.TintedSurface(IconTint.Blue),
+                BorderBrush = _theme.TintedBorder(IconTint.Blue),
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(13, 9),
                 Child = new StackPanel
@@ -1585,12 +1572,11 @@ public sealed class AIChatWindow : Window
 
         if (msg.Role == AIRole.Tool)
         {
-            var (indigoTop, indigoBottom) = PaletteTheme.TileFill(IconTint.Indigo);
             return new Border
             {
-                CornerRadius = new CornerRadius(10),
-                Background = new SolidColorBrush(Color.FromArgb(_theme.IsDark ? (byte)34 : (byte)20, indigoTop.R, indigoTop.G, indigoTop.B)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(_theme.IsDark ? (byte)96 : (byte)70, indigoTop.R, indigoTop.G, indigoTop.B)),
+                CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
+                Background = _theme.TintedSurface(IconTint.Indigo),
+                BorderBrush = _theme.TintedBorder(IconTint.Indigo),
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(11, 8),
                 Child = new StackPanel
@@ -1603,7 +1589,7 @@ public sealed class AIChatWindow : Window
                             Text = L.T("MCP Tool Output", "MCP 工具输出"),
                             FontSize = 11,
                             FontWeight = FontWeight.SemiBold,
-                            Foreground = new SolidColorBrush(_theme.IsDark ? indigoTop : indigoBottom),
+                            Foreground = _theme.Syntax.Constant,
                         },
                         new SelectableTextBlock
                         {
@@ -1654,13 +1640,9 @@ public sealed class AIChatWindow : Window
         var copyBtn = new Button
         {
             Height = 24,
+            MinHeight = 24,
             Padding = new Thickness(8, 0),
             CornerRadius = new CornerRadius(7),
-            Background = _theme.ControlSurface,
-            BorderBrush = _theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Focusable = false,
             Content = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -1679,6 +1661,8 @@ public sealed class AIChatWindow : Window
                 },
             },
         };
+        copyBtn.Classes.Add("bar-button");
+        copyBtn.Classes.Add("rounded");
         AIMarkdownView.AttachCopyFeedback(copyBtn, copyBtnLabel, () =>
         {
             try
@@ -1713,15 +1697,7 @@ public sealed class AIChatWindow : Window
             msg.Citations,
             compact: false));
 
-        return new Border
-        {
-            CornerRadius = new CornerRadius(12),
-            Background = _theme.CardFill,
-            BorderBrush = _theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(14, 11),
-            Child = cardStack,
-        };
+        return SubWindowChrome.CreateGlassCard(cardStack, padding: new Thickness(14, 11), cornerRadius: 12);
     }
 
     private Control BuildStreamingAssistantCard()
@@ -1783,15 +1759,7 @@ public sealed class AIChatWindow : Window
             });
         }
 
-        return new Border
-        {
-            CornerRadius = new CornerRadius(12),
-            Background = _theme.CardFill,
-            BorderBrush = _theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(14, 11),
-            Child = stack,
-        };
+        return SubWindowChrome.CreateGlassCard(stack, padding: new Thickness(14, 11), cornerRadius: 12);
     }
 
     private Control BuildWelcomeStage()
@@ -1822,14 +1790,12 @@ public sealed class AIChatWindow : Window
                     TextWrapping = TextWrapping.Wrap,
                     MaxWidth = 220,
                 },
-                Background = _theme.CardFill,
-                BorderBrush = _theme.CardStroke,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10),
+                MinHeight = 0,
+                CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
                 Padding = new Thickness(12, 9),
                 Margin = new Thickness(4),
-                Cursor = new Cursor(StandardCursorType.Hand),
             };
+            card.Classes.Add("glass-pill");
             card.Click += (_, _) =>
             {
                 _composerBox.Text = prompt;
@@ -1906,13 +1872,17 @@ public sealed class AIChatWindow : Window
         _usageFillCol.Width = new GridLength(fillRatio, GridUnitType.Star);
         _usageRemainderCol.Width = new GridLength(1.0 - fillRatio, GridUnitType.Star);
         _usageBarFill.IsVisible = summary.TotalTokens > 0;
+        _lastUsageRatio = ratio;
+        ApplyUsageBarBrush();
+    }
 
-        var barColor = ratio >= 1.0
-            ? Color.FromRgb(255, 69, 58)
-            : ratio >= 0.8
-                ? Color.FromRgb(251, 191, 36)
-                : PaletteTheme.TileFill(IconTint.Purple).Top;
-        _usageBarFill.Background = new SolidColorBrush(barColor);
+    private void ApplyUsageBarBrush()
+    {
+        _usageBarFill.Background = _lastUsageRatio >= 1.0
+            ? _theme.Destructive
+            : _lastUsageRatio >= 0.8
+                ? _theme.Warning
+                : PaletteTheme.TileBrush(IconTint.Purple);
     }
 
     private void UpdateMcpBadge()
@@ -1951,7 +1921,7 @@ public sealed class AIChatWindow : Window
         {
             _sendStopGlyph.Text = "\uE71A";
             _sendStopLabel.Text = L.T("Stop", "停止");
-            _sendStopButton.Background = new SolidColorBrush(Color.FromRgb(229, 55, 44));
+            _sendStopButton.Background = _theme.Destructive;
         }
         else
         {
@@ -1986,73 +1956,38 @@ public sealed class AIChatWindow : Window
     {
         var theme = _theme;
 
-        _windowRoot.Background = SubWindowChrome.WindowCanvas(theme);
-
-        _topHairline.Background = new SolidColorBrush(theme.IsDark
-            ? Color.FromArgb(52, 255, 255, 255)
-            : Color.FromArgb(215, 255, 255, 255));
+        _windowRoot.Background = SubWindowChrome.WindowCanvas(theme, _core.Settings.LiquidGlassIntensity);
+        _glassOverlay.IsDark = theme.IsDark;
         _windowTitleText.Foreground = theme.TextPrimary;
 
-        _sidebarHost.Background = new SolidColorBrush(theme.IsDark
-            ? Color.FromArgb(22, 255, 255, 255)
-            : Color.FromArgb(92, 255, 255, 255));
         _sidebarVerticalDivider.Fill = theme.Separator;
         _presetDivider.Fill = theme.Separator;
         _stageHeaderDivider.Fill = theme.Separator;
         _composerDivider.Fill = theme.Separator;
 
-        var (purpleTop, purpleBottom) = PaletteTheme.TileFill(IconTint.Purple);
         _newChatButton.Background = PaletteTheme.TileBrush(IconTint.Purple);
 
-        _sessionSearchBox.Background = theme.ControlSurface;
-        _sessionSearchBox.BorderBrush = theme.CardStroke;
-        _sessionSearchBox.Foreground = theme.TextPrimary;
-        _sessionSearchBox.CaretBrush = theme.TextPrimary;
-        _sessionSearchBox.PlaceholderForeground = theme.TextTertiary;
-
         _presetLabel.Foreground = theme.TextTertiary;
-        StyleCombo(_presetCombo, theme);
-        StyleCombo(_providerCombo, theme);
-        StyleCombo(_modelCombo, theme);
 
-        _usageCard.Background = theme.CardFill;
-        _usageCard.BorderBrush = theme.CardStroke;
         _usageTitle.Foreground = theme.TextSecondary;
         _usageReqBadge.Foreground = theme.TextTertiary;
         _usageTokensText.Foreground = theme.TextPrimary;
-        _usageCostText.Foreground = new SolidColorBrush(theme.IsDark ? purpleTop : purpleBottom);
+        _usageCostText.Foreground = theme.Syntax.Constant;
         _usageDetailText.Foreground = theme.TextTertiary;
         _usageBarTrack.Background = theme.ControlSurface;
+        ApplyUsageBarBrush();
 
-        var (indigoTop, indigoBottom) = PaletteTheme.TileFill(IconTint.Indigo);
-        _mcpBadge.Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)42 : (byte)26, indigoTop.R, indigoTop.G, indigoTop.B));
-        _mcpBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)110 : (byte)85, indigoTop.R, indigoTop.G, indigoTop.B));
-        var mcpFg = new SolidColorBrush(theme.IsDark ? indigoTop : indigoBottom);
-        _mcpBadgeText.Foreground = mcpFg;
-        if (_mcpBadge.Child is StackPanel sp && sp.Children[0] is TextBlock mcpGlyph)
-        {
-            mcpGlyph.Foreground = mcpFg;
-        }
+        _mcpBadge.Background = theme.TintedSurface(IconTint.Purple);
+        _mcpBadge.BorderBrush = theme.TintedBorder(IconTint.Purple);
+        _mcpBadgeGlyph.Foreground = theme.Syntax.Constant;
+        _mcpBadgeText.Foreground = theme.Syntax.Constant;
 
-        _settingsButton.Background = theme.ControlSurface;
-        _settingsButton.BorderBrush = theme.CardStroke;
         _settingsGlyph.Foreground = theme.TextSecondary;
 
-        _composerCard.Background = theme.CardFill;
-        _composerCard.BorderBrush = theme.CardStroke;
-        _composerBox.Foreground = theme.TextPrimary;
-        _composerBox.CaretBrush = theme.TextPrimary;
-        _composerBox.PlaceholderForeground = theme.TextTertiary;
+        _composerCard.IsDark = theme.IsDark;
         _composerHintText.Foreground = theme.TextTertiary;
 
         UpdateSendStopButton();
-    }
-
-    private static void StyleCombo(ComboBox combo, PaletteTheme theme)
-    {
-        combo.Background = theme.ControlSurface;
-        combo.BorderBrush = theme.CardStroke;
-        combo.Foreground = theme.TextPrimary;
     }
 
     private static string DeriveTitle(string prompt)

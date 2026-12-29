@@ -15,11 +15,15 @@ public sealed class BackdropSnapshot
 
     public SKImage Blurred { get; }
     public SKImage RimSharp { get; }
+    public double CaptureDipWidth { get; }
+    public double CaptureDipHeight { get; }
 
-    public BackdropSnapshot(SKImage blurred, SKImage rimSharp)
+    public BackdropSnapshot(SKImage blurred, SKImage rimSharp, double captureDipWidth = 0, double captureDipHeight = 0)
     {
         Blurred = blurred;
         RimSharp = rimSharp;
+        CaptureDipWidth = captureDipWidth;
+        CaptureDipHeight = captureDipHeight;
     }
 
     public bool TryAddRef()
@@ -157,9 +161,10 @@ public sealed class BehindWindowCapture : IDisposable
         var blurSigma = (float)Math.Clamp(11.5 * scale, 9.0, 22.0);
         var rimSigma = (float)Math.Clamp(2.4 * scale, 1.8, 5.0);
 
+        var safeScale = scale > 0 ? scale : 1.0;
         var nextBlur = RenderFiltered(source, halfW, halfH, blurSigma);
         var nextRim = RenderFiltered(source, w, h, rimSigma);
-        SwapSnapshot(new BackdropSnapshot(nextBlur, nextRim));
+        SwapSnapshot(new BackdropSnapshot(nextBlur, nextRim, w / safeScale, h / safeScale));
     }
 
     public void Clear() => SwapSnapshot(null);

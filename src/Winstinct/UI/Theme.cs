@@ -7,41 +7,97 @@ namespace Winstinct.UI;
 
 /// <summary>
 /// Central design tokens for Winstinct's Liquid Glass palette in both Dark and Light appearances.
-/// Pairs exact 26px G2-continuous squircle geometry and optical glass refraction with clean alpha-ramped ink.
+/// Synced verbatim to Tinycast's <c>Theme.swift</c>: frozen neutral alpha-ramped Dark baseline,
+/// inverted ink Light branch, exact spacing/radius/size scales, and zero artificial gray/blue chrome.
 /// </summary>
 public sealed class PaletteTheme
 {
     public static class Spacing
     {
-        public const double Xxs = 2, Xs = 4, Sm = 6, Md = 8, Lg = 10, Xl = 12, Xxl = 20;
-        public const double SectionSpacing = 10, SectionHeaderBottom = 4;
+        public const double Xxs = 2, Xs = 4, Sm = 6, Md = 8, Lg = 10, Xl = 12, DialogInset = 18, Xxl = 20, Xxxl = 28;
+        public const double SectionSpacing = 12, SectionHeaderBottom = 4, EmojiSectionSpacing = 14, ChatLine = 4;
     }
 
     public static class Radius
     {
-        public const double Panel = 26, Row = 11, MenuPanel = 16, MenuRow = 8, BarControl = 9, KeyCap = 6, Menu = 6, Card = 12;
+        public const double Panel = 26, Row = 10, FormField = 10, EmojiCell = 12;
+        public const double Menu = 6, MenuRow = 10, BarControl = 8, MenuPanel = 16;
+        public const double DialogSymbol = 16, Dialog = 20, Thumbnail = 6, Glyph = 2, AttachmentChip = 8;
+        public const double Card = 10, CodeBlock = 14, RoomCard = 16, KeyCap = 6, RecorderKeyCap = 4;
     }
 
     public static class Size
     {
-        public const double PanelWidth = 750, PanelHeight = 475, HeaderHeight = 56, BottomBarHeight = 52;
-        public const double ShadowGutter = 28;
-        public const double ResultRowIcon = 26, KeyCap = 18, MenuButton = 36, BarButtonHeight = 28;
-        public const double ListColumnWidth = 290, MenuWidth = 312, MenuRowHeight = 32;
+        public const double PanelWidth = 750, PanelHeight = 475;
+        public const double HeaderContentHeight = 36, HeaderPadding = 10, HeaderHeight = 56, CompactHeight = 56;
+        public const double WidgetRowHeight = 64, BottomBarHeight = 52, ShadowGutter = 28;
+        public const double TextAreaUnit = 44, BarButtonHeight = 28;
+        public const double RowIcon = 24, ResultRowIcon = 26, HeaderIconSlot = 22;
+        public const double KeyCap = 18, RecorderKeyCap = 16, CompactKeyCap = 15, HeroKeyCap = 22;
+        public const double MenuButton = 36;
+        public const double ListColumnWidth = 290, ClipboardListWidth = 290;
+        public const double EmojiGridInset = 16, EmojiCell = 56;
+        public const double MenuWidth = 276, ActionMenuWidth = 320;
+        public const double ClipboardFilterMenuWidth = 200, FileSearchFilterMenuWidth = 200;
+        public const double EmojiCategoryMenuWidth = 220, FormMenuMinimumWidth = 200;
+        public const double MenuIcon = 20, MenuRowHeight = MenuIcon + Spacing.Md * 2; // 36
+        public const double MenuRowSpacing = 1, MenuSectionHeader = 16, MenuVisibleRows = 5.5;
+        public const double MenuRowsMaxHeight = 204; // round(5.5 * (36 + 1))
+        public const double FormFieldFocusStroke = 2, Hairline = 1;
+        public const double DialogCompactWidth = 290, DialogWidth = 420, DialogButtonHeight = 34;
+        public const double DialogSymbol = 28, DialogSymbolContainer = 52, DialogIcon = 32;
+        public const double HudWidth = 200, HudHeight = 100, HudMaxWidth = 420, HudEdgeOffset = 48;
+        public const double VolumeTrackHeight = 6, VolumeReadout = 38;
+        public const double SettingsSidebar = 232, SettingsControlHeight = 28;
+        public const double AiChatReadingWidth = 960, AiChatComposerControl = 28;
         /// <summary>The expanded panel's centre sits this fraction of the screen above centre.</summary>
         public const double PanelRaiseFraction = 0.08;
     }
 
     public static class Typography
     {
-        public const double SearchField = 20, RowTitle = 14, RowTrailing = 13, SectionHeader = 12, KeyCap = 11, Bar = 13;
+        public const double SearchField = 20, HeaderIcon = 18, RowTitle = 14, RowTrailing = 13;
+        public const double SectionHeader = 12, PanelTitle = 15, KeyCap = 11, CompactKeyCap = 10, HeroKeyCap = 14;
+        public const double Bar = 13, Disclosure = 10, MenuRow = 13.5, MenuSymbol = 14;
     }
 
     public static class Fade
     {
-        /// <summary>Rows soften as they near a floating bar and ghost cleanly beneath the glass capsules.</summary>
-        public const double TopFloor = 0.22, BottomFloor = 0.28;
-        public const double TopBand = Size.HeaderHeight + 28, BottomBand = Size.BottomBarHeight + 26;
+        /// <summary>Tinycast EdgeDissolve floors &amp; bands: 0.15 top, 0.25 bottom; overshoot 32px top, 28px bottom.</summary>
+        public const double TopFloor = 0.15, BottomFloor = 0.25;
+        public const double TopBand = Size.HeaderHeight + 32, BottomBand = Size.BottomBarHeight + 28;
+    }
+
+    /// <summary>Adaptive code syntax highlighting palette (Tinycast <c>Theme.Colors.Syntax</c>).</summary>
+    public sealed class SyntaxPalette
+    {
+        public IBrush Keyword { get; }
+        public IBrush String { get; }
+        public IBrush Number { get; }
+        public IBrush Comment { get; }
+        public IBrush Type { get; }
+        public IBrush Function { get; }
+        public IBrush Constant { get; }
+        public IBrush Attribute { get; }
+        public IBrush Property { get; }
+        public IBrush Inserted { get; }
+        public IBrush Deleted { get; }
+
+        internal SyntaxPalette(bool isDark)
+        {
+            IBrush Pair(uint dark, uint light) => new SolidColorBrush(Rgb(isDark ? dark : light));
+            Keyword = Pair(0xFC5FA3, 0xAD3DA4);
+            String = Pair(0xFC6A5D, 0xD12F1B);
+            Number = Pair(0xD0BF69, 0x272AD8);
+            Comment = Pair(0x7F8C98, 0x5D6C79);
+            Type = Pair(0x5DD8FF, 0x1F7A85);
+            Function = Pair(0x67B7A4, 0x2B6A72);
+            Constant = Pair(0xD0A8FF, 0x6C36A9);
+            Attribute = Pair(0xFD8F3F, 0x78492A);
+            Property = Pair(0x6BBCDD, 0x0F68A0);
+            Inserted = Pair(0x67D97E, 0x1F7F3A);
+            Deleted = Pair(0xFC6A5D, 0xC0301F);
+        }
     }
 
     public static FontFamily GlyphFont { get; } = new("Segoe Fluent Icons, Segoe MDL2 Assets");
@@ -78,71 +134,105 @@ public sealed class PaletteTheme
         IsDark = isDark;
         IBrush Ramp(double dark, double light) => isDark ? Ink(255, dark) : Ink(0, light);
 
-        Selection = isDark
-            ? Linear(new Point(0.5, 0), new Point(0.5, 1),
-                (0.0, Rgba(255, 255, 255, 0.15)),
-                (1.0, Rgba(255, 255, 255, 0.085)))
-            : Linear(new Point(0.5, 0), new Point(0.5, 1),
-                (0.0, Rgba(255, 255, 255, 0.72)),
-                (1.0, Rgba(255, 255, 255, 0.46)));
+        // Exact Tinycast Theme.Colors neutral scrim & alpha ramp (NO gradients, NO shiny outlines).
+        PanelScrim = isDark ? Ink(0, 0.40) : Ink(255, 0.55);
+        DialogDimming = Ink(0, 0.34);
 
-        SelectionStroke = isDark
-            ? Linear(new Point(0.1, 0), new Point(0.9, 1),
-                (0.0, Rgba(255, 255, 255, 0.28)),
-                (0.45, Rgba(255, 255, 255, 0.08)),
-                (1.0, Rgba(255, 255, 255, 0.16)))
-            : Linear(new Point(0.1, 0), new Point(0.9, 1),
-                (0.0, Rgba(255, 255, 255, 0.94)),
-                (0.55, Rgba(20, 32, 56, 0.08)),
-                (1.0, Rgba(255, 255, 255, 0.70)));
+        Selection = Ramp(0.10, 0.09);
+        RowHover = Ramp(0.05, 0.045);
+        MenuHover = Ramp(0.10, 0.09);
+        MenuSelectionStroke = Transparent;
+        Separator = Ramp(0.10, 0.12);
 
-        RowHover = Ramp(0.065, 0.055);
-        MenuHover = isDark ? new SolidColorBrush(Rgba(255, 255, 255, 0.11)) : new SolidColorBrush(Rgba(0, 0, 0, 0.075));
-        MenuSelectionStroke = isDark ? new SolidColorBrush(Rgba(255, 255, 255, 0.10)) : new SolidColorBrush(Rgba(0, 0, 0, 0.05));
-        Separator = Ramp(0.11, 0.11);
-        ControlSurface = isDark ? new SolidColorBrush(Rgba(255, 255, 255, 0.10)) : new SolidColorBrush(Rgba(255, 255, 255, 0.56));
-        Border = Ramp(0.24, 0.18);
-        KeyCapFill = isDark ? new SolidColorBrush(Rgba(255, 255, 255, 0.09)) : new SolidColorBrush(Rgba(0, 0, 0, 0.055));
-        KeyCapStroke = isDark ? new SolidColorBrush(Rgba(255, 255, 255, 0.14)) : new SolidColorBrush(Rgba(0, 0, 0, 0.11));
+        ControlSurface = Ramp(0.10, 0.08);
+        ControlHover = Ramp(0.16, 0.14);
+        ControlPressed = Ramp(0.24, 0.20);
+        Border = Ramp(0.20, 0.18);
+        SelectionStroke = Border; // Kept clean & flat for backward compatibility until callers drop row borders.
+        KeyCapFill = ControlSurface;
+        KeyCapStroke = Border;
 
-        TextPrimary = Ramp(0.98, 0.94);
-        TextSecondary = Ramp(0.65, 0.60);
-        TextTertiary = Ramp(0.45, 0.44);
-        MenuSymbol = Ramp(0.80, 0.74);
+        TextPrimary = Ramp(1.0, 1.0);
+        TextSecondary = Ramp(0.60, 0.60);
+        TextTertiary = Ramp(0.40, 0.42);
+        MenuSymbol = Ramp(0.70, 0.70);
+        NoteText = Ramp(0.90, 0.85);
+        IconPlaceholder = Ramp(0.06, 0.06);
 
-        Accent = new SolidColorBrush(isDark ? Color.FromArgb(255, 77, 163, 255) : Color.FromArgb(255, 26, 111, 235));
-        Success = new SolidColorBrush(isDark ? Color.FromArgb(255, 74, 222, 128) : Color.FromArgb(255, 22, 163, 74));
-        Warning = new SolidColorBrush(isDark ? Color.FromArgb(255, 251, 191, 36) : Color.FromArgb(255, 217, 119, 6));
-        WarningAmber = new SolidColorBrush(isDark ? Color.FromArgb(255, 245, 158, 11) : Color.FromArgb(255, 217, 119, 6));
+        CardFill = Ramp(0.05, 0.04);
+        CardStroke = Ramp(0.10, 0.10);
 
-        CardFill = isDark
-            ? Linear(new Point(0.5, 0), new Point(0.5, 1),
-                (0.0, Rgba(255, 255, 255, 0.08)),
-                (1.0, Rgba(255, 255, 255, 0.035)))
-            : Linear(new Point(0.5, 0), new Point(0.5, 1),
-                (0.0, Rgba(255, 255, 255, 0.62)),
-                (1.0, Rgba(255, 255, 255, 0.38)));
+        EmojiCell = Ramp(0.045, 0.04);
+        EmojiHoverBorder = Ramp(0.42, 0.34);
+        EmojiSelectionBorder = Ramp(0.92, 0.72);
+        EmojiInnerBorder = isDark ? Ink(0, 0.72) : Ink(255, 0.72);
 
-        CardStroke = isDark
-            ? Linear(new Point(0.1, 0), new Point(0.9, 1),
-                (0.0, Rgba(255, 255, 255, 0.24)),
-                (0.5, Rgba(255, 255, 255, 0.07)),
-                (1.0, Rgba(255, 255, 255, 0.14)))
-            : Linear(new Point(0.1, 0), new Point(0.9, 1),
-                (0.0, Rgba(255, 255, 255, 0.88)),
-                (0.5, Rgba(0, 0, 0, 0.08)),
-                (1.0, Rgba(255, 255, 255, 0.55)));
+        ComposerSend = Ramp(0.92, 0.92);
+        ComposerSendInk = isDark ? Ink(0, 0.85) : Ink(255, 1.0);
+        TerminalSurface = new SolidColorBrush(isDark ? Color.FromRgb(18, 18, 18) : Color.FromRgb(252, 252, 252));
+
+        CodeBlockFill = CardFill;
+        InlineCodeInk = Ramp(0.90, 0.90);
+
+        LayoutPreviewGround = isDark ? Ink(0, 0.55) : Ink(0, 0.50);
+        LayoutPreviewWindow = isDark ? Ink(255, 0.22) : Ink(255, 0.28);
+        LayoutPreviewWindowSelected = isDark ? Ink(255, 0.38) : Ink(255, 0.44);
+        LayoutPreviewOuter = CardFill;
+        LayoutPreviewOuterStroke = CardStroke;
+        LayoutPreviewFrameFill = LayoutPreviewGround;
+        LayoutPreviewFrameStroke = Border;
+
+        Accent = new SolidColorBrush(isDark ? Color.FromArgb(255, 77, 163, 255) : Color.FromArgb(255, 0, 122, 255));
+        Success = new SolidColorBrush(isDark ? Color.FromArgb(255, 48, 209, 88) : Color.FromArgb(255, 40, 205, 65));
+        Warning = new SolidColorBrush(isDark ? Color.FromArgb(255, 255, 159, 10) : Color.FromArgb(255, 255, 149, 0));
+        WarningAmber = Warning;
+        Destructive = new SolidColorBrush(isDark ? Color.FromArgb(255, 255, 69, 58) : Color.FromArgb(255, 215, 0, 21));
+
+        DangerSurface = new SolidColorBrush(isDark ? Rgba(255, 69, 58, 0.14) : Rgba(215, 0, 21, 0.10));
+        DangerBorder = new SolidColorBrush(isDark ? Rgba(255, 69, 58, 0.40) : Rgba(215, 0, 21, 0.34));
+        WarningSurface = new SolidColorBrush(isDark ? Rgba(255, 159, 10, 0.14) : Rgba(255, 149, 0, 0.11));
+        WarningBorder = new SolidColorBrush(isDark ? Rgba(255, 159, 10, 0.40) : Rgba(255, 149, 0, 0.35));
+        SuccessSurface = new SolidColorBrush(isDark ? Rgba(48, 209, 88, 0.14) : Rgba(40, 205, 65, 0.11));
+        SuccessBorder = new SolidColorBrush(isDark ? Rgba(48, 209, 88, 0.40) : Rgba(40, 205, 65, 0.35));
+
+        _tintedSurfaces = Enum.GetValues<IconTint>().ToDictionary(t => t, t =>
+        {
+            var c = TileFill(t).Top;
+            return (IBrush)new SolidColorBrush(Rgba(c.R, c.G, c.B, isDark ? 0.15 : 0.11));
+        });
+        _tintedBorders = Enum.GetValues<IconTint>().ToDictionary(t => t, t =>
+        {
+            var c = TileFill(t).Top;
+            return (IBrush)new SolidColorBrush(Rgba(c.R, c.G, c.B, isDark ? 0.40 : 0.34));
+        });
+
+        Syntax = new SyntaxPalette(isDark);
     }
 
-    /// <summary>Selected row frosted lens fill.</summary>
+    private readonly Dictionary<IconTint, IBrush> _tintedSurfaces;
+    private readonly Dictionary<IconTint, IBrush> _tintedBorders;
+
+    /// <summary>Subtle translucent tinted chip/banner fill derived from an <see cref="IconTint"/>.</summary>
+    public IBrush TintedSurface(IconTint tint) =>
+        _tintedSurfaces.TryGetValue(tint, out var b) ? b : _tintedSurfaces[IconTint.Gray];
+
+    /// <summary>Subtle tinted 1px stroke derived from an <see cref="IconTint"/>.</summary>
+    public IBrush TintedBorder(IconTint tint) =>
+        _tintedBorders.TryGetValue(tint, out var b) ? b : _tintedBorders[IconTint.Gray];
+
+    public IBrush PanelScrim { get; }
+    public IBrush DialogDimming { get; }
+    /// <summary>Clean flat alpha selection fill (white 0.10 dark / black 0.09 light — zero outline).</summary>
     public IBrush Selection { get; }
-    /// <summary>Delicate specular edge on the selected row lens.</summary>
+    /// <summary>Subtle neutral stroke kept for backward-compatibility with legacy callers.</summary>
     public IBrush SelectionStroke { get; }
     public IBrush RowHover { get; }
     public IBrush MenuHover { get; }
     public IBrush MenuSelectionStroke { get; }
     public IBrush Separator { get; }
     public IBrush ControlSurface { get; }
+    public IBrush ControlHover { get; }
+    public IBrush ControlPressed { get; }
     public IBrush Border { get; }
     public IBrush KeyCapFill { get; }
     public IBrush KeyCapStroke { get; }
@@ -150,15 +240,50 @@ public sealed class PaletteTheme
     public IBrush TextSecondary { get; }
     public IBrush TextTertiary { get; }
     public IBrush MenuSymbol { get; }
+    public IBrush NoteText { get; }
+    public IBrush IconPlaceholder { get; }
     public IBrush CardFill { get; }
     public IBrush CardStroke { get; }
+    public IBrush EmojiCell { get; }
+    public IBrush EmojiHoverBorder { get; }
+    public IBrush EmojiSelectionBorder { get; }
+    public IBrush EmojiInnerBorder { get; }
+    public IBrush ComposerSend { get; }
+    public IBrush ComposerSendInk { get; }
+    public IBrush TerminalSurface { get; }
+    public IBrush CodeBlockFill { get; }
+    public IBrush InlineCodeInk { get; }
+    public IBrush LayoutPreviewGround { get; }
+    public IBrush LayoutPreviewWindow { get; }
+    public IBrush LayoutPreviewWindowSelected { get; }
+    public IBrush LayoutPreviewOuter { get; }
+    public IBrush LayoutPreviewOuterStroke { get; }
+    public IBrush LayoutPreviewFrameFill { get; }
+    public IBrush LayoutPreviewFrameStroke { get; }
     public IBrush Accent { get; }
     public IBrush Success { get; }
     public IBrush Warning { get; }
     public IBrush WarningAmber { get; }
+    public IBrush Destructive { get; }
+    public IBrush DangerSurface { get; }
+    public IBrush DangerBorder { get; }
+    public IBrush WarningSurface { get; }
+    public IBrush WarningBorder { get; }
+    public IBrush SuccessSurface { get; }
+    public IBrush SuccessBorder { get; }
+    public SyntaxPalette Syntax { get; }
 
-    public IBrush Destructive { get; } = new SolidColorBrush(Color.FromArgb(255, 255, 69, 58));
+    public static IBrush Brand { get; } = new SolidColorBrush(Rgb(0x863BFF));
+    public static IBrush BrandHighlight { get; } = new SolidColorBrush(Rgb(0xDEC9FF));
     public static IBrush Transparent { get; } = Brushes.Transparent;
+
+    /// <summary>Faint white top edge-light stroke matching Tinycast <c>Theme.IconTile.edgeLight</c> (0.26 → 0.03).</summary>
+    public static IBrush TileEdgeLight { get; } = Linear(
+        new Point(0.5, 0),
+        new Point(0.5, 1),
+        (0.0, Rgba(255, 255, 255, 0.26)),
+        (0.6, Rgba(255, 255, 255, 0.03)),
+        (1.0, Rgba(255, 255, 255, 0.0)));
 
     private static readonly Dictionary<IconTint, IBrush> TileBrushes = Enum.GetValues<IconTint>()
         .ToDictionary(tint => tint, tint =>
@@ -171,22 +296,22 @@ public sealed class PaletteTheme
     public static IBrush TileBrush(IconTint tint) =>
         TileBrushes.TryGetValue(tint, out var brush) ? brush : TileBrushes[IconTint.Gray];
 
-    /// <summary>Command tile grounds: fixed in both appearances, with white glyphs carrying contrast.</summary>
+    /// <summary>Command tile grounds synced verbatim to Tinycast <c>Theme.IconTile.fill</c>.</summary>
     public static (Color Top, Color Bottom) TileFill(IconTint tint) => tint switch
     {
-        IconTint.Red => (Rgb(0xFF6A5F), Rgb(0xE5372C)),
-        IconTint.Orange => (Rgb(0xFFAA45), Rgb(0xF0820F)),
-        IconTint.Yellow => (Rgb(0xFFD84A), Rgb(0xF2B705)),
-        IconTint.Green => (Rgb(0x5EDB7C), Rgb(0x28B44C)),
-        IconTint.Mint => (Rgb(0x4FE3C8), Rgb(0x10BFA2)),
-        IconTint.Teal => (Rgb(0x55C8D8), Rgb(0x1E9FB3)),
-        IconTint.Cyan => (Rgb(0x6AD3FF), Rgb(0x2AA9EB)),
-        IconTint.Blue => (Rgb(0x4DA3FF), Rgb(0x1A6FEB)),
-        IconTint.Indigo => (Rgb(0x7D7BFF), Rgb(0x4F4BD9)),
-        IconTint.Purple => (Rgb(0xC77DFF), Rgb(0x9B45E0)),
-        IconTint.Pink => (Rgb(0xFF6F9C), Rgb(0xE83E72)),
-        IconTint.Brown => (Rgb(0xC9A27E), Rgb(0x9C7552)),
-        _ => (Rgb(0xA3A3A8), Rgb(0x75757A)),
+        IconTint.Red => (Rgb(0xFF6A60), Rgb(0xEE3B31)),
+        IconTint.Orange => (Rgb(0xFFAD42), Rgb(0xFF8600)),
+        IconTint.Yellow => (Rgb(0xFFD43B), Rgb(0xF5AB00)),
+        IconTint.Green => (Rgb(0x5FDD70), Rgb(0x2DBB49)),
+        IconTint.Mint => (Rgb(0x56D6C4), Rgb(0x12B2A0)),
+        IconTint.Teal => (Rgb(0x54D0D6), Rgb(0x16A5B8)),
+        IconTint.Cyan => (Rgb(0x5CC8F7), Rgb(0x1B9BE0)),
+        IconTint.Blue => (Rgb(0x4AA3FF), Rgb(0x0B6BF5)),
+        IconTint.Indigo => (Rgb(0x8583FF), Rgb(0x5451E0)),
+        IconTint.Purple => (Rgb(0xC96BF7), Rgb(0xA235DB)),
+        IconTint.Pink => (Rgb(0xFF6B87), Rgb(0xF52E57)),
+        IconTint.Brown => (Rgb(0xC2A07A), Rgb(0x96744F)),
+        _ => (Rgb(0xA9A9AF), Rgb(0x77777D)),
     };
 
     private static Color Rgb(uint rgb) => Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);

@@ -56,6 +56,8 @@ public interface IPaletteScreen
     Control? CustomBody => null;
     Control? TopBanner => null;
     string? FilterButtonTitle => null;
+    string? FilterButtonGlyph => null;
+    double? FilterMenuWidth => null;
     IReadOnlyList<MenuItem>? FilterMenuItems() => null;
     int ActiveFilterIndex => 0;
     Control? BuildPreview(Row? selectedRow, PaletteTheme theme) => null;
@@ -684,6 +686,8 @@ public sealed class FileSearchScreen(AppCore core, IPaletteHost host) : IPalette
     public bool UsesSplitPane => true;
     public string? EmptyMessage => L.NoFilesFound;
     public string? FilterButtonTitle => FilterTitle(Filter);
+    public string? FilterButtonGlyph => FilterGlyph(Filter);
+    public double? FilterMenuWidth => PaletteTheme.Size.FileSearchFilterMenuWidth;
     public int ActiveFilterIndex => (int)Filter;
     public IReadOnlyList<Row> Rows { get; private set; } = [];
     public event Action? RowsChanged;

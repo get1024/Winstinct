@@ -41,7 +41,7 @@ public sealed class FloatingNotesWindow : Window
     private readonly Grid _windowRoot;
     private readonly Grid _titleBar;
     private readonly TextBlock _windowTitleText;
-    private readonly Border _topHairline;
+    private readonly SubWindowGlassOverlay _glassOverlay;
     private readonly ComboBox _noteSwitcher;
     private readonly Button _newNoteButton;
     private readonly TextBlock _newNoteGlyph;
@@ -63,6 +63,7 @@ public sealed class FloatingNotesWindow : Window
     private readonly Rectangle _formatDivider;
 
     // Main editor & rendered preview
+    private readonly Border _editorHost;
     private readonly TextBox _editor;
     private readonly ScrollViewer _previewScroller;
     private readonly ContentControl _previewContentHost;
@@ -97,9 +98,7 @@ public sealed class FloatingNotesWindow : Window
         MinWidth = 340;
         MinHeight = 300;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        SubWindowChrome.Configure(this, titleBarHeight: 34);
-        TransparencyLevelHint = [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.None];
-        Background = Brushes.Transparent;
+        SubWindowChrome.ConfigureTranslucentWindow(this, titleBarHeight: 34);
         Topmost = _core.Settings.Notes.AlwaysOnTop;
 
         SubWindowChrome.ApplyWindowIcon(this);
@@ -146,13 +145,6 @@ public sealed class FloatingNotesWindow : Window
         titleBrand.Children.Add(_windowTitleText);
         _titleBar.Children.Add(titleBrand);
 
-        _topHairline = new Border
-        {
-            Height = 1,
-            VerticalAlignment = VerticalAlignment.Top,
-            IsHitTestVisible = false,
-        };
-        _windowRoot.Children.Add(_topHairline);
         _windowRoot.Children.Add(_titleBar);
 
         // 1. Header Toolbar: Switcher ComboBox + action buttons
@@ -245,16 +237,22 @@ public sealed class FloatingNotesWindow : Window
             TextWrapping = TextWrapping.Wrap,
             FontSize = 13.5,
             LineHeight = 21,
-            Padding = new Thickness(14, 12),
-            BorderThickness = new Thickness(0),
-            Background = Brushes.Transparent,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Top,
             PlaceholderText = L.T(
                 "# Title\n\nWrite Markdown notes here… Supports lists, checkboxes (- [ ] ), and smart URL paste.",
                 "# 标题\n\n在此输入 Markdown 便签… 支持列表自动续行、待办复选框 (- [ ] ) 与智能粘贴链接。"),
         };
+        _editor.Classes.Add("palette-search");
         ScrollViewer.SetVerticalScrollBarVisibility(_editor, Avalonia.Controls.Primitives.ScrollBarVisibility.Auto);
         ScrollViewer.SetHorizontalScrollBarVisibility(_editor, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
+
+        _editorHost = new Border
+        {
+            Padding = new Thickness(14, 12, 8, 12),
+            Background = Brushes.Transparent,
+            Child = _editor,
+        };
 
         _previewContentHost = new ContentControl();
         _previewScroller = new ScrollViewer
@@ -266,7 +264,7 @@ public sealed class FloatingNotesWindow : Window
             Content = _previewContentHost,
         };
 
-        mainStage.Children.Add(_editor);
+        mainStage.Children.Add(_editorHost);
         mainStage.Children.Add(_previewScroller);
         Grid.SetRow(mainStage, 5);
         _windowRoot.Children.Add(mainStage);
@@ -320,6 +318,14 @@ public sealed class FloatingNotesWindow : Window
         };
         Grid.SetRow(_footerHost, 7);
         _windowRoot.Children.Add(_footerHost);
+
+        _glassOverlay = new SubWindowGlassOverlay
+        {
+            CornerRadiusValue = 8,
+            IsHitTestVisible = false,
+        };
+        Grid.SetRowSpan(_glassOverlay, _windowRoot.RowDefinitions.Count);
+        _windowRoot.Children.Add(_glassOverlay);
 
         Content = _windowRoot;
 
@@ -475,6 +481,11 @@ public sealed class FloatingNotesWindow : Window
         _pinButton.Click += (_, _) => ToggleAlwaysOnTop();
         _folderButton.Click += (_, _) => OpenNotesFolder();
         _deleteButton.Click += (_, _) => DeleteCurrentNote();
+
+        _editorHost.PointerPressed += (_, _) =>
+        {
+            if (!_editor.IsFocused) _editor.Focus();
+        };
 
         _editor.TextChanged += (_, _) => OnEditorTextChanged();
         _editor.AddHandler(InputElement.KeyDownEvent, OnEditorKeyDown, RoutingStrategies.Tunnel);
@@ -868,6 +879,7 @@ public sealed class FloatingNotesWindow : Window
 
     private void UpdateModeVisibility()
     {
+        _editorHost.IsVisible = !_isPreviewMode;
         _editor.IsVisible = !_isPreviewMode;
         _previewScroller.IsVisible = _isPreviewMode;
         _previewToggleGlyph.Text = _isPreviewMode ? "\uE70F" : "\uE7B3";
@@ -1112,28 +1124,16 @@ public sealed class FloatingNotesWindow : Window
     {
         var theme = _theme;
 
-        _windowRoot.Background = SubWindowChrome.WindowCanvas(theme);
-
-        _topHairline.Background = new SolidColorBrush(theme.IsDark
-            ? Color.FromArgb(52, 255, 255, 255)
-            : Color.FromArgb(215, 255, 255, 255));
+        _windowRoot.Background = SubWindowChrome.WindowCanvas(theme, _core.Settings.LiquidGlassIntensity);
+        _glassOverlay.IsDark = theme.IsDark;
 
         _windowTitleText.Foreground = theme.TextPrimary;
         _toolbarDivider.Fill = theme.Separator;
         _formatDivider.Fill = theme.Separator;
         _footerDivider.Fill = theme.Separator;
 
-        _formatBarHost.Background = new SolidColorBrush(theme.IsDark
-            ? Color.FromArgb(22, 255, 255, 255)
-            : Color.FromArgb(95, 255, 255, 255));
-
-        _footerHost.Background = new SolidColorBrush(theme.IsDark
-            ? Color.FromArgb(26, 255, 255, 255)
-            : Color.FromArgb(115, 255, 255, 255));
-
-        _noteSwitcher.Foreground = theme.TextPrimary;
-        _noteSwitcher.Background = theme.ControlSurface;
-        _noteSwitcher.BorderBrush = theme.CardStroke;
+        _formatBarHost.Background = theme.CardFill;
+        _footerHost.Background = SubWindowChrome.SidebarCanvas(theme);
 
         _editor.Foreground = theme.TextPrimary;
         _editor.CaretBrush = theme.TextPrimary;
@@ -1144,8 +1144,6 @@ public sealed class FloatingNotesWindow : Window
 
         foreach (var btn in _formatButtons)
         {
-            btn.Background = theme.ControlSurface;
-            btn.BorderBrush = theme.CardStroke;
             btn.Foreground = theme.TextPrimary;
         }
 
@@ -1155,20 +1153,18 @@ public sealed class FloatingNotesWindow : Window
     private void ApplyHeaderButtonStates()
     {
         var theme = _theme;
-        var (accentTop, accentBottom) = PaletteTheme.TileFill(IconTint.Blue);
-        var activeBg = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)56 : (byte)38, accentTop.R, accentTop.G, accentTop.B));
-        var activeBorder = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)130 : (byte)110, accentTop.R, accentTop.G, accentTop.B));
-        var activeFg = new SolidColorBrush(theme.IsDark ? accentTop : accentBottom);
+        var activeBg = theme.TintedSurface(IconTint.Blue);
+        var activeBorder = theme.TintedBorder(IconTint.Blue);
 
         void StyleButton(Button button, TextBlock glyph, bool active, bool destructive = false)
         {
             button.Background = active ? activeBg : Brushes.Transparent;
             button.BorderBrush = active ? activeBorder : Brushes.Transparent;
-            button.BorderThickness = new Thickness(1);
+            button.BorderThickness = active ? new Thickness(1) : new Thickness(0);
             glyph.Foreground = destructive
                 ? theme.Destructive
                 : active
-                    ? activeFg
+                    ? theme.Accent
                     : theme.TextSecondary;
         }
 
@@ -1194,13 +1190,14 @@ public sealed class FloatingNotesWindow : Window
 
         var button = new Button
         {
-            Width = 27,
-            Height = 27,
+            Width = 28,
+            Height = 28,
+            MinHeight = 28,
             Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(7),
             Content = glyph,
         };
-        button.Classes.Add("palette-bar");
+        button.Classes.Add("bar-button");
+        button.Classes.Add("rounded");
         ToolTip.SetTip(button, tooltip);
         return (button, glyph);
     }
@@ -1217,20 +1214,17 @@ public sealed class FloatingNotesWindow : Window
         var button = new Button
         {
             Height = 24,
+            MinHeight = 24,
             MinWidth = 28,
             Padding = new Thickness(7, 0),
-            CornerRadius = new CornerRadius(6),
-            BorderThickness = new Thickness(1),
             FontFamily = glyph ? PaletteTheme.GlyphFont : monospace ? PaletteTheme.MonoFont : FontFamily.Default,
             FontSize = glyph ? 12.5 : monospace ? 11 : 12,
             FontWeight = weight,
             FontStyle = style,
             Content = label,
-            Focusable = false,
-            Cursor = new Cursor(StandardCursorType.Hand),
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
         };
+        button.Classes.Add("bar-button");
+        button.Classes.Add("rounded");
         button.Click += (_, _) => onClick();
         ToolTip.SetTip(button, tooltip);
         _formatButtons.Add(button);

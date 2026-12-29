@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Winstinct.Core.Settings;
 using Winstinct.Features.Updates;
 using Winstinct.Launcher;
 using Winstinct.Services;
@@ -28,6 +29,7 @@ public sealed class WelcomeWizardWindow : Window
 
     private readonly AppCore _core;
     private readonly Grid _windowRoot;
+    private readonly SubWindowGlassOverlay _glassOverlay;
     private readonly Grid _topChrome;
     private readonly TextBlock _brandLabel;
     private readonly TextBlock _stepCounterText;
@@ -35,9 +37,7 @@ public sealed class WelcomeWizardWindow : Window
     private readonly Rectangle _footerDivider;
     private readonly StackPanel _dotsHost;
     private readonly Button _backButton;
-    private readonly TextBlock _backLabel;
     private readonly Button _secondaryActionButton;
-    private readonly TextBlock _secondaryActionLabel;
     private readonly Button _nextButton;
     private readonly TextBlock _nextLabel;
 
@@ -57,11 +57,11 @@ public sealed class WelcomeWizardWindow : Window
         Height = 480;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        SubWindowChrome.Configure(this, titleBarHeight: 40);
-        TransparencyLevelHint = [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.None];
-        Background = Brushes.Transparent;
+        SubWindowChrome.ConfigureTranslucentWindow(this, titleBarHeight: 40);
 
         SubWindowChrome.ApplyWindowIcon(this);
+
+        _glassOverlay = new SubWindowGlassOverlay { CornerRadiusValue = 8 };
 
         // Top draggable chrome (height 40 & CaptionButtonsRightMargin clear top-right Windows caption controls cleanly).
         _topChrome = new Grid
@@ -128,19 +128,12 @@ public sealed class WelcomeWizardWindow : Window
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        _backLabel = new TextBlock { Text = L.T("Back", "上一步"), FontSize = 13, FontWeight = FontWeight.Medium };
         _backButton = new Button
         {
-            Height = 32,
-            Padding = new Thickness(14, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
             HorizontalAlignment = HorizontalAlignment.Left,
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = _backLabel,
+            Content = L.T("Back", "上一步"),
         };
+        _backButton.Classes.Add("modal-cancel");
         _backButton.Click += (_, _) => GoToStep(_stepIndex - 1);
         footer.Children.Add(_backButton);
 
@@ -162,40 +155,30 @@ public sealed class WelcomeWizardWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
         };
 
-        _secondaryActionLabel = new TextBlock { Text = L.T("Open Settings", "打开设置"), FontSize = 12.5, FontWeight = FontWeight.Medium };
         _secondaryActionButton = new Button
         {
-            Height = 32,
-            Padding = new Thickness(13, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            VerticalContentAlignment = VerticalAlignment.Center,
-            HorizontalContentAlignment = HorizontalAlignment.Center,
             IsVisible = false,
-            Content = _secondaryActionLabel,
+            Content = L.T("Open Settings", "打开设置"),
         };
+        _secondaryActionButton.Classes.Add("modal-secondary");
         _secondaryActionButton.Click += (_, _) => FinishAndOpenSettings();
 
         _nextLabel = new TextBlock
         {
             FontSize = 13,
             FontWeight = FontWeight.SemiBold,
-            Foreground = Brushes.White,
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center,
         };
         _nextButton = new Button
         {
-            Height = 32,
-            Padding = new Thickness(16, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            VerticalContentAlignment = VerticalAlignment.Center,
-            HorizontalContentAlignment = HorizontalAlignment.Center,
+            Height = 34,
+            MinHeight = 34,
+            Padding = new Thickness(18, 0),
+            CornerRadius = new CornerRadius(17),
             Content = _nextLabel,
         };
+        _nextButton.Classes.Add("glass-accent");
         _nextButton.Click += (_, _) =>
         {
             if (_stepIndex < TotalSteps - 1)
@@ -223,11 +206,14 @@ public sealed class WelcomeWizardWindow : Window
         Grid.SetRow(_stepHost, 1);
         Grid.SetRow(_footerDivider, 2);
         Grid.SetRow(footer, 3);
+        Grid.SetRow(_glassOverlay, 0);
+        Grid.SetRowSpan(_glassOverlay, 4);
 
         _windowRoot.Children.Add(_topChrome);
         _windowRoot.Children.Add(_stepHost);
         _windowRoot.Children.Add(_footerDivider);
         _windowRoot.Children.Add(footer);
+        _windowRoot.Children.Add(_glassOverlay);
         Content = _windowRoot;
 
         WireEvents();
@@ -295,6 +281,8 @@ public sealed class WelcomeWizardWindow : Window
             ApplyChromeTheme();
         };
 
+        _core.SettingsChanged += OnCoreSettingsChanged;
+
         AddHandler(InputElement.KeyDownEvent, (_, e) =>
         {
             if (e.Key == Key.Escape)
@@ -315,7 +303,24 @@ public sealed class WelcomeWizardWindow : Window
             }
         }, RoutingStrategies.Tunnel);
 
-        Closed += (_, _) => IsOpen = false;
+        Closed += (_, _) =>
+        {
+            IsOpen = false;
+            _core.SettingsChanged -= OnCoreSettingsChanged;
+        };
+    }
+
+    private void OnCoreSettingsChanged(SettingsDiff diff)
+    {
+        if (!diff.Affects(SettingsSection.Appearance) && !diff.Affects(SettingsSection.General)) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsOpen) return;
+            SyncRequestedThemeFromSettings();
+            _theme = ResolveTheme();
+            RenderCurrentStep();
+            ApplyChromeTheme();
+        });
     }
 
     private void ProbeEverythingStatusAsync()
@@ -410,17 +415,11 @@ public sealed class WelcomeWizardWindow : Window
                 VerticalAlignment = VerticalAlignment.Center,
             };
             RenderOptions.SetBitmapInterpolationMode(heroLogo, BitmapInterpolationMode.HighQuality);
-            heroStack.Children.Add(new Border
-            {
-                Width = 68,
-                Height = 68,
-                CornerRadius = new CornerRadius(18),
-                Background = theme.CardFill,
-                BorderBrush = theme.CardStroke,
-                BorderThickness = new Thickness(1),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Child = heroLogo,
-            });
+            var heroLogoCard = SubWindowChrome.CreateGlassCard(heroLogo, cornerRadius: 18);
+            heroLogoCard.Width = 68;
+            heroLogoCard.Height = 68;
+            heroLogoCard.HorizontalAlignment = HorizontalAlignment.Center;
+            heroStack.Children.Add(heroLogoCard);
         }
 
         heroStack.Children.Add(new TextBlock
@@ -476,15 +475,10 @@ public sealed class WelcomeWizardWindow : Window
         Grid.SetColumn(caps, 1);
         hotkeyRow.Children.Add(caps);
 
-        root.Children.Add(new Border
-        {
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(14),
-            Padding = new Thickness(18, 14),
-            Child = hotkeyRow,
-        });
+        root.Children.Add(SubWindowChrome.CreateGlassCard(
+            hotkeyRow,
+            padding: new Thickness(18, 14),
+            cornerRadius: 14));
 
         // Subtle highlight chips
         var chips = new StackPanel
@@ -669,35 +663,25 @@ public sealed class WelcomeWizardWindow : Window
             var actBtn = new Button
             {
                 Height = 30,
-                Padding = new Thickness(12, 0),
-                CornerRadius = new CornerRadius(8),
-                Background = theme.ControlSurface,
-                BorderBrush = theme.CardStroke,
-                BorderThickness = new Thickness(1),
-                Cursor = new Cursor(StandardCursorType.Hand),
                 VerticalAlignment = VerticalAlignment.Center,
                 Content = new TextBlock
                 {
                     Text = actionText,
                     FontSize = 12,
                     FontWeight = FontWeight.Medium,
-                    Foreground = theme.TextPrimary,
+                    VerticalAlignment = VerticalAlignment.Center,
                 },
             };
+            actBtn.Classes.Add("glass-pill");
             actBtn.Click += (_, _) => actionCallback();
             Grid.SetColumn(actBtn, 2);
             evGrid.Children.Add(actBtn);
         }
 
-        root.Children.Add(new Border
-        {
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(14),
-            Padding = new Thickness(16, 14),
-            Child = evGrid,
-        });
+        root.Children.Add(SubWindowChrome.CreateGlassCard(
+            evGrid,
+            padding: new Thickness(16, 14),
+            cornerRadius: 14));
 
         // Quick keyboard tips card
         var tips = new Grid { ColumnSpacing = 12, RowSpacing = 8 };
@@ -711,15 +695,10 @@ public sealed class WelcomeWizardWindow : Window
         AddShortcutHint(tips, 1, 0, ["Ctrl", ","], L.T("Open Settings", "打开设置"), theme);
         AddShortcutHint(tips, 1, 1, ["Esc"], L.T("Back / Clear / Dismiss", "返回 / 清空 / 隐藏"), theme);
 
-        root.Children.Add(new Border
-        {
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(14),
-            Padding = new Thickness(16, 12),
-            Child = tips,
-        });
+        root.Children.Add(SubWindowChrome.CreateGlassCard(
+            tips,
+            padding: new Thickness(16, 12),
+            cornerRadius: 14));
 
         return root;
     }
@@ -783,15 +762,10 @@ public sealed class WelcomeWizardWindow : Window
                 TextWrapping = TextWrapping.Wrap,
             });
 
-            var card = new Border
-            {
-                Background = theme.CardFill,
-                BorderBrush = theme.CardStroke,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(13),
-                Padding = new Thickness(13, 12),
-                Child = cardStack,
-            };
+            var card = SubWindowChrome.CreateGlassCard(
+                cardStack,
+                padding: new Thickness(13, 12),
+                cornerRadius: 13);
             Grid.SetRow(card, i / 2);
             Grid.SetColumn(card, i % 2);
             grid.Children.Add(card);
@@ -890,49 +864,11 @@ public sealed class WelcomeWizardWindow : Window
     private void ApplyChromeTheme()
     {
         var theme = _theme;
-        _windowRoot.Background = theme.IsDark
-            ? new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                GradientStops =
-                {
-                    new GradientStop(Color.FromArgb(248, 17, 22, 34), 0),
-                    new GradientStop(Color.FromArgb(248, 12, 16, 26), 0.55),
-                    new GradientStop(Color.FromArgb(248, 16, 21, 35), 1),
-                },
-            }
-            : new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                GradientStops =
-                {
-                    new GradientStop(Color.FromArgb(250, 243, 247, 254), 0),
-                    new GradientStop(Color.FromArgb(250, 235, 241, 251), 0.55),
-                    new GradientStop(Color.FromArgb(250, 241, 246, 253), 1),
-                },
-            };
+        _windowRoot.Background = SubWindowChrome.WindowCanvas(theme, _core.Settings.LiquidGlassIntensity);
+        _glassOverlay.IsDark = theme.IsDark;
 
         _brandLabel.Foreground = theme.TextPrimary;
         _stepCounterText.Foreground = theme.TextTertiary;
         _footerDivider.Fill = theme.Separator;
-
-        _backLabel.Foreground = theme.TextPrimary;
-        _backButton.Background = theme.ControlSurface;
-        _backButton.BorderBrush = theme.CardStroke;
-
-        _secondaryActionLabel.Foreground = theme.TextPrimary;
-        _secondaryActionButton.Background = theme.ControlSurface;
-        _secondaryActionButton.BorderBrush = theme.CardStroke;
-
-        var (top, bottom) = PaletteTheme.TileFill(IconTint.Blue);
-        _nextButton.Background = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0.5, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(0.5, 1, RelativeUnit.Relative),
-            GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) },
-        };
-        _nextButton.BorderBrush = theme.SelectionStroke;
     }
 }

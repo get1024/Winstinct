@@ -5,6 +5,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Winstinct.Core.CustomCommands;
 using Winstinct.Core.DeepLinks;
+using Winstinct.Launcher;
 using Winstinct.Palette;
 using Winstinct.Services;
 using Winstinct.UI;
@@ -144,15 +145,15 @@ public sealed class CustomCommandsScreen(AppCore core, IPaletteHost host) : IPal
         });
 
         var badges = new WrapPanel { Orientation = Orientation.Horizontal };
-        badges.Children.Add(MakePill(CustomCommandsFeature.DescribeShell(entry.Shell), null, theme));
-        badges.Children.Add(MakePill(CustomCommandsFeature.DescribeOutputMode(entry.OutputMode), null, theme));
+        badges.Children.Add(MakeStyledPill(CustomCommandsFeature.DescribeShell(entry.Shell), theme));
+        badges.Children.Add(MakeStyledPill(CustomCommandsFeature.DescribeOutputMode(entry.OutputMode), theme));
         if (entry.RequiresConfirmation)
         {
-            badges.Children.Add(MakePill(L.T("Confirm", "需确认"), "\uE7BA", theme));
+            badges.Children.Add(MakeStyledPill(L.T("Confirm", "需确认"), theme, IconTint.Orange));
         }
         if (entry.IsPinned)
         {
-            badges.Children.Add(MakePill(L.Pinned, "\uE718", theme));
+            badges.Children.Add(MakeStyledPill(L.Pinned, theme, IconTint.Blue));
         }
         titleStack.Children.Add(badges);
         Grid.SetColumn(titleStack, 1);
@@ -168,23 +169,18 @@ public sealed class CustomCommandsScreen(AppCore core, IPaletteHost host) : IPal
             FontWeight = FontWeight.SemiBold,
             Foreground = theme.TextSecondary,
         });
-        cmdSection.Children.Add(new Border
-        {
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-            Padding = new Thickness(12, 10),
-            Child = new SelectableTextBlock
+        cmdSection.Children.Add(PreviewUi.CreateGlassCard(
+            new SelectableTextBlock
             {
                 Text = entry.Command,
                 FontFamily = PaletteTheme.MonoFont,
                 FontSize = 12,
                 LineHeight = 18,
-                Foreground = theme.TextPrimary,
+                Foreground = theme.InlineCodeInk,
                 TextWrapping = TextWrapping.Wrap,
             },
-        });
+            padding: new Thickness(12, 10),
+            cornerRadius: PaletteTheme.Radius.CodeBlock));
         stack.Children.Add(cmdSection);
 
         // Declared arguments
@@ -205,7 +201,7 @@ public sealed class CustomCommandsScreen(AppCore core, IPaletteHost host) : IPal
                 var chipLabel = string.IsNullOrEmpty(arg.DefaultValue)
                     ? $"${i + 1}: {arg.Name}"
                     : $"${i + 1}: {arg.Name} = {arg.DefaultValue}";
-                chips.Children.Add(MakePill(chipLabel, null, theme));
+                chips.Children.Add(MakeStyledPill(chipLabel, theme, monospace: true));
             }
             argSection.Children.Add(chips);
             stack.Children.Add(argSection);
@@ -230,7 +226,7 @@ public sealed class CustomCommandsScreen(AppCore core, IPaletteHost host) : IPal
             theme));
         stack.Children.Add(infoSection);
 
-        return new ScrollViewer
+        var scroller = new ScrollViewer
         {
             Focusable = false,
             Padding = new Thickness(16, 10, 16, 14),
@@ -238,6 +234,8 @@ public sealed class CustomCommandsScreen(AppCore core, IPaletteHost host) : IPal
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             Content = stack,
         };
+        EdgeDissolve.AttachToScrollViewer(scroller, topBand: 32, bottomBand: 28);
+        return scroller;
     }
 
     public void Deactivate() { }
@@ -344,37 +342,18 @@ public sealed class CustomCommandsScreen(AppCore core, IPaletteHost host) : IPal
         }
     });
 
-    private static Border MakePill(string text, string? leadingGlyph, PaletteTheme theme)
+    private static Border MakeStyledPill(string text, PaletteTheme theme, IconTint? tint = null, bool monospace = false)
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        if (!string.IsNullOrEmpty(leadingGlyph))
-        {
-            row.Children.Add(new TextBlock
-            {
-                Text = leadingGlyph,
-                FontFamily = PaletteTheme.GlyphFont,
-                FontSize = 10.5,
-                Foreground = theme.TextSecondary,
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-        }
-        row.Children.Add(new TextBlock
-        {
-            Text = text,
-            FontSize = 11,
-            FontWeight = FontWeight.Medium,
-            Foreground = theme.TextSecondary,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        return new Border
-        {
-            Background = theme.ControlSurface,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(7),
-            Padding = new Thickness(7, 2),
-            Margin = new Thickness(0, 0, 6, 4),
-            Child = row,
-        };
+        var pill = PreviewUi.MakePill(
+            text,
+            theme,
+            fontSize: 11,
+            cornerRadius: PaletteTheme.Radius.KeyCap,
+            foreground: tint.HasValue ? theme.TextPrimary : theme.TextSecondary,
+            background: tint is { } t ? theme.TintedSurface(t) : theme.ControlSurface,
+            borderBrush: tint is { } bt ? theme.TintedBorder(bt) : null,
+            monospace: monospace);
+        pill.Margin = new Thickness(0, 0, 6, 4);
+        return pill;
     }
 }

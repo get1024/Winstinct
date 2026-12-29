@@ -181,43 +181,28 @@ public sealed class AppUninstallerScreen(AppCore core, IPaletteHost host) : IPal
                 FontWeight = FontWeight.SemiBold,
                 Foreground = theme.TextSecondary,
             });
-            cmdStack.Children.Add(new Border
-            {
-                Background = theme.CardFill,
-                BorderBrush = theme.CardStroke,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(10, 8),
-                Child = new SelectableTextBlock
+            cmdStack.Children.Add(PreviewUi.CreateGlassCard(
+                new SelectableTextBlock
                 {
                     Text = app.UninstallString,
                     FontFamily = PaletteTheme.MonoFont,
                     FontSize = 11.5,
-                    Foreground = theme.TextPrimary,
+                    Foreground = theme.InlineCodeInk,
                     TextWrapping = TextWrapping.Wrap,
                 },
-            });
+                padding: new Thickness(10, 8),
+                cornerRadius: PaletteTheme.Radius.CodeBlock));
             stack.Children.Add(cmdStack);
         }
 
-        stack.Children.Add(new Border
-        {
-            Background = theme.ControlSurface,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(11, 8),
-            Child = new TextBlock
-            {
-                Text = L.T("Press Enter to scan AppData, ProgramData, Start Menu & Desktop leftovers safely (Recycle Bin only).",
-                    "按 Enter 安全扫描 AppData、ProgramData、开始菜单与桌面残留（仅移至回收站）。"),
-                FontSize = 12,
-                Foreground = theme.TextSecondary,
-                TextWrapping = TextWrapping.Wrap,
-            },
-        });
+        stack.Children.Add(PreviewUi.CreateNoticeBanner(
+            "\uE946",
+            L.T("Press Enter to scan AppData, ProgramData, Start Menu & Desktop leftovers safely (Recycle Bin only).",
+                "按 Enter 安全扫描 AppData、ProgramData、开始菜单与桌面残留（仅移至回收站）。"),
+            NoticeBannerTone.Info,
+            theme));
 
-        return new ScrollViewer
+        var scroller = new ScrollViewer
         {
             Focusable = false,
             Padding = new Thickness(16, 10, 16, 14),
@@ -225,6 +210,8 @@ public sealed class AppUninstallerScreen(AppCore core, IPaletteHost host) : IPal
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             Content = stack,
         };
+        EdgeDissolve.AttachToScrollViewer(scroller, topBand: 32, bottomBand: 28);
+        return scroller;
     }
 
     public void Deactivate() { }

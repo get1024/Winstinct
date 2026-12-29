@@ -33,7 +33,6 @@ public sealed class CreateEventScreen : IPaletteScreen
     private readonly TextBlock _headerTitle;
     private readonly TextBlock _headerHint;
     private readonly List<TextBlock> _fieldLabels = [];
-    private readonly List<TextBox> _inputBoxes = [];
     private readonly TextBox _titleBox;
     private readonly TextBox _dateBox;
     private readonly TextBox _timeBox;
@@ -44,10 +43,11 @@ public sealed class CreateEventScreen : IPaletteScreen
     private readonly TextBlock _detectedProviderText;
     private readonly TextBox _locationBox;
     private readonly TextBox _notesBox;
-    private readonly TextBlock _errorText;
+    private readonly ContentControl _errorHost;
     private readonly Button _cancelButton;
     private readonly Button _saveButton;
 
+    private string? _errorMessage;
     private PaletteTheme _theme;
 
     public string Placeholder => string.Empty;
@@ -103,13 +103,16 @@ public sealed class CreateEventScreen : IPaletteScreen
         header.Children.Add(_headerHint);
         root.Children.Add(header);
 
+        _errorHost = new ContentControl { IsVisible = false };
+        root.Children.Add(_errorHost);
+
         // Title field
         var titleStack = new StackPanel { Spacing = 4 };
         _titleBox = CreateInputBox(
             string.Empty,
             L.T("e.g. Weekly Product Sync", "例如：每周产品同步会"));
         titleStack.Children.Add(CreateFieldLabel(L.T("Event Title", "事件标题")));
-        titleStack.Children.Add(_titleBox);
+        titleStack.Children.Add(PreviewUi.CreateFormField(_titleBox));
         root.Children.Add(titleStack);
 
         // Date + Time + Duration row
@@ -129,20 +132,20 @@ public sealed class CreateEventScreen : IPaletteScreen
             }
         };
         dateStack.Children.Add(CreateFieldLabel(L.T("Date (YYYY-MM-DD)", "日期 (YYYY-MM-DD)")));
-        dateStack.Children.Add(_dateBox);
+        dateStack.Children.Add(PreviewUi.CreateFormField(_dateBox));
         scheduleGrid.Children.Add(dateStack);
 
         var timeStack = new StackPanel { Spacing = 4 };
         _timeBox = CreateInputBox(defaultStart.ToString("HH:mm", CultureInfo.InvariantCulture), "14:30", monospace: true);
         timeStack.Children.Add(CreateFieldLabel(L.T("Start Time (HH:mm)", "开始时间 (HH:mm)")));
-        timeStack.Children.Add(_timeBox);
+        timeStack.Children.Add(PreviewUi.CreateFormField(_timeBox));
         Grid.SetColumn(timeStack, 1);
         scheduleGrid.Children.Add(timeStack);
 
         var durStack = new StackPanel { Spacing = 4 };
         _durationBox = CreateInputBox("30", "30", monospace: true);
         durStack.Children.Add(CreateFieldLabel(L.T("Duration (min)", "时长 (分钟)")));
-        durStack.Children.Add(_durationBox);
+        durStack.Children.Add(PreviewUi.CreateFormField(_durationBox));
         Grid.SetColumn(durStack, 2);
         scheduleGrid.Children.Add(durStack);
 
@@ -183,7 +186,7 @@ public sealed class CreateEventScreen : IPaletteScreen
         };
         _detectedProviderPill = new Border
         {
-            CornerRadius = new CornerRadius(6),
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.KeyCap),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(6, 1),
             IsVisible = false,
@@ -198,7 +201,7 @@ public sealed class CreateEventScreen : IPaletteScreen
             L.T("https://meet.google.com/… or Zoom / Teams link", "https://meet.google.com/… 或飞书 / 腾讯会议 / Zoom 链接"),
             onTextChanged: UpdateDetectedProviderBadge);
         urlStack.Children.Add(urlHeader);
-        urlStack.Children.Add(_meetingUrlBox);
+        urlStack.Children.Add(PreviewUi.CreateFormField(_meetingUrlBox));
         linkLocGrid.Children.Add(urlStack);
 
         var locStack = new StackPanel { Spacing = 4 };
@@ -207,76 +210,40 @@ public sealed class CreateEventScreen : IPaletteScreen
             L.T("e.g. Room 4B / Remote", "例如：4B 会议室 / 线上"),
             onTextChanged: UpdateDetectedProviderBadge);
         locStack.Children.Add(CreateFieldLabel(L.T("Location", "地点")));
-        locStack.Children.Add(_locationBox);
+        locStack.Children.Add(PreviewUi.CreateFormField(_locationBox));
         Grid.SetColumn(locStack, 1);
         linkLocGrid.Children.Add(locStack);
         root.Children.Add(linkLocGrid);
 
         // Notes
         var notesStack = new StackPanel { Spacing = 4 };
-        _notesBox = new TextBox
-        {
-            PlaceholderText = L.T("Agenda, talking points, or dial-in info…", "会议议程、讨论要点或入会说明…"),
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
-            FontSize = 12.5,
-            MinHeight = 68,
-            MaxHeight = 86,
-            Padding = new Thickness(10, 7),
-            VerticalContentAlignment = VerticalAlignment.Top,
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(1),
-        };
+        _notesBox = PreviewUi.CreateFormTextBox(
+            watermark: L.T("Agenda, talking points, or dial-in info…", "会议议程、讨论要点或入会说明…"),
+            multiline: true,
+            fontSize: 12.5);
+        _notesBox.MinHeight = 68;
+        _notesBox.MaxHeight = 86;
         _notesBox.TextChanged += (_, _) =>
         {
             ClearError();
             UpdateDetectedProviderBadge();
         };
-        _inputBoxes.Add(_notesBox);
         notesStack.Children.Add(CreateFieldLabel(L.T("Notes", "备注")));
-        notesStack.Children.Add(_notesBox);
+        notesStack.Children.Add(PreviewUi.CreateFormField(_notesBox, padding: new Thickness(10, 8)));
         root.Children.Add(notesStack);
 
-        // Footer: Validation error + Cancel / Save
-        var footer = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 2, 0, 0) };
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        _errorText = new TextBlock
+        // Footer: Cancel / Save
+        var footer = new StackPanel
         {
-            FontSize = 12,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextWrapping = TextWrapping.Wrap,
-            IsVisible = false,
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 2, 0, 0),
         };
-        footer.Children.Add(_errorText);
 
-        _cancelButton = new Button
-        {
-            Content = L.Cancel,
-            Padding = new Thickness(14, 6),
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-        };
-        _cancelButton.Click += (_, _) => Cancel();
-        Grid.SetColumn(_cancelButton, 1);
+        _cancelButton = PreviewUi.CreateModalButton(L.Cancel, ModalButtonRole.Cancel, Cancel);
+        _saveButton = PreviewUi.CreateModalButton(L.T("Create Event", "创建日程"), ModalButtonRole.Primary, Save);
         footer.Children.Add(_cancelButton);
-
-        _saveButton = new Button
-        {
-            Content = L.T("Create Event", "创建日程"),
-            Padding = new Thickness(18, 6),
-            FontWeight = FontWeight.SemiBold,
-            Foreground = Brushes.White,
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(1),
-            BorderBrush = PaletteTheme.Transparent,
-            Cursor = new Cursor(StandardCursorType.Hand),
-        };
-        _saveButton.Click += (_, _) => Save();
-        Grid.SetColumn(_saveButton, 2);
         footer.Children.Add(_saveButton);
 
         root.Children.Add(footer);
@@ -287,6 +254,7 @@ public sealed class CreateEventScreen : IPaletteScreen
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             Content = root,
         };
+        EdgeDissolve.AttachToScrollViewer(_body, topBand: 32, bottomBand: 28);
 
         ApplyTheme(_theme);
     }
@@ -423,9 +391,8 @@ public sealed class CreateEventScreen : IPaletteScreen
         }
 
         var tint = ScheduleScreen.ProviderTint(match.Provider);
-        var (top, _) = PaletteTheme.TileFill(tint);
-        _detectedProviderPill.Background = new SolidColorBrush(Color.FromArgb(_theme.IsDark ? (byte)46 : (byte)32, top.R, top.G, top.B));
-        _detectedProviderPill.BorderBrush = new SolidColorBrush(Color.FromArgb(115, top.R, top.G, top.B));
+        _detectedProviderPill.Background = _theme.TintedSurface(tint);
+        _detectedProviderPill.BorderBrush = _theme.TintedBorder(tint);
         _detectedProviderText.Text = $"● {match.DisplayName}";
         _detectedProviderText.Foreground = _theme.TextPrimary;
         _detectedProviderPill.IsVisible = true;
@@ -433,16 +400,18 @@ public sealed class CreateEventScreen : IPaletteScreen
 
     private void ShowError(string message)
     {
-        _errorText.Text = message;
-        _errorText.IsVisible = true;
+        _errorMessage = message;
+        _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", message, NoticeBannerTone.Danger, _theme);
+        _errorHost.IsVisible = true;
     }
 
     private void ClearError()
     {
-        if (_errorText.IsVisible)
+        if (_errorHost.IsVisible)
         {
-            _errorText.IsVisible = false;
-            _errorText.Text = string.Empty;
+            _errorHost.IsVisible = false;
+            _errorHost.Content = null;
+            _errorMessage = null;
         }
     }
 
@@ -450,51 +419,38 @@ public sealed class CreateEventScreen : IPaletteScreen
     {
         _headerTitle.Foreground = theme.TextPrimary;
         _headerHint.Foreground = theme.TextTertiary;
-        _errorText.Foreground = theme.Destructive;
+
+        if (_errorHost.IsVisible && !string.IsNullOrEmpty(_errorMessage))
+        {
+            _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", _errorMessage, NoticeBannerTone.Danger, theme);
+        }
 
         foreach (var label in _fieldLabels)
         {
             label.Foreground = theme.TextSecondary;
         }
 
-        foreach (var box in _inputBoxes)
-        {
-            ScheduleScreen.StyleTextBox(box, theme);
-        }
-
         foreach (var chip in _quickChips)
         {
-            chip.Background = theme.KeyCapFill;
-            chip.BorderBrush = theme.KeyCapStroke;
-            if (chip.Content is TextBlock tb) tb.Foreground = theme.TextPrimary;
+            if (chip.Content is TextBlock tb) tb.Foreground = theme.TextSecondary;
         }
-
-        _cancelButton.Background = theme.ControlSurface;
-        _cancelButton.BorderBrush = theme.CardStroke;
-        _cancelButton.Foreground = theme.TextPrimary;
-
-        _saveButton.Background = PaletteTheme.TileBrush(IconTint.Blue);
 
         UpdateDetectedProviderBadge();
     }
 
     private Button CreateQuickChip(string label, Action onClick)
     {
-        var chip = new Button
-        {
-            Content = new TextBlock
+        var chip = PreviewUi.CreateBarButton(
+            new TextBlock
             {
                 Text = label,
                 FontSize = 11.5,
+                VerticalAlignment = VerticalAlignment.Center,
             },
-            Focusable = false,
-            Padding = new Thickness(8, 3),
-            Margin = new Thickness(0, 0, 6, 6),
-            CornerRadius = new CornerRadius(7),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-        };
-        chip.Click += (_, _) => onClick();
+            onClick: onClick,
+            rounded: true,
+            compact: true);
+        chip.Margin = new Thickness(0, 0, 4, 4);
         _quickChips.Add(chip);
         return chip;
     }
@@ -508,13 +464,16 @@ public sealed class CreateEventScreen : IPaletteScreen
 
     private TextBox CreateInputBox(string initial, string placeholder, bool monospace = false, Action? onTextChanged = null)
     {
-        var box = ScheduleScreen.CreateInputBox(initial, placeholder, monospace);
+        var box = PreviewUi.CreateFormTextBox(
+            watermark: placeholder,
+            text: initial,
+            monospace: monospace,
+            fontSize: monospace ? 13 : 13.5);
         box.TextChanged += (_, _) =>
         {
             ClearError();
             onTextChanged?.Invoke();
         };
-        _inputBoxes.Add(box);
         return box;
     }
 

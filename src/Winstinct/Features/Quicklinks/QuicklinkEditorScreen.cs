@@ -24,11 +24,8 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
     private readonly ScrollViewer _root;
     private readonly TextBlock _headingText;
     private readonly TextBlock _subtitleText;
-    private readonly Border _errorBanner;
-    private readonly TextBlock _errorText;
+    private readonly ContentControl _errorHost;
     private readonly List<TextBlock> _fieldLabels = [];
-    private readonly List<TextBlock> _placeholders = [];
-    private readonly List<Border> _inputFrames = [];
     private readonly List<Button> _chipButtons = [];
     private readonly List<Control> _focusOrder = [];
 
@@ -37,13 +34,12 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
     private readonly TextBlock _linkHintText;
     private readonly TextBox _aliasBox;
     private readonly TextBox _openWithBox;
-    private readonly TextBox[] _textBoxes;
     private readonly CheckBox _pinnedCheck;
     private readonly Button _cancelButton;
     private readonly Button _saveButton;
-    private readonly TextBlock _cancelLabel;
-    private readonly TextBlock _saveLabel;
 
+    private string? _errorMessage;
+    private PaletteTheme _theme;
     private bool _initialized;
 
     public string Placeholder => "";
@@ -58,6 +54,7 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
         _core = core;
         _host = host;
         _existing = existing;
+        _theme = host.CurrentTheme;
 
         var form = new StackPanel { Spacing = 12 };
 
@@ -81,33 +78,22 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
         form.Children.Add(headerStack);
 
         // Validation error banner.
-        _errorText = new TextBlock
-        {
-            FontSize = 12.5,
-            TextWrapping = TextWrapping.Wrap,
-        };
-        _errorBanner = new Border
-        {
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(10, 7),
-            IsVisible = false,
-            Child = _errorText,
-        };
-        form.Children.Add(_errorBanner);
+        _errorHost = new ContentControl { IsVisible = false };
+        form.Children.Add(_errorHost);
 
         // Name field.
-        _nameBox = MakeTextBox(mono: false);
-        _nameBox.Text = existing?.Name ?? "";
+        _nameBox = PreviewUi.CreateFormTextBox(
+            watermark: L.T("e.g. Google Search, GitHub Issues", "例如：Google 搜索、GitHub Issues"),
+            text: existing?.Name);
         _nameBox.TextChanged += (_, _) => ClearError();
-        form.Children.Add(MakeFieldBlock(
-            L.Name,
-            _nameBox,
-            L.T("e.g. Google Search, GitHub Issues", "例如：Google 搜索、GitHub Issues")));
+        form.Children.Add(MakeFieldBlock(L.Name, _nameBox));
 
         // Link field + placeholder helper chips + live detection hint.
-        _linkBox = MakeTextBox(mono: true);
-        _linkBox.Text = existing?.Link ?? "";
+        _linkBox = PreviewUi.CreateFormTextBox(
+            watermark: "https://www.google.com/search?q={query}",
+            text: existing?.Link,
+            monospace: true,
+            fontSize: 13);
         _linkBox.TextChanged += (_, _) =>
         {
             ClearError();
@@ -115,10 +101,7 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
         };
 
         var linkGroup = new StackPanel { Spacing = 6 };
-        linkGroup.Children.Add(MakeFieldBlock(
-            L.T("Link", "链接"),
-            _linkBox,
-            "https://www.google.com/search?q={query}"));
+        linkGroup.Children.Add(MakeFieldBlock(L.T("Link", "链接"), _linkBox));
 
         var chipRow = new WrapPanel { Orientation = Orientation.Horizontal };
         var chipHintLabel = new TextBlock
@@ -151,19 +134,17 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
         twoCol.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         twoCol.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        _aliasBox = MakeTextBox(mono: false);
-        _aliasBox.Text = existing?.EffectiveAlias ?? "";
-        twoCol.Children.Add(MakeFieldBlock(
-            L.T("Alias / Keyword", "别名 / 关键词"),
-            _aliasBox,
-            L.T("Optional short trigger (e.g. g, gh)", "可选短触发词（如 g、gh）")));
+        _aliasBox = PreviewUi.CreateFormTextBox(
+            watermark: L.T("Optional short trigger (e.g. g, gh)", "可选短触发词（如 g、gh）"),
+            text: existing?.EffectiveAlias);
+        twoCol.Children.Add(MakeFieldBlock(L.T("Alias / Keyword", "别名 / 关键词"), _aliasBox));
 
-        _openWithBox = MakeTextBox(mono: true);
-        _openWithBox.Text = existing?.OpenWith ?? "";
-        var openWithBlock = MakeFieldBlock(
-            L.T("Open With", "打开方式"),
-            _openWithBox,
-            L.T("Optional app (e.g. msedge.exe)", "可选程序（如 msedge.exe）"));
+        _openWithBox = PreviewUi.CreateFormTextBox(
+            watermark: L.T("Optional app (e.g. msedge.exe)", "可选程序（如 msedge.exe）"),
+            text: existing?.OpenWith,
+            monospace: true,
+            fontSize: 13);
+        var openWithBlock = MakeFieldBlock(L.T("Open With", "打开方式"), _openWithBox);
         Grid.SetColumn(openWithBlock, 1);
         twoCol.Children.Add(openWithBlock);
         form.Children.Add(twoCol);
@@ -189,35 +170,8 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
             VerticalAlignment = VerticalAlignment.Center,
         };
 
-        _cancelLabel = new TextBlock { Text = L.Cancel, FontSize = 13, FontWeight = FontWeight.SemiBold };
-        _cancelButton = new Button
-        {
-            Height = 32,
-            Padding = new Thickness(14, 0),
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = _cancelLabel,
-        };
-        _cancelButton.Click += (_, _) => Cancel();
-
-        _saveLabel = new TextBlock
-        {
-            Text = L.Save,
-            FontSize = 13,
-            FontWeight = FontWeight.SemiBold,
-            Foreground = Brushes.White,
-        };
-        _saveButton = new Button
-        {
-            Height = 32,
-            Padding = new Thickness(16, 0),
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = _saveLabel,
-        };
-        _saveButton.Click += (_, _) => Save();
+        _cancelButton = PreviewUi.CreateModalButton(L.Cancel, ModalButtonRole.Cancel, Cancel);
+        _saveButton = PreviewUi.CreateModalButton(L.Save, ModalButtonRole.Primary, Save);
 
         buttonRow.Children.Add(_cancelButton);
         buttonRow.Children.Add(_saveButton);
@@ -225,7 +179,6 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
         footerRow.Children.Add(buttonRow);
         form.Children.Add(footerRow);
 
-        _textBoxes = [_nameBox, _linkBox, _aliasBox, _openWithBox];
         _focusOrder.AddRange([_nameBox, _linkBox, _aliasBox, _openWithBox, _pinnedCheck, _cancelButton, _saveButton]);
 
         _root = new ScrollViewer
@@ -236,9 +189,10 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Content = form,
         };
+        EdgeDissolve.AttachToScrollViewer(_root, topBand: 32, bottomBand: 28);
 
         UpdateLinkHint();
-        ApplyTheme(_host.CurrentTheme);
+        ApplyTheme(_theme);
     }
 
     public void Update(string query)
@@ -433,15 +387,18 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
 
     private void ShowError(string message)
     {
-        _errorText.Text = message;
-        _errorBanner.IsVisible = true;
+        _errorMessage = message;
+        _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", message, NoticeBannerTone.Danger, _theme);
+        _errorHost.IsVisible = true;
     }
 
     private void ClearError()
     {
-        if (_errorBanner.IsVisible)
+        if (_errorHost.IsVisible)
         {
-            _errorBanner.IsVisible = false;
+            _errorHost.IsVisible = false;
+            _errorHost.Content = null;
+            _errorMessage = null;
         }
     }
 
@@ -468,7 +425,7 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
         }
     }
 
-    private StackPanel MakeFieldBlock(string label, TextBox textBox, string placeholderText)
+    private StackPanel MakeFieldBlock(string label, TextBox textBox)
     {
         var labelBlock = new TextBlock
         {
@@ -478,120 +435,53 @@ public sealed class QuicklinkEditorScreen : IPaletteScreen
         };
         _fieldLabels.Add(labelBlock);
 
-        var prompt = new TextBlock
-        {
-            Text = placeholderText,
-            FontSize = textBox.FontSize,
-            FontFamily = textBox.FontFamily,
-            VerticalAlignment = VerticalAlignment.Center,
-            IsHitTestVisible = false,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            IsVisible = string.IsNullOrEmpty(textBox.Text),
-        };
-        textBox.TextChanged += (_, _) => prompt.IsVisible = string.IsNullOrEmpty(textBox.Text);
-        _placeholders.Add(prompt);
-
-        var inputGrid = new Grid();
-        inputGrid.Children.Add(prompt);
-        inputGrid.Children.Add(textBox);
-
-        var frame = new Border
-        {
-            CornerRadius = new CornerRadius(10),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(10, 7),
-            Child = inputGrid,
-        };
-        _inputFrames.Add(frame);
-
         var stack = new StackPanel { Spacing = 5 };
         stack.Children.Add(labelBlock);
-        stack.Children.Add(frame);
+        stack.Children.Add(PreviewUi.CreateFormField(textBox));
         return stack;
     }
 
-    private static TextBox MakeTextBox(bool mono) => new()
-    {
-        FontSize = mono ? 13 : 14,
-        FontFamily = mono ? PaletteTheme.MonoFont : FontFamily.Default,
-        Background = Brushes.Transparent,
-        BorderThickness = new Thickness(0),
-        Padding = new Thickness(0),
-        MinHeight = 20,
-        VerticalContentAlignment = VerticalAlignment.Center,
-        Classes = { "palette-search" },
-    };
-
     private void AddPlaceholderChip(WrapPanel parent, string label, string token)
     {
-        var btn = new Button
-        {
-            Height = 24,
-            Padding = new Thickness(8, 0),
-            Margin = new Thickness(0, 0, 5, 4),
-            CornerRadius = new CornerRadius(7),
-            BorderThickness = new Thickness(1),
-            Focusable = false,
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = new TextBlock
+        var btn = PreviewUi.CreateBarButton(
+            new TextBlock
             {
                 Text = label,
                 FontFamily = PaletteTheme.MonoFont,
                 FontSize = 11.5,
                 VerticalAlignment = VerticalAlignment.Center,
             },
-        };
-        btn.Click += (_, _) => InsertPlaceholderToken(token);
+            onClick: () => InsertPlaceholderToken(token),
+            rounded: true,
+            compact: true);
+        btn.Margin = new Thickness(0, 0, 4, 4);
         _chipButtons.Add(btn);
         parent.Children.Add(btn);
     }
 
     private void ApplyTheme(PaletteTheme theme)
     {
+        _theme = theme;
         _headingText.Foreground = theme.TextPrimary;
         _subtitleText.Foreground = theme.TextSecondary;
         _linkHintText.Foreground = theme.TextTertiary;
-        _pinnedCheck.Foreground = theme.TextPrimary;
-        _cancelLabel.Foreground = theme.TextPrimary;
 
-        QuicklinksScreen.StyleErrorBanner(_errorBanner, _errorText, theme);
+        if (_errorHost.IsVisible && !string.IsNullOrEmpty(_errorMessage))
+        {
+            _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", _errorMessage, NoticeBannerTone.Danger, theme);
+        }
 
         foreach (var label in _fieldLabels)
         {
             label.Foreground = theme.TextSecondary;
         }
 
-        foreach (var prompt in _placeholders)
-        {
-            prompt.Foreground = theme.TextTertiary;
-        }
-
-        foreach (var frame in _inputFrames)
-        {
-            frame.Background = theme.ControlSurface;
-            frame.BorderBrush = theme.CardStroke;
-        }
-
-        foreach (var tb in _textBoxes)
-        {
-            tb.Foreground = theme.TextPrimary;
-            tb.CaretBrush = theme.TextPrimary;
-        }
-
         foreach (var chip in _chipButtons)
         {
-            chip.Background = theme.CardFill;
-            chip.BorderBrush = theme.CardStroke;
             if (chip.Content is TextBlock tb)
             {
-                tb.Foreground = theme.TextPrimary;
+                tb.Foreground = theme.TextSecondary;
             }
         }
-
-        _cancelButton.Background = theme.ControlSurface;
-        _cancelButton.BorderBrush = theme.CardStroke;
-
-        _saveButton.Background = PaletteTheme.TileBrush(IconTint.Blue);
-        _saveButton.BorderBrush = theme.SelectionStroke;
     }
 }

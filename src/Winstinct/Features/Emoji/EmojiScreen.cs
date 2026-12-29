@@ -42,17 +42,15 @@ public sealed class EmojiScreen : IPaletteScreen
         (EmojiSkinTone.Dark, "👋🏿"),
     ];
 
-    private const double FirstHeaderHeight = 26;
-    private const double SectionHeaderHeight = 34;
-    private const double TileRowHeight = 52;
+    private const double FirstHeaderHeight = 28;
+    private const double SectionHeaderHeight = 38;
+    private const double TileSpacing = PaletteTheme.Spacing.Md;
 
     private readonly AppCore _core;
     private readonly IPaletteHost _host;
 
     private readonly Grid _root;
-    private readonly Border _topBar;
     private readonly TextBlock _statusText;
-    private readonly Border _skinToneCapsule;
     private readonly List<(EmojiSkinTone Tone, Button Button)> _skinToneButtons = [];
 
     private readonly ScrollViewer _scroller;
@@ -62,8 +60,6 @@ public sealed class EmojiScreen : IPaletteScreen
     private readonly TextBlock _emptyGlyph;
     private readonly TextBlock _emptyText;
 
-    private readonly Border _detailBar;
-    private readonly Border _detailGlyphCard;
     private readonly TextBlock _detailGlyph;
     private readonly TextBlock _detailPrimaryName;
     private readonly TextBlock _detailSecondaryName;
@@ -91,6 +87,8 @@ public sealed class EmojiScreen : IPaletteScreen
     public IReadOnlyList<Row> Rows => [];
     public Control CustomBody => _root;
     public string? FilterButtonTitle => CategoryTitle(_category);
+    public string? FilterButtonGlyph => CategoryGlyph(_category);
+    public double? FilterMenuWidth => PaletteTheme.Size.EmojiCategoryMenuWidth;
     public int ActiveFilterIndex => Array.IndexOf(AllCategories, _category);
     public string? CustomPrimaryTitle => SelectedEntry is not null ? L.Paste : null;
     public event Action? RowsChanged { add { } remove { } }
@@ -137,18 +135,8 @@ public sealed class EmojiScreen : IPaletteScreen
         foreach (var (tone, previewGlyph) in SkinToneOptions)
         {
             var capturedTone = tone;
-            var btn = new Button
-            {
-                Width = 30,
-                Height = 25,
-                Padding = new Thickness(0),
-                CornerRadius = new CornerRadius(7),
-                BorderThickness = new Thickness(1),
-                Focusable = false,
-                Cursor = new Cursor(StandardCursorType.Hand),
-                HorizontalContentAlignment = HorizontalAlignment.Center,
-                VerticalContentAlignment = VerticalAlignment.Center,
-                Content = new TextBlock
+            var btn = PreviewUi.CreateBarButton(
+                new TextBlock
                 {
                     Text = previewGlyph,
                     FontFamily = EmojiFont,
@@ -156,30 +144,28 @@ public sealed class EmojiScreen : IPaletteScreen
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
                 },
-            };
-            ToolTip.SetTip(btn, SkinToneLabel(capturedTone));
-            btn.Click += (_, _) => SetSkinTone(capturedTone);
+                onClick: () => SetSkinTone(capturedTone),
+                rounded: true,
+                compact: true,
+                tooltip: SkinToneLabel(capturedTone));
+            btn.Width = 28;
+            btn.Height = 26;
+            btn.MinHeight = 26;
+            btn.Padding = new Thickness(0);
             _skinToneButtons.Add((capturedTone, btn));
             toneStack.Children.Add(btn);
         }
 
-        _skinToneCapsule = new Border
-        {
-            CornerRadius = new CornerRadius(10),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(2),
-            Child = toneStack,
-        };
-        Grid.SetColumn(_skinToneCapsule, 1);
-        topGrid.Children.Add(_skinToneCapsule);
+        var skinToneCapsule = PreviewUi.CreateGlassCard(toneStack, padding: new Thickness(2));
+        Grid.SetColumn(skinToneCapsule, 1);
+        topGrid.Children.Add(skinToneCapsule);
 
-        _topBar = new Border
+        var topBar = new Border
         {
-            Padding = new Thickness(16, 2, 16, 7),
-            BorderThickness = new Thickness(0, 0, 0, 1),
+            Padding = new Thickness(PaletteTheme.Size.EmojiGridInset, 2, PaletteTheme.Size.EmojiGridInset, 4),
             Child = topGrid,
         };
-        _root.Children.Add(_topBar);
+        _root.Children.Add(topBar);
 
         // Row 1: Virtualized multi-column emoji grid + empty state.
         var bodyStage = new Grid();
@@ -202,11 +188,12 @@ public sealed class EmojiScreen : IPaletteScreen
         _scroller = new ScrollViewer
         {
             Focusable = false,
-            Padding = new Thickness(12, 4, 12, 8),
+            Padding = new Thickness(PaletteTheme.Size.EmojiGridInset, PaletteTheme.Spacing.Xs, PaletteTheme.Size.EmojiGridInset, PaletteTheme.Spacing.Md),
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             Content = _gridList,
         };
+        EdgeDissolve.AttachToScrollViewer(_scroller, topBand: 32, bottomBand: 28);
         bodyStage.Children.Add(_scroller);
 
         _emptyGlyph = new TextBlock
@@ -250,15 +237,10 @@ public sealed class EmojiScreen : IPaletteScreen
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        _detailGlyphCard = new Border
-        {
-            Width = 36,
-            Height = 36,
-            CornerRadius = new CornerRadius(10),
-            BorderThickness = new Thickness(1),
-            Child = _detailGlyph,
-        };
-        detailGrid.Children.Add(_detailGlyphCard);
+        var detailGlyphCard = PreviewUi.CreateGlassCard(_detailGlyph);
+        detailGlyphCard.Width = 36;
+        detailGlyphCard.Height = 36;
+        detailGrid.Children.Add(detailGlyphCard);
 
         var nameLine = new Grid { ColumnSpacing = 7 };
         nameLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -324,50 +306,43 @@ public sealed class EmojiScreen : IPaletteScreen
             FontWeight = FontWeight.Medium,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        _detailPinButton = new Button
-        {
-            Height = 26,
-            Padding = new Thickness(9, 0),
-            CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1),
-            Focusable = false,
-            Cursor = new Cursor(StandardCursorType.Hand),
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Content = new StackPanel
+        _detailPinButton = PreviewUi.CreateBarButton(
+            new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 Spacing = 5,
                 VerticalAlignment = VerticalAlignment.Center,
                 Children = { _detailPinGlyph, _detailPinLabel },
             },
-        };
-        ToolTip.SetTip(_detailPinButton, "Ctrl+Shift+P");
-        _detailPinButton.Click += (_, _) => TogglePinSelected();
+            onClick: TogglePinSelected,
+            rounded: true,
+            tooltip: "Ctrl+Shift+P");
         rightDetail.Children.Add(_detailUsageCount);
         rightDetail.Children.Add(_detailPinButton);
         Grid.SetColumn(rightDetail, 2);
         detailGrid.Children.Add(rightDetail);
 
-        _detailBar = new Border
+        var detailBar = new Border
         {
-            Padding = new Thickness(16, 6, 16, 6),
-            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(PaletteTheme.Size.EmojiGridInset, 4, PaletteTheme.Size.EmojiGridInset, 4),
             Child = detailGrid,
         };
-        Grid.SetRow(_detailBar, 2);
-        _root.Children.Add(_detailBar);
+        Grid.SetRow(detailBar, 2);
+        _root.Children.Add(detailBar);
 
         ApplyTheme(_theme);
     }
 
     public IReadOnlyList<MenuItem> FilterMenuItems() =>
-        AllCategories.Select(cat => new MenuItem(CategoryTitle(cat), CategoryGlyph(cat), () =>
+        AllCategories.Select((cat, idx) => new MenuItem(CategoryTitle(cat), CategoryGlyph(cat), () =>
         {
             _category = cat;
             RebuildGrid(preserveSelection: false, resetScroll: true);
             _host.RequestCustomBodyRefresh();
-        })).ToList();
+        })
+        {
+            StartsSection = idx == 1,
+        }).ToList();
 
     public void Update(string query)
     {
@@ -507,6 +482,7 @@ public sealed class EmojiScreen : IPaletteScreen
         var previousOffset = _scroller.Offset;
 
         var sections = BuildSections();
+        var cellSize = ComputeCellSize(_columns);
         var visualRows = new List<GridVisualRow>(sections.Count * 8);
         var tileRows = new List<GridTileRow>(sections.Count * 7);
         var totalTiles = 0;
@@ -525,6 +501,7 @@ public sealed class EmojiScreen : IPaletteScreen
             for (var i = 0; i < entries.Count; i += _columns)
             {
                 var count = Math.Min(_columns, entries.Count - i);
+                var isLastInSection = i + count >= entries.Count;
                 var tileRowIdx = tileRows.Count;
                 var visualRowIdx = visualRows.Count;
                 var cells = new List<GridTileCell>(count);
@@ -533,7 +510,7 @@ public sealed class EmojiScreen : IPaletteScreen
                     cells.Add(new GridTileCell(entries[i + c], tileRowIdx, c));
                 }
 
-                var row = new GridTileRow(tileRowIdx, visualRowIdx, _columns, cells, y);
+                var row = new GridTileRow(tileRowIdx, visualRowIdx, _columns, cellSize, isLastInSection, cells, y);
                 tileRows.Add(row);
                 visualRows.Add(row);
                 y += row.Height;
@@ -970,8 +947,7 @@ public sealed class EmojiScreen : IPaletteScreen
         var pinned = _core.EmojiUsage.IsPinned(entry.Glyph);
         _detailPinButton.IsVisible = true;
         _detailPinLabel.Text = pinned ? L.Pinned : L.Pin;
-        _detailPinButton.Background = pinned ? _theme.Selection : _theme.ControlSurface;
-        _detailPinButton.BorderBrush = pinned ? _theme.SelectionStroke : _theme.CardStroke;
+        _detailPinButton.Classes.Set("selected", pinned);
         _detailPinGlyph.Foreground = pinned ? _theme.TextPrimary : _theme.TextSecondary;
         _detailPinLabel.Foreground = pinned ? _theme.TextPrimary : _theme.TextSecondary;
     }
@@ -980,25 +956,17 @@ public sealed class EmojiScreen : IPaletteScreen
     {
         foreach (var (tone, btn) in _skinToneButtons)
         {
-            var active = tone == _skinTone;
-            btn.Background = active ? _theme.Selection : PaletteTheme.Transparent;
-            btn.BorderBrush = active ? _theme.SelectionStroke : PaletteTheme.Transparent;
+            btn.Classes.Set("selected", tone == _skinTone);
         }
     }
 
     private void ApplyTheme(PaletteTheme theme)
     {
-        _topBar.BorderBrush = theme.Separator;
         _statusText.Foreground = theme.TextSecondary;
-        _skinToneCapsule.Background = theme.CardFill;
-        _skinToneCapsule.BorderBrush = theme.CardStroke;
 
         _emptyGlyph.Foreground = theme.TextTertiary;
         _emptyText.Foreground = theme.TextSecondary;
 
-        _detailBar.BorderBrush = theme.Separator;
-        _detailGlyphCard.Background = theme.CardFill;
-        _detailGlyphCard.BorderBrush = theme.CardStroke;
         _detailGlyph.Foreground = theme.TextPrimary;
         _detailPrimaryName.Foreground = theme.TextPrimary;
         _detailSecondaryName.Foreground = theme.TextSecondary;
@@ -1013,6 +981,13 @@ public sealed class EmojiScreen : IPaletteScreen
 
     private static int ClampColumns(int columns) =>
         Math.Clamp(columns, EmojiSettings.MinGridColumns, EmojiSettings.MaxGridColumns);
+
+    private static double ComputeCellSize(int columns)
+    {
+        var contentWidth = PaletteTheme.Size.PanelWidth - PaletteTheme.Size.EmojiGridInset * 2;
+        var computed = (contentWidth - TileSpacing * (columns - 1)) / columns;
+        return Math.Max(PaletteTheme.Size.EmojiCell, computed);
+    }
 
     private static string FormatShortcodeAndKeywords(EmojiEntry entry)
     {
@@ -1091,8 +1066,10 @@ public sealed class EmojiScreen : IPaletteScreen
         int TileRowIndex,
         int VisualRowIndex,
         int Columns,
+        double CellSize,
+        bool IsLastInSection,
         IReadOnlyList<GridTileCell> Cells,
-        double TopY) : GridVisualRow(TileRowHeight, TopY);
+        double TopY) : GridVisualRow(CellSize + (IsLastInSection ? 0 : TileSpacing), TopY);
 
     private sealed class EmojiRowTemplate(
         Func<PaletteTheme> getTheme,
@@ -1130,15 +1107,15 @@ public sealed class EmojiScreen : IPaletteScreen
         private readonly TextBlock _title = new()
         {
             FontSize = PaletteTheme.Typography.SectionHeader,
-            FontWeight = FontWeight.SemiBold,
+            FontWeight = FontWeight.Medium,
             VerticalAlignment = VerticalAlignment.Bottom,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
         private readonly TextBlock _count = new()
         {
-            FontSize = 11,
+            FontSize = PaletteTheme.Typography.SectionHeader,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(6, 0, 0, 0.5),
+            Margin = new Thickness(PaletteTheme.Spacing.Sm, 0, 0, 0),
         };
 
         public GridHeaderView()
@@ -1153,7 +1130,11 @@ public sealed class EmojiScreen : IPaletteScreen
         public void Bind(GridHeaderRow row, PaletteTheme theme)
         {
             Height = row.Height;
-            Padding = new Thickness(6, 0, 6, 4);
+            Padding = new Thickness(
+                0,
+                row.IsFirst ? PaletteTheme.Spacing.Xs : PaletteTheme.Spacing.EmojiSectionSpacing,
+                0,
+                PaletteTheme.Spacing.Md);
             _title.Text = row.Title;
             _title.Foreground = theme.TextSecondary;
             _count.Text = row.Count.ToString();
@@ -1161,7 +1142,7 @@ public sealed class EmojiScreen : IPaletteScreen
         }
     }
 
-    private sealed class GridTileRowView : Grid
+    private sealed class GridTileRowView : StackPanel
     {
         private readonly Func<int, int, bool> _isSelected;
         private readonly Func<string, bool> _isPinned;
@@ -1181,7 +1162,10 @@ public sealed class EmojiScreen : IPaletteScreen
             _isPinned = isPinned;
             _onClick = onClick;
             _onRightClick = onRightClick;
-            Height = TileRowHeight;
+            Orientation = Orientation.Horizontal;
+            Spacing = TileSpacing;
+            HorizontalAlignment = HorizontalAlignment.Left;
+            VerticalAlignment = VerticalAlignment.Top;
         }
 
         public void Bind(GridTileRow row, PaletteTheme theme, EmojiSkinTone skinTone)
@@ -1189,22 +1173,20 @@ public sealed class EmojiScreen : IPaletteScreen
             Height = row.Height;
             EnsureColumns(row.Columns);
 
-            var fontSize = row.Columns switch
-            {
-                <= 6 => 25.0,
-                7 => 23.5,
-                8 => 22.0,
-                9 => 20.5,
-                _ => 19.0,
-            };
+            var fontSize = Math.Clamp(row.CellSize * 0.46, 26.0, 40.0);
 
             for (var c = 0; c < _columns; c++)
             {
                 var slot = _slots[c];
+                slot.Width = row.CellSize;
+                slot.Height = row.CellSize;
+                slot.VerticalAlignment = VerticalAlignment.Top;
                 if (c < row.Cells.Count)
                 {
                     var cell = row.Cells[c];
                     slot.IsVisible = true;
+                    slot.Opacity = 1;
+                    slot.IsHitTestVisible = true;
                     slot.Bind(
                         cell,
                         theme,
@@ -1235,38 +1217,52 @@ public sealed class EmojiScreen : IPaletteScreen
         {
             if (_columns == columns) return;
             _columns = columns;
-            ColumnDefinitions.Clear();
             Children.Clear();
             _slots.Clear();
 
             for (var c = 0; c < columns; c++)
             {
-                ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 var tile = new EmojiTileView(_onClick, _onRightClick);
-                Grid.SetColumn(tile, c);
                 _slots.Add(tile);
                 Children.Add(tile);
             }
         }
     }
 
-    private sealed class EmojiTileView : Border
+    private sealed class EmojiTileView : Grid
     {
-        private static readonly IBrush PinDotBrush = new SolidColorBrush(Color.FromArgb(220, 77, 163, 255));
-
+        private readonly Border _surface = new()
+        {
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.EmojiCell),
+            ClipToBounds = true,
+            IsHitTestVisible = false,
+        };
+        private readonly Border _outerBorder = new()
+        {
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.EmojiCell),
+            IsHitTestVisible = false,
+        };
+        private readonly Border _innerBorder = new()
+        {
+            Margin = new Thickness(1.5),
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.EmojiCell - 1.5),
+            BorderThickness = new Thickness(1.5),
+            IsHitTestVisible = false,
+            IsVisible = false,
+        };
         private readonly TextBlock _glyph = new()
         {
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
         };
         private readonly Ellipse _pinDot = new()
         {
-            Width = 4.5,
-            Height = 4.5,
-            Fill = PinDotBrush,
+            Width = 5,
+            Height = 5,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 5, 5, 0),
+            Margin = new Thickness(0, 6, 6, 0),
             IsHitTestVisible = false,
             IsVisible = false,
         };
@@ -1279,17 +1275,15 @@ public sealed class EmojiScreen : IPaletteScreen
 
         public EmojiTileView(Action<GridTileCell> onClick, Action<GridTileCell> onRightClick)
         {
-            Margin = new Thickness(3);
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Row);
-            BorderThickness = new Thickness(1);
+            UseLayoutRounding = true;
             Cursor = new Cursor(StandardCursorType.Hand);
             Background = PaletteTheme.Transparent;
-            BorderBrush = PaletteTheme.Transparent;
 
-            var grid = new Grid();
-            grid.Children.Add(_glyph);
-            grid.Children.Add(_pinDot);
-            Child = grid;
+            Children.Add(_surface);
+            Children.Add(_glyph);
+            Children.Add(_outerBorder);
+            Children.Add(_innerBorder);
+            Children.Add(_pinDot);
 
             PointerEntered += (_, _) =>
             {
@@ -1332,9 +1326,10 @@ public sealed class EmojiScreen : IPaletteScreen
 
             var entry = cell.Entry;
             _glyph.FontFamily = entry.IsSymbol ? SymbolFont : EmojiFont;
-            _glyph.FontSize = entry.IsSymbol ? Math.Max(16, fontSize - 2) : fontSize;
+            _glyph.FontSize = entry.IsSymbol ? Math.Max(18, fontSize - 4) : fontSize;
             _glyph.Foreground = theme.TextPrimary;
             _glyph.Text = entry.WithSkinTone(skinTone);
+            _pinDot.Fill = theme.Accent;
             _pinDot.IsVisible = pinned;
 
             var tip = L.IsChinese && !string.IsNullOrWhiteSpace(entry.ChineseName)
@@ -1352,7 +1347,12 @@ public sealed class EmojiScreen : IPaletteScreen
             Cell = null;
             _selected = false;
             _hovered = false;
-            IsVisible = false;
+            Opacity = 0;
+            IsHitTestVisible = false;
+            _outerBorder.BorderThickness = default;
+            _innerBorder.IsVisible = false;
+            _pinDot.IsVisible = false;
+            ToolTip.SetTip(this, null);
         }
 
         public void SetSelected(bool selected)
@@ -1363,8 +1363,31 @@ public sealed class EmojiScreen : IPaletteScreen
 
         private void UpdateChrome()
         {
-            Background = _selected ? _theme.Selection : _hovered ? _theme.RowHover : PaletteTheme.Transparent;
-            BorderBrush = _selected ? _theme.SelectionStroke : PaletteTheme.Transparent;
+            _surface.Background = _selected
+                ? _theme.Selection
+                : _hovered
+                    ? _theme.RowHover
+                    : _theme.EmojiCell;
+
+            if (_selected)
+            {
+                _outerBorder.BorderBrush = _theme.EmojiSelectionBorder;
+                _outerBorder.BorderThickness = new Thickness(1.5);
+                _innerBorder.BorderBrush = _theme.EmojiInnerBorder;
+                _innerBorder.IsVisible = true;
+            }
+            else if (_hovered)
+            {
+                _outerBorder.BorderBrush = _theme.EmojiHoverBorder;
+                _outerBorder.BorderThickness = new Thickness(1);
+                _innerBorder.IsVisible = false;
+            }
+            else
+            {
+                _outerBorder.BorderBrush = null;
+                _outerBorder.BorderThickness = default;
+                _innerBorder.IsVisible = false;
+            }
         }
     }
 }

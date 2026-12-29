@@ -40,12 +40,8 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
     private readonly ScrollViewer _root;
     private readonly TextBlock _headingText;
     private readonly TextBlock _subtitleText;
-    private readonly Border _errorBanner;
-    private readonly TextBlock _errorText;
+    private readonly ContentControl _errorHost;
     private readonly List<TextBlock> _fieldLabels = [];
-    private readonly List<TextBlock> _placeholders = [];
-    private readonly List<Border> _inputFrames = [];
-    private readonly List<TextBox> _textBoxes = [];
     private readonly List<Control> _focusOrder = [];
 
     private readonly TextBox _nameBox;
@@ -60,8 +56,9 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
     private readonly CheckBox _pinnedCheck;
     private readonly Button _cancelButton;
     private readonly Button _saveButton;
-    private readonly TextBlock _cancelLabel;
 
+    private string? _errorMessage;
+    private PaletteTheme _theme;
     private bool _initialized;
 
     public string Placeholder => "";
@@ -76,6 +73,7 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
         _core = core;
         _host = host;
         _existing = existing;
+        _theme = host.CurrentTheme;
 
         var form = new StackPanel { Spacing = 11 };
 
@@ -99,25 +97,15 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
         form.Children.Add(headerStack);
 
         // Validation banner
-        _errorText = new TextBlock { FontSize = 12.5, TextWrapping = TextWrapping.Wrap };
-        _errorBanner = new Border
-        {
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(10, 7),
-            IsVisible = false,
-            Child = _errorText,
-        };
-        form.Children.Add(_errorBanner);
+        _errorHost = new ContentControl { IsVisible = false };
+        form.Children.Add(_errorHost);
 
         // Name
-        _nameBox = MakeTextBox(mono: false);
-        _nameBox.Text = existing?.Name ?? "";
+        _nameBox = PreviewUi.CreateFormTextBox(
+            watermark: L.T("e.g. Flush DNS Cache, Deploy Staging", "例如：刷新 DNS 缓存、查看本机 IP"),
+            text: existing?.Name);
         _nameBox.TextChanged += (_, _) => ClearError();
-        form.Children.Add(MakeFieldBlock(
-            L.Name,
-            _nameBox,
-            L.T("e.g. Flush DNS Cache, Deploy Staging", "例如：刷新 DNS 缓存、查看本机 IP")));
+        form.Children.Add(MakeFieldBlock(L.Name, _nameBox));
 
         // Shell + OutputMode (2 columns)
         var modeGrid = new Grid { ColumnSpacing = 12 };
@@ -129,8 +117,6 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Height = 32,
             FontSize = 13,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
             ItemsSource = ShellOrder.Select(CustomCommandsFeature.DescribeShell).ToList(),
             SelectedIndex = Math.Max(0, Array.IndexOf(ShellOrder, existing?.Shell ?? CustomCommandShell.PowerShell)),
         };
@@ -141,8 +127,6 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Height = 32,
             FontSize = 13,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
             ItemsSource = OutputModeOrder.Select(CustomCommandsFeature.DescribeOutputMode).ToList(),
             SelectedIndex = Math.Max(0, Array.IndexOf(OutputModeOrder, existing?.OutputMode ?? CustomCommandOutputMode.FullOutput)),
         };
@@ -152,14 +136,20 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
         form.Children.Add(modeGrid);
 
         // Command text (multi-line monospace)
-        _commandBox = MakeTextBox(mono: true, multiline: true);
-        _commandBox.Text = existing?.Command ?? "";
+        _commandBox = PreviewUi.CreateFormTextBox(
+            watermark: L.T("e.g. Get-Date or C:\\Scripts\\deploy.ps1", "例如：Get-Date 或 C:\\Scripts\\deploy.ps1"),
+            text: existing?.Command,
+            multiline: true,
+            monospace: true,
+            fontSize: 13);
+        _commandBox.MinHeight = 58;
+        _commandBox.MaxHeight = 112;
         _commandBox.TextChanged += (_, _) => ClearError();
         var commandStack = new StackPanel { Spacing = 4 };
         commandStack.Children.Add(MakeFieldBlock(
             L.T("Command or Script Path", "命令或脚本路径"),
             _commandBox,
-            L.T("e.g. Get-Date or C:\\Scripts\\deploy.ps1", "例如：Get-Date 或 C:\\Scripts\\deploy.ps1"),
+            padding: new Thickness(10, 8),
             minHeight: 74));
 
         _commandHint = new TextBlock
@@ -178,33 +168,30 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
         metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.3, GridUnitType.Star) });
         metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.7, GridUnitType.Star) });
 
-        _workingDirBox = MakeTextBox(mono: true);
-        _workingDirBox.Text = existing?.WorkingDirectory ?? "";
-        metaGrid.Children.Add(MakeFieldBlock(
-            L.T("Working Directory", "工作目录"),
-            _workingDirBox,
-            L.T("Optional folder path", "可选目录路径")));
+        _workingDirBox = PreviewUi.CreateFormTextBox(
+            watermark: L.T("Optional folder path", "可选目录路径"),
+            text: existing?.WorkingDirectory,
+            monospace: true,
+            fontSize: 13);
+        metaGrid.Children.Add(MakeFieldBlock(L.T("Working Directory", "工作目录"), _workingDirBox));
 
-        _aliasBox = MakeTextBox(mono: false);
-        _aliasBox.Text = existing?.EffectiveAlias ?? "";
-        var aliasBlock = MakeFieldBlock(
-            L.T("Alias", "别名"),
-            _aliasBox,
-            L.T("e.g. dns, ip", "例如：dns、ip"));
+        _aliasBox = PreviewUi.CreateFormTextBox(
+            watermark: L.T("e.g. dns, ip", "例如：dns、ip"),
+            text: existing?.EffectiveAlias);
+        var aliasBlock = MakeFieldBlock(L.T("Alias", "别名"), _aliasBox);
         Grid.SetColumn(aliasBlock, 1);
         metaGrid.Children.Add(aliasBlock);
         form.Children.Add(metaGrid);
 
         // Optional Arguments (comma-separated, up to 3)
-        _argumentsBox = MakeTextBox(mono: false);
-        if (existing is { Arguments.Count: > 0 })
-        {
-            _argumentsBox.Text = string.Join(", ", existing.Arguments.Select(a => a.Name));
-        }
+        _argumentsBox = PreviewUi.CreateFormTextBox(
+            watermark: L.T("e.g. Host, Port", "例如：Host, Port"),
+            text: existing is { Arguments.Count: > 0 }
+                ? string.Join(", ", existing.Arguments.Select(a => a.Name))
+                : null);
         form.Children.Add(MakeFieldBlock(
             L.T("Arguments (optional, up to 3, comma-separated)", "参数列表（可选，最多 3 个，用逗号分隔）"),
-            _argumentsBox,
-            L.T("e.g. Host, Port", "例如：Host, Port")));
+            _argumentsBox));
 
         // Toggles + Buttons
         var footerRow = new Grid { Margin = new Thickness(0, 4, 0, 0) };
@@ -229,19 +216,8 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
         footerRow.Children.Add(toggles);
 
         var buttonRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        _cancelLabel = new TextBlock { Text = L.Cancel, FontSize = 13, FontWeight = FontWeight.SemiBold };
-        _cancelButton = MakeFooterButton(_cancelLabel, 14, Cancel);
-
-        _saveButton = MakeFooterButton(
-            new TextBlock
-            {
-                Text = L.Save,
-                FontSize = 13,
-                FontWeight = FontWeight.SemiBold,
-                Foreground = Brushes.White,
-            },
-            16,
-            Save);
+        _cancelButton = PreviewUi.CreateModalButton(L.Cancel, ModalButtonRole.Cancel, Cancel);
+        _saveButton = PreviewUi.CreateModalButton(L.Save, ModalButtonRole.Primary, Save);
 
         buttonRow.Children.Add(_cancelButton);
         buttonRow.Children.Add(_saveButton);
@@ -259,8 +235,9 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             Content = form,
         };
+        EdgeDissolve.AttachToScrollViewer(_root, topBand: 32, bottomBand: 28);
 
-        ApplyTheme(_host.CurrentTheme);
+        ApplyTheme(_theme);
     }
 
     public void Update(string query)
@@ -450,13 +427,19 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
 
     private void ShowError(string message)
     {
-        _errorText.Text = message;
-        _errorBanner.IsVisible = true;
+        _errorMessage = message;
+        _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", message, NoticeBannerTone.Danger, _theme);
+        _errorHost.IsVisible = true;
     }
 
     private void ClearError()
     {
-        if (_errorBanner.IsVisible) _errorBanner.IsVisible = false;
+        if (_errorHost.IsVisible)
+        {
+            _errorHost.IsVisible = false;
+            _errorHost.Content = null;
+            _errorMessage = null;
+        }
     }
 
     private void CycleFocus(int direction)
@@ -486,115 +469,29 @@ public sealed class CustomCommandEditorScreen : IPaletteScreen
         return stack;
     }
 
-    private StackPanel MakeFieldBlock(string label, TextBox textBox, string placeholderText, double minHeight = 0)
+    private StackPanel MakeFieldBlock(string label, TextBox textBox, Thickness? padding = null, double? minHeight = null)
     {
         var labelBlock = new TextBlock { Text = label, FontSize = 12, FontWeight = FontWeight.SemiBold };
         _fieldLabels.Add(labelBlock);
 
-        var prompt = new TextBlock
-        {
-            Text = placeholderText,
-            FontSize = textBox.FontSize,
-            FontFamily = textBox.FontFamily,
-            VerticalAlignment = minHeight > 0 ? VerticalAlignment.Top : VerticalAlignment.Center,
-            IsHitTestVisible = false,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            IsVisible = string.IsNullOrEmpty(textBox.Text),
-        };
-        textBox.TextChanged += (_, _) => prompt.IsVisible = string.IsNullOrEmpty(textBox.Text);
-        _placeholders.Add(prompt);
-
-        var inputGrid = new Grid();
-        inputGrid.Children.Add(prompt);
-        inputGrid.Children.Add(textBox);
-
-        var frame = new Border
-        {
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(10, 7),
-            MinHeight = minHeight,
-            Child = inputGrid,
-        };
-        _inputFrames.Add(frame);
-        _textBoxes.Add(textBox);
-
         var stack = new StackPanel { Spacing = 5 };
         stack.Children.Add(labelBlock);
-        stack.Children.Add(frame);
+        stack.Children.Add(PreviewUi.CreateFormField(textBox, padding: padding, minHeight: minHeight));
         return stack;
-    }
-
-    private static TextBox MakeTextBox(bool mono, bool multiline = false) => new()
-    {
-        FontSize = mono ? 13 : 14,
-        FontFamily = mono ? PaletteTheme.MonoFont : FontFamily.Default,
-        Background = Brushes.Transparent,
-        BorderThickness = new Thickness(0),
-        Padding = new Thickness(0),
-        MinHeight = multiline ? 58 : 20,
-        AcceptsReturn = multiline,
-        TextWrapping = multiline ? TextWrapping.Wrap : TextWrapping.NoWrap,
-        VerticalContentAlignment = multiline ? VerticalAlignment.Top : VerticalAlignment.Center,
-        Classes = { "palette-search" },
-    };
-
-    private static Button MakeFooterButton(Control content, double horizontalPadding, Action onClick)
-    {
-        var button = new Button
-        {
-            Height = 32,
-            Padding = new Thickness(horizontalPadding, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = content,
-        };
-        button.Click += (_, _) => onClick();
-        return button;
     }
 
     private void ApplyTheme(PaletteTheme theme)
     {
+        _theme = theme;
         _headingText.Foreground = theme.TextPrimary;
         _subtitleText.Foreground = theme.TextSecondary;
         _commandHint.Foreground = theme.TextTertiary;
-        _confirmCheck.Foreground = theme.TextPrimary;
-        _pinnedCheck.Foreground = theme.TextPrimary;
-        _cancelLabel.Foreground = theme.TextPrimary;
 
-        _errorText.Foreground = theme.Destructive;
-        _errorBanner.Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)36 : (byte)24, 255, 69, 58));
-        _errorBanner.BorderBrush = new SolidColorBrush(Color.FromArgb(110, 255, 69, 58));
+        if (_errorHost.IsVisible && !string.IsNullOrEmpty(_errorMessage))
+        {
+            _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", _errorMessage, NoticeBannerTone.Danger, theme);
+        }
 
         foreach (var label in _fieldLabels) label.Foreground = theme.TextSecondary;
-        foreach (var prompt in _placeholders) prompt.Foreground = theme.TextTertiary;
-        foreach (var frame in _inputFrames)
-        {
-            frame.Background = theme.ControlSurface;
-            frame.BorderBrush = theme.CardStroke;
-        }
-        foreach (var tb in _textBoxes)
-        {
-            tb.Foreground = theme.TextPrimary;
-            tb.CaretBrush = theme.TextPrimary;
-        }
-
-        StyleCombo(_shellCombo, theme);
-        StyleCombo(_outputModeCombo, theme);
-
-        _cancelButton.Background = theme.ControlSurface;
-        _cancelButton.BorderBrush = theme.CardStroke;
-
-        _saveButton.Background = PaletteTheme.TileBrush(IconTint.Blue);
-        _saveButton.BorderBrush = theme.SelectionStroke;
-    }
-
-    private static void StyleCombo(ComboBox combo, PaletteTheme theme)
-    {
-        combo.Background = theme.ControlSurface;
-        combo.BorderBrush = theme.CardStroke;
-        combo.Foreground = theme.TextPrimary;
-        combo.CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl);
     }
 }

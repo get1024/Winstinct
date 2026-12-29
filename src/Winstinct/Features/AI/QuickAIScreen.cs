@@ -45,7 +45,6 @@ public sealed class QuickAIScreen : IPaletteScreen
     private readonly Button _stopButton;
     private readonly Button _copyButton;
     private readonly Button _handoffButton;
-    private readonly Border _responseCard;
     private readonly ScrollViewer _responseScroller;
     private readonly StackPanel _responseStack;
 
@@ -75,6 +74,8 @@ public sealed class QuickAIScreen : IPaletteScreen
     public IReadOnlyList<Row> Rows => [];
     public Control? CustomBody => _body;
     public string? FilterButtonTitle => _provider.Name;
+    public string? FilterButtonGlyph => _provider.Kind == AIProviderKind.InstalledCli ? "\uE756" : "\uE99A";
+    public double? FilterMenuWidth => PaletteTheme.Size.MenuWidth;
 
     public int ActiveFilterIndex
     {
@@ -146,13 +147,12 @@ public sealed class QuickAIScreen : IPaletteScreen
         _modelPillText = new TextBlock
         {
             FontSize = 11.5,
-            FontWeight = FontWeight.SemiBold,
+            FontWeight = FontWeight.Medium,
             VerticalAlignment = VerticalAlignment.Center,
         };
         _modelPill = new Border
         {
-            CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.KeyCap),
             Padding = new Thickness(8, 3),
             VerticalAlignment = VerticalAlignment.Center,
             Child = _modelPillText,
@@ -193,15 +193,15 @@ public sealed class QuickAIScreen : IPaletteScreen
         var actionsStrip = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 6,
+            Spacing = PaletteTheme.Spacing.Xs,
             VerticalAlignment = VerticalAlignment.Center,
         };
 
-        _stopButton = CreateActionPill("\uE71A", L.T("Stop", "停止"), CancelStream);
+        _stopButton = CreateToolbarButton("\uE71A", L.T("Stop", "停止"), CancelStream);
         _stopButton.IsVisible = false;
 
-        _copyButton = CreateActionPill("\uE8C8", L.T("Copy Answer", "复制回答"), CopyAnswer);
-        _handoffButton = CreateActionPill("\uE8BD", L.T("Open in Chat · Ctrl+J", "转至对话窗口 · Ctrl+J"), OpenInChatWindow);
+        _copyButton = CreateToolbarButton("\uE8C8", L.T("Copy Answer", "复制回答"), CopyAnswer);
+        _handoffButton = CreateToolbarButton("\uE8BD", L.T("Open in Chat · Ctrl+J", "转至对话窗口 · Ctrl+J"), OpenInChatWindow);
 
         actionsStrip.Children.Add(_stopButton);
         actionsStrip.Children.Add(_copyButton);
@@ -209,37 +209,32 @@ public sealed class QuickAIScreen : IPaletteScreen
         Grid.SetColumn(actionsStrip, 1);
         topBar.Children.Add(actionsStrip);
 
-        // Scrollable Liquid Glass response card
-        _responseStack = new StackPanel { Spacing = 10 };
+        var topBarHost = new Border
+        {
+            Padding = new Thickness(PaletteTheme.Spacing.Xxl, PaletteTheme.Spacing.Xxs, PaletteTheme.Spacing.Xxl, PaletteTheme.Spacing.Xs),
+            Child = topBar,
+        };
+
+        // Borderless reading transcript directly on the translucent palette surface (Tinycast AIScreen parity)
+        _responseStack = new StackPanel { Spacing = PaletteTheme.Spacing.Xl };
         _responseScroller = new ScrollViewer
         {
-            Padding = new Thickness(14, 12),
+            Padding = new Thickness(PaletteTheme.Spacing.Xxl, PaletteTheme.Spacing.Md, PaletteTheme.Spacing.Xxl, PaletteTheme.Spacing.Xxl),
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             Focusable = false,
             Content = _responseStack,
         };
+        EdgeDissolve.AttachToScrollViewer(_responseScroller, topBand: 28, bottomBand: 28);
 
-        _responseCard = new Border
-        {
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-            BorderThickness = new Thickness(1),
-            ClipToBounds = true,
-            Child = _responseScroller,
-        };
-
-        _body = new Grid
-        {
-            Margin = new Thickness(14, 4, 14, 8),
-            RowSpacing = 8,
-        };
+        _body = new Grid { RowSpacing = 0 };
         _body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        Grid.SetRow(topBar, 0);
-        Grid.SetRow(_responseCard, 1);
-        _body.Children.Add(topBar);
-        _body.Children.Add(_responseCard);
+        Grid.SetRow(topBarHost, 0);
+        Grid.SetRow(_responseScroller, 1);
+        _body.Children.Add(topBarHost);
+        _body.Children.Add(_responseScroller);
 
         UpdateHeaderMetadata();
         ApplyTheme(_theme);
@@ -677,16 +672,15 @@ public sealed class QuickAIScreen : IPaletteScreen
         {
             _responseStack.Children.Add(new Border
             {
-                CornerRadius = new CornerRadius(9),
+                CornerRadius = new CornerRadius(PaletteTheme.Radius.Row),
                 Background = _theme.ControlSurface,
-                BorderBrush = _theme.CardStroke,
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(10, 7),
+                Padding = new Thickness(PaletteTheme.Spacing.Xl, PaletteTheme.Spacing.Md),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                MaxWidth = 560,
                 Child = new TextBlock
                 {
                     Text = _submittedPrompt,
-                    FontSize = 12.5,
-                    FontWeight = FontWeight.Medium,
+                    FontSize = PaletteTheme.Typography.RowTitle,
                     Foreground = _theme.TextPrimary,
                     TextWrapping = TextWrapping.Wrap,
                     MaxLines = 3,
@@ -727,13 +721,17 @@ public sealed class QuickAIScreen : IPaletteScreen
 
         if (!string.IsNullOrWhiteSpace(_errorMessage))
         {
-            _responseStack.Children.Add(AIMarkdownView.BuildErrorBanner(
+            var errorStack = new StackPanel { Spacing = PaletteTheme.Spacing.Md };
+            errorStack.Children.Add(PreviewUi.CreateNoticeBanner(
+                "\uE783",
                 _errorMessage,
-                _theme,
-                () => _host.OpenSettings("ai-mcp"),
-                buttonFocusable: false,
-                verticalPadding: 9,
-                lineHeight: 18));
+                NoticeBannerTone.Danger,
+                _theme));
+            errorStack.Children.Add(PreviewUi.CreateModalButton(
+                L.T("AI & MCP Settings", "AI 与 MCP 设置"),
+                ModalButtonRole.Secondary,
+                () => _host.OpenSettings("ai-mcp")));
+            _responseStack.Children.Add(errorStack);
         }
 
         if (nearBottom && _isStreaming)
@@ -744,23 +742,8 @@ public sealed class QuickAIScreen : IPaletteScreen
 
     private Control BuildStarterState()
     {
-        var badge = new Border
-        {
-            Width = 36,
-            Height = 36,
-            CornerRadius = new CornerRadius(10),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Background = PaletteTheme.TileBrush(IconTint.Purple),
-            Child = new TextBlock
-            {
-                Text = "\uE99A",
-                FontFamily = PaletteTheme.GlyphFont,
-                FontSize = 17,
-                Foreground = Brushes.White,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            },
-        };
+        var badge = SubWindowChrome.CreateIconBadge("\uE99A", IconTint.Purple, 36);
+        badge.HorizontalAlignment = HorizontalAlignment.Center;
 
         var chips = new WrapPanel
         {
@@ -774,21 +757,15 @@ public sealed class QuickAIScreen : IPaletteScreen
             var promptText = L.T(en, zh);
             var chip = new Button
             {
-                Content = new TextBlock
-                {
-                    Text = promptText,
-                    FontSize = 11.5,
-                    Foreground = _theme.TextPrimary,
-                },
-                Background = _theme.ControlSurface,
-                BorderBrush = _theme.CardStroke,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(10, 5),
+                Content = promptText,
+                FontSize = 12,
+                MinHeight = PaletteTheme.Size.BarButtonHeight,
+                CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
+                Padding = new Thickness(10, 4),
                 Margin = new Thickness(3, 0, 3, 6),
                 Focusable = false,
-                Cursor = new Cursor(StandardCursorType.Hand),
             };
+            chip.Classes.Add("glass-pill");
             chip.Click += (_, _) =>
             {
                 _host.Query = promptText;
@@ -804,8 +781,8 @@ public sealed class QuickAIScreen : IPaletteScreen
         {
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            Spacing = 8,
-            Margin = new Thickness(12, 22),
+            Spacing = PaletteTheme.Spacing.Md,
+            Margin = new Thickness(12, 20),
             Children =
             {
                 badge,
@@ -813,7 +790,7 @@ public sealed class QuickAIScreen : IPaletteScreen
                 {
                     Text = L.T("Type your question above and press Enter", "在上方输入任意问题并按 Enter 提问"),
                     FontSize = 14,
-                    FontWeight = FontWeight.SemiBold,
+                    FontWeight = FontWeight.Medium,
                     Foreground = _theme.TextPrimary,
                     HorizontalAlignment = HorizontalAlignment.Center,
                 },
@@ -822,7 +799,7 @@ public sealed class QuickAIScreen : IPaletteScreen
                     Text = L.T(
                         "Press Ctrl+P to switch providers · Press Ctrl+J anytime to hand off to AI Chat",
                         "按 Ctrl+P 切换服务商 · 随时按 Ctrl+J 转入多会话 AI 对话窗口"),
-                    FontSize = 11.5,
+                    FontSize = 12,
                     Foreground = _theme.TextSecondary,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     TextAlignment = TextAlignment.Center,
@@ -833,22 +810,16 @@ public sealed class QuickAIScreen : IPaletteScreen
 
         if (!hasKey)
         {
-            var cfgBtn = new Button
-            {
-                Content = L.T($"Configure {_provider.Name} API Key in Settings -> AI & MCP", $"前往「设置 -> AI 与 MCP」配置 {_provider.Name} API 密钥"),
-                FontSize = 11.5,
-                FontWeight = FontWeight.SemiBold,
-                Foreground = _theme.TextPrimary,
-                Background = _theme.KeyCapFill,
-                BorderBrush = _theme.KeyCapStroke,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(12, 5),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Focusable = false,
-                Cursor = new Cursor(StandardCursorType.Hand),
-            };
-            cfgBtn.Click += (_, _) => _host.OpenSettings("ai-mcp");
+            stack.Children.Add(PreviewUi.CreateNoticeBanner(
+                "\uE7BA",
+                L.T($"Configure {_provider.Name} API Key in Settings → AI & MCP", $"前往「设置 → AI 与 MCP」配置 {_provider.Name} API 密钥"),
+                NoticeBannerTone.Warning,
+                _theme));
+            var cfgBtn = PreviewUi.CreateModalButton(
+                L.T("Open AI Settings", "打开 AI 设置"),
+                ModalButtonRole.Primary,
+                () => _host.OpenSettings("ai-mcp"));
+            cfgBtn.HorizontalAlignment = HorizontalAlignment.Center;
             stack.Children.Add(cfgBtn);
         }
 
@@ -860,7 +831,6 @@ public sealed class QuickAIScreen : IPaletteScreen
         _modelPillText.Text = $"{_provider.Name} · {_model}";
         _stopButton.IsVisible = _isStreaming;
         _copyButton.IsEnabled = _answerBuilder.Length > 0;
-        _copyButton.Opacity = _answerBuilder.Length > 0 ? 1.0 : 0.45;
 
         if (_isStreaming)
         {
@@ -880,9 +850,7 @@ public sealed class QuickAIScreen : IPaletteScreen
         else
         {
             _statusText.Text = L.T("Ready", "就绪");
-            _statusDot.Fill = new SolidColorBrush(_theme.IsDark
-                ? Color.FromRgb(160, 168, 185)
-                : Color.FromRgb(115, 125, 145));
+            _statusDot.Fill = _theme.TextTertiary;
         }
 
         if (_tokensIn > 0 || _tokensOut > 0)
@@ -898,24 +866,19 @@ public sealed class QuickAIScreen : IPaletteScreen
 
     private void ApplyTheme(PaletteTheme theme)
     {
-        var (purpleTop, purpleBottom) = PaletteTheme.TileFill(IconTint.Purple);
-        _modelPill.Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)42 : (byte)26, purpleTop.R, purpleTop.G, purpleTop.B));
-        _modelPill.BorderBrush = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)110 : (byte)85, purpleTop.R, purpleTop.G, purpleTop.B));
-        _modelPillText.Foreground = new SolidColorBrush(theme.IsDark ? purpleTop : purpleBottom);
+        _modelPill.Background = theme.ControlSurface;
+        _modelPillText.Foreground = theme.TextSecondary;
 
         _statusText.Foreground = theme.TextSecondary;
         _usageText.Foreground = theme.TextTertiary;
 
-        _responseCard.Background = theme.CardFill;
-        _responseCard.BorderBrush = theme.CardStroke;
-
-        StylePillButton(_stopButton, theme, destructive: true);
-        StylePillButton(_copyButton, theme, destructive: false);
-        StylePillButton(_handoffButton, theme, destructive: false, accent: true);
+        SetToolbarButtonInk(_stopButton, theme.Destructive);
+        SetToolbarButtonInk(_copyButton, theme.TextSecondary);
+        SetToolbarButtonInk(_handoffButton, theme.TextPrimary);
         UpdateHeaderMetadata();
     }
 
-    private static Button CreateActionPill(string glyph, string label, Action onClick)
+    private static Button CreateToolbarButton(string glyph, string label, Action onClick)
     {
         var row = new StackPanel
         {
@@ -928,60 +891,28 @@ public sealed class QuickAIScreen : IPaletteScreen
                 {
                     Text = glyph,
                     FontFamily = PaletteTheme.GlyphFont,
-                    FontSize = 11,
+                    FontSize = 11.5,
                     VerticalAlignment = VerticalAlignment.Center,
                 },
                 new TextBlock
                 {
                     Text = label,
-                    FontSize = 11.5,
+                    FontSize = 12,
                     FontWeight = FontWeight.Medium,
                     VerticalAlignment = VerticalAlignment.Center,
                 },
             },
         };
-        var btn = new Button
-        {
-            Height = 26,
-            Padding = new Thickness(9, 0),
-            CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1),
-            Focusable = false,
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = row,
-        };
-        btn.Click += (_, _) => onClick();
-        return btn;
+        return PreviewUi.CreateBarButton(row, onClick, rounded: true);
     }
 
-    private static void StylePillButton(Button button, PaletteTheme theme, bool destructive, bool accent = false)
+    private static void SetToolbarButtonInk(Button button, IBrush foreground)
     {
-        IBrush fg;
-        if (destructive)
-        {
-            button.Background = new SolidColorBrush(theme.IsDark ? Color.FromArgb(42, 255, 69, 58) : Color.FromArgb(26, 255, 69, 58));
-            button.BorderBrush = new SolidColorBrush(Color.FromArgb(130, 255, 69, 58));
-            fg = theme.Destructive;
-        }
-        else if (accent)
-        {
-            var (top, bottom) = PaletteTheme.TileFill(IconTint.Purple);
-            button.Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)52 : (byte)32, top.R, top.G, top.B));
-            button.BorderBrush = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)125 : (byte)96, top.R, top.G, top.B));
-            fg = new SolidColorBrush(theme.IsDark ? top : bottom);
-        }
-        else
-        {
-            button.Background = theme.ControlSurface;
-            button.BorderBrush = theme.CardStroke;
-            fg = theme.TextPrimary;
-        }
-
         if (button.Content is StackPanel sp)
         {
             foreach (var child in sp.Children)
             {
-                if (child is TextBlock tb) tb.Foreground = fg;
+                if (child is TextBlock tb) tb.Foreground = foreground;
             }
         }
     }

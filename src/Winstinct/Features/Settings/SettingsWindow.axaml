@@ -2,6 +2,8 @@
     x:Class="Winstinct.Features.Settings.SettingsWindow"
     xmlns="https://github.com/avaloniaui"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ui="using:Winstinct.UI"
+    xmlns:lg="using:Winstinct.UI.LiquidGlass"
     Title="Winstinct Settings"
     Width="980"
     Height="680"
@@ -11,7 +13,8 @@
     ExtendClientAreaToDecorationsHint="True"
     ExtendClientAreaTitleBarHeightHint="34"
     WindowDrawnDecorations.TitleBarDecorations="MinimizeButton, MaximizeButton, CloseButton"
-    TransparencyLevelHint="AcrylicBlur, Blur, None"
+    TransparencyLevelHint="AcrylicBlur, Mica, Blur, Transparent"
+    TransparencyBackgroundFallback="Transparent"
     Background="Transparent">
 
     <Grid x:Name="WindowRoot">
@@ -22,7 +25,7 @@
         </Grid.ColumnDefinitions>
 
         <!-- Left Navigation Sidebar -->
-        <Border x:Name="SidebarHost" Grid.Column="0">
+        <Border x:Name="SidebarHost" Grid.Column="0" Classes="glass-sidebar">
             <Grid RowDefinitions="Auto,Auto,*">
                 <!-- Title + Back/Forward history navigation -->
                 <Grid
@@ -52,9 +55,9 @@
                             x:Name="BackNavButton"
                             Width="26"
                             Height="26"
+                            MinHeight="26"
                             Padding="0"
-                            CornerRadius="7"
-                            Classes="palette-bar"
+                            Classes="bar-button rounded"
                             WindowDecorationProperties.ElementRole="User"
                             IsEnabled="False">
                             <TextBlock
@@ -69,9 +72,9 @@
                             x:Name="ForwardNavButton"
                             Width="26"
                             Height="26"
+                            MinHeight="26"
                             Padding="0"
-                            CornerRadius="7"
-                            Classes="palette-bar"
+                            Classes="bar-button rounded"
                             WindowDecorationProperties.ElementRole="User"
                             IsEnabled="False">
                             <TextBlock
@@ -89,10 +92,9 @@
                 <Border
                     x:Name="SidebarSearchBoxBorder"
                     Grid.Row="1"
+                    Classes="form-field"
                     Margin="12,0,12,10"
                     Height="32"
-                    CornerRadius="9"
-                    BorderThickness="1"
                     Padding="9,0,6,0">
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
                         <TextBlock
@@ -119,9 +121,9 @@
                             Grid.Column="2"
                             Width="20"
                             Height="20"
+                            MinHeight="20"
                             Padding="0"
-                            CornerRadius="10"
-                            Classes="palette-bar"
+                            Classes="bar-button rounded"
                             IsVisible="False">
                             <TextBlock x:Name="SidebarSearchClearGlyph" Text="×" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Button>
@@ -156,17 +158,30 @@
                     <TextBlock x:Name="HeaderTitle" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                     <TextBlock x:Name="HeaderSubtitle" FontSize="12.5" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
-                <Border
+                <lg:LiquidGlassSurface
                     x:Name="ToastBanner"
                     Grid.Column="2"
-                    MaxWidth="320"
-                    CornerRadius="10"
-                    Padding="10,5"
-                    BorderThickness="1"
+                    GlassVariant="Capsule"
+                    GlassCornerRadius="15"
+                    MaxWidth="340"
+                    MinHeight="30"
                     VerticalAlignment="Center"
                     IsVisible="False">
-                    <TextBlock x:Name="ToastText" FontSize="12" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
-                </Border>
+                    <StackPanel Orientation="Horizontal" Margin="12,5" Spacing="7" VerticalAlignment="Center">
+                        <TextBlock
+                            x:Name="ToastGlyph"
+                            FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                            FontSize="12"
+                            Text="&#xE73E;"
+                            VerticalAlignment="Center" />
+                        <TextBlock
+                            x:Name="ToastText"
+                            FontSize="12"
+                            FontWeight="Medium"
+                            TextTrimming="CharacterEllipsis"
+                            VerticalAlignment="Center" />
+                    </StackPanel>
+                </lg:LiquidGlassSurface>
             </Grid>
 
             <Rectangle x:Name="HeaderDivider" Grid.Row="2" Height="1" />
@@ -180,5 +195,12 @@
                 <StackPanel x:Name="ContentHost" Margin="24,18,24,28" Spacing="18" MaxWidth="740" HorizontalAlignment="Stretch" />
             </ScrollViewer>
         </Grid>
+
+        <!-- Non-interactive Liquid Glass perimeter rim & top caustic sheen -->
+        <ui:SubWindowGlassOverlay
+            x:Name="GlassOverlay"
+            Grid.ColumnSpan="3"
+            CornerRadiusValue="8"
+            IsHitTestVisible="False" />
     </Grid>
 </Window>

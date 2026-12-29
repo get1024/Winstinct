@@ -120,6 +120,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         };
         List.ItemTemplate = _factory;
         _dissolve = new EdgeDissolve(ListScroller, List, TopBannerHost);
+        EdgeDissolve.AttachToScrollViewer(PreviewScroller, topBand: 24, bottomBand: 24, topFloor: 0.25, bottomFloor: 0.25);
 
         _popToRootTimer = new DispatcherTimer();
         _popToRootTimer.Tick += (_, _) =>
@@ -162,15 +163,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
     {
         // Disable OS DWM 8px rounding, NC drop shadow, and window border on our transparent HWND so
         // only the exact 26px G2 SkSL Liquid Glass squircle renders over the desktop with zero shadow band.
-        if (_hwnd != IntPtr.Zero)
-        {
-            var noRound = Win32.DWMWCP_DONOTROUND;
-            Win32.DwmSetWindowAttribute(_hwnd, Win32.DWMWA_WINDOW_CORNER_PREFERENCE, ref noRound, sizeof(int));
-            var noNc = Win32.DWMNCRP_DISABLED;
-            Win32.DwmSetWindowAttribute(_hwnd, Win32.DWMWA_NCRENDERING_POLICY, ref noNc, sizeof(int));
-            var noBorder = Win32.DWMWA_COLOR_NONE;
-            Win32.DwmSetWindowAttribute(_hwnd, Win32.DWMWA_BORDER_COLOR, ref noBorder, sizeof(int));
-        }
+        SubWindowChrome.ConfigureBorderlessGlass(_hwnd);
 
         Deactivated += (_, _) =>
         {
@@ -298,8 +291,11 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
             Win32.SetWindowPos(_hwnd, Win32.HWND_TOPMOST, winX, winY, winPxW, winPxH, Win32.SWP_NOACTIVATE);
         }
 
+        var cornerRadius = expanded ? PaletteTheme.Radius.Panel : PaletteTheme.Size.CompactHeight / 2.0;
         GlassPanel.PanelHeight = panelDipH;
+        GlassPanel.CornerRadiusValue = cornerRadius;
         PanelClip.Height = panelDipH;
+        PanelClip.CornerRadius = new CornerRadius(cornerRadius);
         var hasCustomBody = _screen.CustomBody is not null;
         ListScroller.IsVisible = expanded && !hasCustomBody;
         CustomBodyHost.IsVisible = expanded && hasCustomBody;
@@ -529,12 +525,17 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
             ThemeMode.Light => ThemeVariant.Light,
             _ => ThemeVariant.Default,
         };
-        GlassPanel.RefractionScale = _core.Settings.LiquidGlassIntensity switch
+        var refractionScale = _core.Settings.LiquidGlassIntensity switch
         {
             LiquidGlassIntensity.Subtle => 0.55,
             LiquidGlassIntensity.Reduced => 0.12,
             _ => 1.0,
         };
+        GlassPanel.RefractionScale = refractionScale;
+        MenuCapsule.RefractionScale = refractionScale;
+        ActionCapsule.RefractionScale = refractionScale;
+        MenuPanel.RefractionScale = refractionScale;
+        NoticePill.RefractionScale = refractionScale;
     }
 
     private static bool IsInteractiveControl(Control control)
@@ -645,7 +646,13 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
 
         var filterTitle = _screen.FilterButtonTitle;
         FilterButton.IsVisible = !string.IsNullOrEmpty(filterTitle);
-        if (!string.IsNullOrEmpty(filterTitle)) FilterLabel.Text = filterTitle;
+        if (!string.IsNullOrEmpty(filterTitle))
+        {
+            FilterLabel.Text = filterTitle;
+            var filterGlyph = _screen.FilterButtonGlyph;
+            FilterGlyph.Text = filterGlyph ?? "";
+            FilterGlyph.IsVisible = !string.IsNullOrEmpty(filterGlyph);
+        }
 
         if (_screen.TabHintText is { } customTabHint)
         {
@@ -1050,7 +1057,6 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
             PrimaryButton.IsVisible = customTitle.Length > 0;
             PrimaryLabel.Text = customTitle;
             ActionsButton.IsVisible = customActions is { Count: > 0 };
-            ActionCapsuleDivider.IsVisible = PrimaryButton.IsVisible && ActionsButton.IsVisible;
             ActionCapsule.IsVisible = PrimaryButton.IsVisible || ActionsButton.IsVisible;
             return;
         }
@@ -1060,7 +1066,6 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         PrimaryButton.IsVisible = title.Length > 0;
         PrimaryLabel.Text = title;
         ActionsButton.IsVisible = row is not null && _screen.Actions(row).Count > 1;
-        ActionCapsuleDivider.IsVisible = PrimaryButton.IsVisible && ActionsButton.IsVisible;
         ActionCapsule.IsVisible = PrimaryButton.IsVisible || ActionsButton.IsVisible;
     }
 
@@ -1126,23 +1131,18 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         PresentNoticePill(durationSeconds: 2.8);
     }
 
-    private static readonly IBrush NoticeTrackDark = new SolidColorBrush(Color.FromArgb(46, 255, 255, 255));
-    private static readonly IBrush NoticeTrackLight = new SolidColorBrush(Color.FromArgb(32, 15, 23, 42));
-    private static readonly IBrush NoticeFillDark = new SolidColorBrush(Color.FromArgb(235, 255, 255, 255));
-    private static readonly IBrush NoticeFillLight = new SolidColorBrush(Color.FromArgb(235, 26, 111, 235));
-
     private void ApplyNoticeTheme()
     {
         NoticeText.Foreground = _theme.TextPrimary;
-        NoticeVolumeTrack.Background = _theme.IsDark ? NoticeTrackDark : NoticeTrackLight;
+        NoticeVolumeTrack.Background = _theme.ControlSurface;
+        NoticeSubtitle.MinWidth = _noticeIsVolume ? PaletteTheme.Size.VolumeReadout : 0;
 
         if (_noticeIsVolume)
         {
             NoticeGlyph.Foreground = _noticeIsMuted ? _theme.Destructive : _theme.TextPrimary;
             NoticeSubtitle.Foreground = _noticeIsMuted ? _theme.Destructive : _theme.TextSecondary;
-            NoticeVolumeFill.Background = _noticeIsMuted
-                ? _theme.Destructive
-                : _theme.IsDark ? NoticeFillDark : NoticeFillLight;
+            NoticeVolumeFill.Background = _noticeIsMuted ? _theme.Destructive : _theme.TextPrimary;
+            NoticeVolumeFill.Opacity = _noticeIsMuted ? 1.0 : 0.85;
         }
         else
         {
@@ -1231,18 +1231,18 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
     {
         var rowBorder = new Border
         {
-            Padding = new Thickness(0, 7, 0, 7),
+            Padding = new Thickness(0, 5, 0, 5),
             BorderThickness = new Thickness(0, 0, 0, 1),
             BorderBrush = _theme.Separator,
         };
         var row = new Grid { ColumnSpacing = 12 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.Children.Add(new TextBlock { Text = label, FontSize = 13, Foreground = _theme.TextSecondary });
+        row.Children.Add(new TextBlock { Text = label, FontSize = 12, Foreground = _theme.TextSecondary });
         var text = new SelectableTextBlock
         {
             Text = value,
-            FontSize = 13,
+            FontSize = 12,
             Foreground = _theme.TextPrimary,
             TextAlignment = TextAlignment.Right,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -1287,21 +1287,34 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         var hasHeader = !string.IsNullOrWhiteSpace(headerTitle);
         MenuHeader.Text = headerTitle ?? "";
         MenuHeader.IsVisible = hasHeader;
-        MenuScroller.Margin = hasHeader ? new Thickness(6, 2, 6, 6) : new Thickness(6, 6, 6, 6);
 
         var footer = kind != MenuKind.Filter;
         MenuPanel.HorizontalAlignment = kind == MenuKind.App ? HorizontalAlignment.Left : HorizontalAlignment.Right;
         MenuPanel.VerticalAlignment = footer ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+        MenuPanel.AttachedCorner = kind switch
+        {
+            MenuKind.App => LiquidGlassAttachedCorner.BottomLeft,
+            MenuKind.Actions => LiquidGlassAttachedCorner.BottomRight,
+            _ => LiquidGlassAttachedCorner.None,
+        };
+        MenuPanelClip.CornerRadius = MenuPanel.EffectiveCornerRadius();
+        FilterChevron.RenderTransform = kind == MenuKind.Filter
+            ? new RotateTransform(180)
+            : new RotateTransform(0);
+
         if (footer)
         {
-            // Footer capsules sit 8px from left/right/bottom and are 36px tall (top at 44px from bottom),
-            // so 52px bottom margin yields a crisp 8px gap above MenuCapsule / ActionCapsule.
+            // Footer capsules sit 8px from left/right/bottom and are 36px tall, so 52px bottom margin aligns cleanly.
             MenuPanel.Margin = new Thickness(PaletteTheme.Spacing.Md, 0, PaletteTheme.Spacing.Md, PaletteTheme.Size.BottomBarHeight);
-            MenuPanel.Width = kind == MenuKind.App ? 276 : PaletteTheme.Size.MenuWidth;
+            MenuPanel.Width = kind == MenuKind.App ? PaletteTheme.Size.MenuWidth : PaletteTheme.Size.ActionMenuWidth;
+            Grid.SetRow(MenuSearchSeparator, 3);
+            Grid.SetRow(MenuSearchHost, 4);
+            MenuSearchHost.Margin = new Thickness(18, 0, 18, 1);
+            MenuSearchPrompt.Text = L.SearchActionsPlaceholder;
         }
         else
         {
-            var rightInset = 14.0;
+            var rightInset = 16.0;
             var topInset = 50.0;
             if (FilterButton.IsVisible && Root.Bounds.Width > 0
                 && FilterButton.TranslatePoint(new Point(FilterButton.Bounds.Width, FilterButton.Bounds.Height), Root) is { } fb)
@@ -1310,25 +1323,39 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
                 topInset = Math.Max(46.0, fb.Y + 8.0);
             }
             MenuPanel.Margin = new Thickness(0, topInset, rightInset, 0);
-            MenuPanel.Width = 220;
+            MenuPanel.Width = ResolveFilterMenuWidth(_screen);
+            Grid.SetRow(MenuSearchHost, 0);
+            Grid.SetRow(MenuSearchSeparator, 1);
+            MenuSearchHost.Margin = new Thickness(18, 0, 18, 0);
+            MenuSearchPrompt.Text = L.T("Search…", "搜索…");
         }
 
-        var searchable = kind == MenuKind.Actions;
+        // Tinycast PopoverMenu: Actions & App show bottom search; Filter menus show top search.
+        const bool searchable = true;
         MenuSearchHost.IsVisible = MenuSearchSeparator.IsVisible = searchable;
         MenuSearch.Text = "";
-        MenuSearchPrompt.Text = L.SearchActionsPlaceholder;
         MenuSearchPrompt.IsVisible = searchable;
         _menuSelection = kind == MenuKind.Filter ? _screen.ActiveFilterIndex : 0;
         ApplyMenuFilter();
         MenuLayer.IsVisible = true;
         MenuPanel.InvalidateVisual();
-        if (searchable)
+        Dispatcher.UIThread.Post(() =>
         {
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (_openMenu == MenuKind.Actions) MenuSearch.Focus();
-            }, DispatcherPriority.Input);
-        }
+            if (_openMenu == kind) MenuSearch.Focus();
+        }, DispatcherPriority.Input);
+    }
+
+    private static double ResolveFilterMenuWidth(IPaletteScreen screen)
+    {
+        if (screen.FilterMenuWidth is { } explicitWidth) return explicitWidth;
+        return screen.GetType().Name switch
+        {
+            "EmojiScreen" => PaletteTheme.Size.EmojiCategoryMenuWidth,
+            "ClipboardScreen" or "FileSearchScreen" or "DictionaryScreen"
+                or "AutomationsScreen" or "ScheduleScreen" or "SequentialPasteScreen"
+                => PaletteTheme.Size.ClipboardFilterMenuWidth,
+            _ => PaletteTheme.Size.MenuWidth,
+        };
     }
 
     private string? GetActionsMenuHeader()
@@ -1349,6 +1376,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         if (_openMenu is null) return;
         _openMenu = null;
         MenuLayer.IsVisible = false;
+        FilterChevron.RenderTransform = new RotateTransform(0);
         ApplyFrame();
         if (restoreFocus) FocusSearch();
     }
@@ -1402,9 +1430,9 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
             {
                 MenuRows.Children.Add(new Rectangle
                 {
-                    Height = 1,
+                    Height = PaletteTheme.Size.Hairline,
                     Fill = _theme.Separator,
-                    Margin = new Thickness(10, 6, 10, 6),
+                    Margin = new Thickness(PaletteTheme.Spacing.Md, PaletteTheme.Spacing.Md, PaletteTheme.Spacing.Md, PaletteTheme.Spacing.Md),
                 });
             }
             var rowView = MenuRowView(item, i);
@@ -1425,22 +1453,21 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         var border = new Border
         {
             Height = PaletteTheme.Size.MenuRowHeight,
-            Padding = new Thickness(10, 0, 10, 0),
+            Padding = new Thickness(PaletteTheme.Spacing.Md, 0),
             CornerRadius = new CornerRadius(PaletteTheme.Radius.MenuRow),
             Background = selected ? _theme.MenuHover : PaletteTheme.Transparent,
-            BorderBrush = selected ? _theme.MenuSelectionStroke : PaletteTheme.Transparent,
-            BorderThickness = new Thickness(1),
             Cursor = new Cursor(StandardCursorType.Hand),
         };
-        var row = new Grid { ColumnSpacing = 9 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+        var row = new Grid { ColumnSpacing = PaletteTheme.Spacing.Md };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(PaletteTheme.Size.MenuIcon) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.Children.Add(new TextBlock
         {
             Text = item.Glyph,
             FontFamily = PaletteTheme.GlyphFont,
-            FontSize = 15,
+            FontSize = PaletteTheme.Typography.MenuSymbol,
+            FontWeight = FontWeight.Medium,
             Foreground = item.IsDestructive ? _theme.Destructive : _theme.MenuSymbol,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
@@ -1448,7 +1475,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         var title = new TextBlock
         {
             Text = item.Title,
-            FontSize = 13.5,
+            FontSize = PaletteTheme.Typography.MenuRow,
             Foreground = foreground,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -1457,7 +1484,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         row.Children.Add(title);
         if (item.Shortcut is { } chord)
         {
-            var caps = new KeyCaps { Filled = true };
+            var caps = new KeyCaps { Filled = false };
             caps.Bind(chord.Caps, _theme);
             Grid.SetColumn(caps, 2);
             row.Children.Add(caps);
@@ -1468,7 +1495,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
             {
                 Text = "\uE73E",
                 FontFamily = PaletteTheme.GlyphFont,
-                FontSize = 12,
+                FontSize = 13,
                 Foreground = _theme.TextSecondary,
                 VerticalAlignment = VerticalAlignment.Center,
             };
@@ -1547,23 +1574,18 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         }, DispatcherPriority.Input);
     }
 
-    /// <summary>Dark is the design; Light inverts the ink & optical glass tint. Geometry stays identical.</summary>
+    /// <summary>Dark is the design; Light inverts the ink & optical glass preset. Geometry stays identical.</summary>
     private void ApplyTheme()
     {
         _theme = PaletteTheme.For(ActualThemeVariant);
         var dark = _theme.IsDark;
-        Root.Classes.Set("light-chrome", !dark);
 
+        // Semantic LiquidGlassVariant drives all optical parameters from one central preset table.
         GlassPanel.IsDark = dark;
-        ApplyCapsuleTheme(MenuCapsule, dark);
-        ApplyCapsuleTheme(ActionCapsule, dark);
-        ApplyCapsuleTheme(NoticePill, dark);
-
+        MenuCapsule.IsDark = dark;
+        ActionCapsule.IsDark = dark;
+        NoticePill.IsDark = dark;
         MenuPanel.IsDark = dark;
-        MenuPanel.TintColor = dark ? Color.FromRgb(26, 31, 42) : Color.FromRgb(250, 252, 255);
-        MenuPanel.TintAlpha = dark ? 0.84 : 0.90;
-        MenuPanel.SharpMix = 0.04;
-        MenuPanel.RimBoost = dark ? 0.92 : 0.95;
 
         SearchBox.Foreground = _theme.TextPrimary;
         SearchBox.CaretBrush = _theme.TextPrimary;
@@ -1572,23 +1594,21 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         BackGlyph.Foreground = _theme.TextSecondary;
         EmptyText.Foreground = _theme.TextSecondary;
         TabHintLabel.Foreground = _theme.TextSecondary;
-        TabHintCap.Background = _theme.KeyCapFill;
-        TabHintCap.BorderBrush = _theme.KeyCapStroke;
-        TabHintCapText.Foreground = _theme.TextSecondary;
-        FilterButton.Background = _theme.ControlSurface;
-        FilterButton.BorderBrush = _theme.CardStroke;
-        FilterLabel.Foreground = _theme.TextPrimary;
+        SetCaps(TabHintCaps, ["Tab"], filled: false);
+
+        // Tinycast HeaderMenuButton: bare at rest, TextSecondary ink, hover pill via Button.bar-button.
+        FilterGlyph.Foreground = _theme.TextSecondary;
+        FilterLabel.Foreground = _theme.TextSecondary;
         FilterChevron.Foreground = _theme.TextSecondary;
 
-        MenuBarTop.Fill = _theme.MenuSymbol;
-        MenuBarBottom.Fill = _theme.MenuSymbol;
+        MenuBarTop.Fill = _theme.TextSecondary;
+        MenuBarBottom.Fill = _theme.TextSecondary;
 
         PrimaryLabel.Foreground = _theme.TextPrimary;
         ActionsLabel.Foreground = _theme.TextSecondary;
         ActionsLabel.Text = L.Actions;
-        ActionCapsuleDivider.Fill = _theme.Separator;
-        SetCaps(PrimaryCaps, ["↵"]);
-        SetCaps(ActionsCaps, ["Ctrl", "K"]);
+        SetCaps(PrimaryCaps, ["↵"], filled: false);
+        SetCaps(ActionsCaps, ["Ctrl", "K"], filled: false);
 
         ApplyNoticeTheme();
 
@@ -1613,19 +1633,10 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         InvalidateGlassOverlays();
     }
 
-    private static void ApplyCapsuleTheme(LiquidGlassSurface surface, bool dark)
-    {
-        surface.IsDark = dark;
-        surface.TintColor = Colors.White;
-        surface.TintAlpha = dark ? 0.095 : 0.72;
-        surface.SharpMix = dark ? 0.15 : 0.12;
-        surface.RimBoost = dark ? 1.0 : 0.95;
-    }
-
-    private void SetCaps(StackPanel host, IReadOnlyList<string> caps)
+    private void SetCaps(StackPanel host, IReadOnlyList<string> caps, bool filled = false)
     {
         host.Children.Clear();
-        var chips = new KeyCaps { Filled = true };
+        var chips = new KeyCaps { Filled = filled };
         chips.Bind(caps, _theme);
         host.Children.Add(chips);
     }

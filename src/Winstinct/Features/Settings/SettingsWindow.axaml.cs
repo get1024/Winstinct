@@ -34,6 +34,7 @@ public sealed partial class SettingsWindow : Window
     private string _activeTabId = "general";
     private PaletteTheme _theme = PaletteTheme.Dark;
     private bool _syncingTheme;
+    private bool _toastIsError;
 
     public bool IsOpen { get; private set; } = true;
 
@@ -44,6 +45,7 @@ public sealed partial class SettingsWindow : Window
     {
         _core = core ?? throw new ArgumentNullException(nameof(core));
         InitializeComponent();
+        SubWindowChrome.ConfigureTranslucentWindow(this, titleBarHeight: 34);
 
         SettingsUiKit.ApplyWindowIcon(this);
         if (SettingsUiKit.AppLogoBitmap is { } logo) SidebarLogo.Source = logo;
@@ -137,6 +139,10 @@ public sealed partial class SettingsWindow : Window
                 _theme = ResolveTheme();
                 ApplyChromeTheme();
                 RenderSidebar();
+                if (diff.Affects(SettingsSection.Appearance) && _activeTabId == "appearance")
+                {
+                    RenderActivePane();
+                }
             }
         });
     }
@@ -246,8 +252,6 @@ public sealed partial class SettingsWindow : Window
     {
         BackNavButton.IsEnabled = _historyIndex > 0;
         ForwardNavButton.IsEnabled = _historyIndex >= 0 && _historyIndex + 1 < _history.Count;
-        BackNavGlyph.Opacity = BackNavButton.IsEnabled ? 0.92 : 0.35;
-        ForwardNavGlyph.Opacity = ForwardNavButton.IsEnabled ? 0.92 : 0.35;
     }
 
     private void MutateSettings(Action<WinstinctSettings> edit, string? toastMessage)
@@ -289,8 +293,9 @@ public sealed partial class SettingsWindow : Window
     {
         var theme = _theme;
         Title = L.WinstinctSettings;
-        WindowRoot.Background = SettingsUiKit.WindowCanvas(theme);
+        WindowRoot.Background = SettingsUiKit.WindowCanvas(theme, _core.Settings.LiquidGlassIntensity);
         SidebarHost.Background = SettingsUiKit.SidebarCanvas(theme);
+        GlassOverlay.IsDark = theme.IsDark;
         SidebarDivider.Fill = theme.Separator;
         HeaderDivider.Fill = theme.Separator;
 
@@ -298,8 +303,6 @@ public sealed partial class SettingsWindow : Window
         BackNavGlyph.Foreground = theme.TextSecondary;
         ForwardNavGlyph.Foreground = theme.TextSecondary;
 
-        SidebarSearchBoxBorder.Background = theme.ControlSurface;
-        SidebarSearchBoxBorder.BorderBrush = theme.CardStroke;
         SidebarSearchGlyph.Foreground = theme.TextSecondary;
         SidebarSearchPrompt.Text = L.T("Search settings…", "搜索设置…");
         SidebarSearchPrompt.Foreground = theme.TextTertiary;
@@ -311,9 +314,9 @@ public sealed partial class SettingsWindow : Window
         HeaderTitle.Foreground = theme.TextPrimary;
         HeaderSubtitle.Foreground = theme.TextSecondary;
 
-        ToastBanner.Background = theme.ControlSurface;
-        ToastBanner.BorderBrush = theme.CardStroke;
-        ToastText.Foreground = theme.TextPrimary;
+        ToastBanner.IsDark = theme.IsDark;
+        ToastGlyph.Foreground = _toastIsError ? theme.Destructive : theme.Success;
+        ToastText.Foreground = _toastIsError ? theme.Destructive : theme.TextPrimary;
     }
 
     private void RenderSidebar()
@@ -401,10 +404,8 @@ public sealed partial class SettingsWindow : Window
         {
             Height = 34,
             Padding = new Thickness(8, 0, 8, 0),
-            CornerRadius = new CornerRadius(9),
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.Row),
             Background = active ? theme.Selection : PaletteTheme.Transparent,
-            BorderBrush = active ? theme.SelectionStroke : PaletteTheme.Transparent,
-            BorderThickness = new Thickness(1),
             Cursor = new Cursor(StandardCursorType.Hand),
             Child = row,
         };
@@ -443,8 +444,12 @@ public sealed partial class SettingsWindow : Window
 
     private void ShowToast(string message, bool isError)
     {
+        _toastIsError = isError;
+        ToastGlyph.Text = isError ? "\uEA39" : "\uE73E";
+        ToastGlyph.Foreground = isError ? _theme.Destructive : _theme.Success;
         ToastText.Text = message;
         ToastText.Foreground = isError ? _theme.Destructive : _theme.TextPrimary;
+        ToastBanner.IsDark = _theme.IsDark;
         ToastBanner.IsVisible = true;
         _toastTimer.Stop();
         _toastTimer.Interval = TimeSpan.FromSeconds(isError ? 4.5 : 3.4);

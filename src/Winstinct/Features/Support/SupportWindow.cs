@@ -26,6 +26,7 @@ public sealed class SupportWindow : Window
 {
     private readonly AppCore _core;
     private readonly Grid _windowRoot;
+    private readonly SubWindowGlassOverlay _glassOverlay;
     private readonly Grid _topChrome;
     private readonly TextBlock _brandLabel;
     private readonly TextBlock _versionLabel;
@@ -35,7 +36,6 @@ public sealed class SupportWindow : Window
     private readonly TextBlock _supportedGlyph;
     private readonly TextBlock _supportedLabel;
     private readonly Button _closeButton;
-    private readonly TextBlock _closeLabel;
 
     private PaletteTheme _theme = PaletteTheme.Dark;
     private bool _syncingTheme;
@@ -53,17 +53,17 @@ public sealed class SupportWindow : Window
         Height = 400;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        SubWindowChrome.Configure(this, titleBarHeight: 36);
-        TransparencyLevelHint = [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.None];
-        Background = Brushes.Transparent;
+        SubWindowChrome.ConfigureTranslucentWindow(this, titleBarHeight: 36);
 
         SubWindowChrome.ApplyWindowIcon(this);
 
-        // Top draggable chrome strip (height 36 & right margin 140 clear top-right Windows caption controls cleanly).
+        _glassOverlay = new SubWindowGlassOverlay { CornerRadiusValue = 8 };
+
+        // Top draggable chrome strip (height 36 & CaptionButtonsRightMargin clear top-right Windows caption controls cleanly).
         _topChrome = new Grid
         {
             Height = 36,
-            Margin = new Thickness(18, 0, 140, 0),
+            Margin = new Thickness(18, 0, SubWindowChrome.CaptionButtonsRightMargin, 0),
             ColumnSpacing = 8,
             Background = Brushes.Transparent,
         };
@@ -127,13 +127,10 @@ public sealed class SupportWindow : Window
         };
         _supportedButton = new Button
         {
-            Height = 31,
-            Padding = new Thickness(12, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Cursor = new Cursor(StandardCursorType.Hand),
+            Height = 34,
+            MinHeight = 34,
+            Padding = new Thickness(14, 0),
+            CornerRadius = new CornerRadius(17),
             Content = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -142,27 +139,15 @@ public sealed class SupportWindow : Window
                 Children = { _supportedGlyph, _supportedLabel },
             },
         };
+        _supportedButton.Classes.Add("glass-pill");
         _supportedButton.Click += (_, _) => OnAlreadySupportedClicked();
         footer.Children.Add(_supportedButton);
 
-        _closeLabel = new TextBlock
-        {
-            Text = L.T("Close", "关闭"),
-            FontSize = 12.5,
-            FontWeight = FontWeight.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
         _closeButton = new Button
         {
-            Height = 31,
-            Padding = new Thickness(16, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = _closeLabel,
+            Content = L.T("Close", "关闭"),
         };
+        _closeButton.Classes.Add("modal-secondary");
         _closeButton.Click += (_, _) => Close();
         Grid.SetColumn(_closeButton, 2);
         footer.Children.Add(_closeButton);
@@ -177,11 +162,14 @@ public sealed class SupportWindow : Window
         Grid.SetRow(_bodyHost, 1);
         Grid.SetRow(_footerDivider, 2);
         Grid.SetRow(footer, 3);
+        Grid.SetRow(_glassOverlay, 0);
+        Grid.SetRowSpan(_glassOverlay, 4);
 
         _windowRoot.Children.Add(_topChrome);
         _windowRoot.Children.Add(_bodyHost);
         _windowRoot.Children.Add(_footerDivider);
         _windowRoot.Children.Add(footer);
+        _windowRoot.Children.Add(_glassOverlay);
         Content = _windowRoot;
 
         WireEvents();
@@ -295,17 +283,12 @@ public sealed class SupportWindow : Window
         hero.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         hero.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        var markFrame = new Border
-        {
-            Width = 56,
-            Height = 56,
-            CornerRadius = new CornerRadius(15),
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = BuildObsidianMark(size: 46, cornerRadius: 11),
-        };
+        var markFrame = SubWindowChrome.CreateGlassCard(
+            BuildObsidianMark(size: 46, cornerRadius: 11),
+            cornerRadius: 15);
+        markFrame.Width = 56;
+        markFrame.Height = 56;
+        markFrame.VerticalAlignment = VerticalAlignment.Center;
         hero.Children.Add(markFrame);
 
         var heroText = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
@@ -434,27 +417,22 @@ public sealed class SupportWindow : Window
         Grid.SetColumn(openGlyph, 2);
         grid.Children.Add(openGlyph);
 
-        var card = new Border
-        {
-            CornerRadius = new CornerRadius(11),
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(11, compact ? 8 : 9),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Child = grid,
-        };
+        var card = SubWindowChrome.CreateGlassCard(
+            grid,
+            padding: new Thickness(11, compact ? 8 : 9),
+            cornerRadius: 11);
+        card.Cursor = new Cursor(StandardCursorType.Hand);
         ToolTip.SetTip(card, link.Url);
 
         card.PointerEntered += (_, _) =>
         {
-            card.Background = theme.Selection;
-            card.BorderBrush = theme.SelectionStroke;
+            card.Background = theme.ControlSurface;
+            card.BorderBrush = theme.Border;
         };
         card.PointerExited += (_, _) =>
         {
-            card.Background = theme.CardFill;
-            card.BorderBrush = theme.CardStroke;
+            card.ClearValue(Border.BackgroundProperty);
+            card.ClearValue(Border.BorderBrushProperty);
         };
         card.PointerPressed += (_, e) =>
         {
@@ -575,29 +553,8 @@ public sealed class SupportWindow : Window
     private void ApplyChromeTheme()
     {
         var theme = _theme;
-        _windowRoot.Background = theme.IsDark
-            ? new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                GradientStops =
-                {
-                    new GradientStop(Color.FromArgb(248, 17, 22, 34), 0),
-                    new GradientStop(Color.FromArgb(248, 12, 16, 26), 0.55),
-                    new GradientStop(Color.FromArgb(248, 16, 21, 35), 1),
-                },
-            }
-            : new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                GradientStops =
-                {
-                    new GradientStop(Color.FromArgb(250, 243, 247, 254), 0),
-                    new GradientStop(Color.FromArgb(250, 235, 241, 251), 0.55),
-                    new GradientStop(Color.FromArgb(250, 241, 246, 253), 1),
-                },
-            };
+        _windowRoot.Background = SubWindowChrome.WindowCanvas(theme, _core.Settings.LiquidGlassIntensity);
+        _glassOverlay.IsDark = theme.IsDark;
 
         _brandLabel.Foreground = theme.TextPrimary;
         _versionLabel.Foreground = theme.TextTertiary;
@@ -605,14 +562,12 @@ public sealed class SupportWindow : Window
 
         if (_alreadySupported)
         {
-            var successBrush = theme.Success;
-            var green = theme.IsDark ? Color.FromRgb(74, 222, 128) : Color.FromRgb(22, 163, 74);
             _supportedGlyph.Text = "\uE73E";
-            _supportedGlyph.Foreground = successBrush;
+            _supportedGlyph.Foreground = theme.Success;
             _supportedLabel.Text = L.T("Supported — Thank You", "已支持 — 感谢您");
-            _supportedLabel.Foreground = successBrush;
-            _supportedButton.Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)36 : (byte)24, green.R, green.G, green.B));
-            _supportedButton.BorderBrush = new SolidColorBrush(Color.FromArgb(115, green.R, green.G, green.B));
+            _supportedLabel.Foreground = theme.Success;
+            _supportedButton.Background = theme.SuccessSurface;
+            _supportedButton.BorderBrush = theme.SuccessBorder;
         }
         else
         {
@@ -620,12 +575,8 @@ public sealed class SupportWindow : Window
             _supportedGlyph.Foreground = theme.TextSecondary;
             _supportedLabel.Text = L.T("Already Supported", "我已支持");
             _supportedLabel.Foreground = theme.TextPrimary;
-            _supportedButton.Background = theme.ControlSurface;
-            _supportedButton.BorderBrush = theme.CardStroke;
+            _supportedButton.ClearValue(BackgroundProperty);
+            _supportedButton.ClearValue(BorderBrushProperty);
         }
-
-        _closeLabel.Foreground = theme.TextPrimary;
-        _closeButton.Background = theme.ControlSurface;
-        _closeButton.BorderBrush = theme.CardStroke;
     }
 }

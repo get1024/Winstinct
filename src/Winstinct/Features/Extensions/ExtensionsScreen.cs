@@ -346,14 +346,8 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
                 ? manifest.Description
                 : L.T("Out-of-process Winstinct JSON-RPC 2.0 extension.", "进程外 Winstinct JSON-RPC 2.0 扩展插件。");
 
-        stack.Children.Add(new Border
-        {
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-            Padding = new Thickness(12, 9),
-            Child = new TextBlock
+        stack.Children.Add(PreviewUi.CreateGlassCard(
+            new TextBlock
             {
                 Text = desc,
                 FontSize = 12.5,
@@ -361,7 +355,7 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
                 Foreground = theme.TextPrimary,
                 TextWrapping = TextWrapping.Wrap,
             },
-        });
+            padding: new Thickness(12, 9)));
 
         // Interactive Permissions Panel
         var declared = manifest.Permissions & ExtensionPermissionPolicy.AllKnown;
@@ -399,25 +393,19 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
 
         // Quick action row
         var btnRow = new WrapPanel { Orientation = Orientation.Horizontal };
-        btnRow.Children.Add(MakeSmallButton(
+        btnRow.Children.Add(MakeActionButton(
             L.RunCommand,
-            "\uE768",
             isPrimary: ext.IsEnabled,
-            theme,
             () => TryRunCommand(ext, cmd)));
-        btnRow.Children.Add(MakeSmallButton(
+        btnRow.Children.Add(MakeActionButton(
             ext.IsEnabled ? L.T("Disable", "禁用") : L.T("Enable", "启用"),
-            ext.IsEnabled ? "\uE711" : "\uE73E",
             isPrimary: false,
-            theme,
             () => ToggleEnable(ext)));
         if (!string.IsNullOrWhiteSpace(manifest.DirectoryPath))
         {
-            btnRow.Children.Add(MakeSmallButton(
+            btnRow.Children.Add(MakeActionButton(
                 L.OpenFolder,
-                "\uED43",
                 isPrimary: false,
-                theme,
                 () => OpenFolder(manifest.DirectoryPath!)));
         }
         stack.Children.Add(btnRow);
@@ -475,19 +463,14 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
             });
         }
 
-        stack.Children.Add(new Border
-        {
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-            Padding = new Thickness(12, 10),
-            Child = errList,
-        });
+        stack.Children.Add(PreviewUi.CreateGlassCard(
+            errList,
+            padding: new Thickness(12, 10),
+            cornerRadius: PaletteTheme.Radius.CodeBlock));
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        actions.Children.Add(MakeSmallButton(L.OpenFolder, "\uED43", isPrimary: true, theme, () => OpenFolder(diag.DirectoryPath)));
-        actions.Children.Add(MakeSmallButton(L.T("Rescan", "重新扫描"), "\uE72C", isPrimary: false, theme, RescanExtensions));
+        actions.Children.Add(PreviewUi.CreateModalButton(L.OpenFolder, ModalButtonRole.Primary, () => OpenFolder(diag.DirectoryPath)));
+        actions.Children.Add(PreviewUi.CreateModalButton(L.T("Rescan", "重新扫描"), ModalButtonRole.Secondary, RescanExtensions));
         stack.Children.Add(actions);
 
         var info = new StackPanel { Spacing = 0 };
@@ -526,14 +509,8 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
         header.Children.Add(titles);
         stack.Children.Add(header);
 
-        stack.Children.Add(new Border
-        {
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-            Padding = new Thickness(12, 10),
-            Child = new TextBlock
+        stack.Children.Add(PreviewUi.CreateGlassCard(
+            new TextBlock
             {
                 Text = L.T(
                     "Scaffolds a ready-to-run PowerShell extension inside your Extensions folder demonstrating List + Markdown Detail, Form, Grid, and NoView Toast commands over stdin/stdout NDJSON.",
@@ -543,20 +520,16 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
                 Foreground = theme.TextPrimary,
                 TextWrapping = TextWrapping.Wrap,
             },
-        });
+            padding: new Thickness(12, 10)));
 
         var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        btnRow.Children.Add(MakeSmallButton(
+        btnRow.Children.Add(PreviewUi.CreateModalButton(
             L.T("Create & Rescan", "生成并扫描"),
-            "\uE710",
-            isPrimary: true,
-            theme,
+            ModalButtonRole.Primary,
             CreateSampleExtensionAndRefresh));
-        btnRow.Children.Add(MakeSmallButton(
+        btnRow.Children.Add(PreviewUi.CreateModalButton(
             L.T("Open Extensions Folder", "打开插件目录"),
-            "\uED43",
-            isPrimary: false,
-            theme,
+            ModalButtonRole.Secondary,
             () => OpenFolder(AppPaths.ExtensionsDir)));
         stack.Children.Add(btnRow);
 
@@ -692,55 +665,39 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
         _ => perm.ToString(),
     };
 
-    private static ScrollViewer WrapPreview(Control content) => new()
+    private static ScrollViewer WrapPreview(Control content)
     {
-        Focusable = false,
-        Padding = new Thickness(16, 10, 16, 14),
-        HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-        VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-        Content = content,
-    };
-
-    private static Color StatusAccent(bool active, PaletteTheme theme) => active
-        ? (theme.IsDark ? Color.FromRgb(74, 222, 128) : Color.FromRgb(22, 163, 74))
-        : (theme.IsDark ? Color.FromRgb(148, 163, 184) : Color.FromRgb(100, 116, 139));
-
-    private static Border MakePill(string text, PaletteTheme theme) => new()
-    {
-        Background = theme.ControlSurface,
-        BorderBrush = theme.CardStroke,
-        BorderThickness = new Thickness(1),
-        CornerRadius = new CornerRadius(7),
-        Padding = new Thickness(7, 2),
-        Margin = new Thickness(0, 0, 6, 4),
-        Child = new TextBlock
+        var scroller = new ScrollViewer
         {
-            Text = text,
-            FontSize = 11,
-            FontWeight = FontWeight.Medium,
-            Foreground = theme.TextSecondary,
-        },
-    };
+            Focusable = false,
+            Padding = new Thickness(16, 10, 16, 14),
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+            Content = content,
+        };
+        EdgeDissolve.AttachToScrollViewer(scroller, topBand: 32, bottomBand: 28);
+        return scroller;
+    }
+
+    private static Border MakePill(string text, PaletteTheme theme)
+    {
+        var pill = PreviewUi.MakePill(text, theme, fontSize: 11, cornerRadius: PaletteTheme.Radius.KeyCap);
+        pill.Margin = new Thickness(0, 0, 6, 4);
+        return pill;
+    }
 
     private static Border MakeStatusPill(string text, bool active, PaletteTheme theme)
     {
-        var accent = StatusAccent(active, theme);
-        return new Border
-        {
-            Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)42 : (byte)28, accent.R, accent.G, accent.B)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(115, accent.R, accent.G, accent.B)),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(7),
-            Padding = new Thickness(7, 2),
-            Margin = new Thickness(0, 0, 6, 4),
-            Child = new TextBlock
-            {
-                Text = text,
-                FontSize = 11,
-                FontWeight = FontWeight.SemiBold,
-                Foreground = new SolidColorBrush(accent),
-            },
-        };
+        var pill = PreviewUi.MakePill(
+            text,
+            theme,
+            fontSize: 11,
+            cornerRadius: PaletteTheme.Radius.KeyCap,
+            foreground: active ? theme.Success : theme.TextSecondary,
+            background: active ? theme.SuccessSurface : theme.ControlSurface,
+            borderBrush: active ? theme.SuccessBorder : null);
+        pill.Margin = new Thickness(0, 0, 6, 4);
+        return pill;
     }
 
     private static Button MakePermissionToggleButton(
@@ -749,15 +706,13 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
         PaletteTheme theme,
         Action onClick)
     {
-        var accent = StatusAccent(granted, theme);
-
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
         content.Children.Add(new TextBlock
         {
             Text = granted ? "\uE73E" : "\uE72E",
             FontFamily = PaletteTheme.GlyphFont,
             FontSize = 11,
-            Foreground = granted ? new SolidColorBrush(accent) : theme.TextTertiary,
+            Foreground = granted ? theme.Success : theme.TextTertiary,
             VerticalAlignment = VerticalAlignment.Center,
         });
         content.Children.Add(new TextBlock
@@ -769,59 +724,23 @@ public sealed class ExtensionsScreen(AppCore core, IPaletteHost host) : IPalette
             VerticalAlignment = VerticalAlignment.Center,
         });
 
-        var btn = new Button
-        {
-            Height = 26,
-            Padding = new Thickness(9, 0),
-            Margin = new Thickness(0, 0, 6, 5),
-            CornerRadius = new CornerRadius(8),
-            Background = granted
-                ? new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)44 : (byte)28, accent.R, accent.G, accent.B))
-                : theme.ControlSurface,
-            BorderBrush = granted
-                ? new SolidColorBrush(Color.FromArgb(125, accent.R, accent.G, accent.B))
-                : theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = content,
-        };
-        btn.Click += (_, _) => onClick();
+        var btn = PreviewUi.CreateBarButton(
+            content,
+            onClick: onClick,
+            rounded: true,
+            compact: true,
+            selected: granted);
+        btn.Margin = new Thickness(0, 0, 6, 5);
         return btn;
     }
 
-    private static Button MakeSmallButton(string label, string glyph, bool isPrimary, PaletteTheme theme, Action onClick)
+    private static Button MakeActionButton(string label, bool isPrimary, Action onClick)
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        row.Children.Add(new TextBlock
-        {
-            Text = glyph,
-            FontFamily = PaletteTheme.GlyphFont,
-            FontSize = 11.5,
-            Foreground = isPrimary ? Brushes.White : theme.TextSecondary,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        row.Children.Add(new TextBlock
-        {
-            Text = label,
-            FontSize = 12,
-            FontWeight = isPrimary ? FontWeight.SemiBold : FontWeight.Medium,
-            Foreground = isPrimary ? Brushes.White : theme.TextPrimary,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-
-        var btn = new Button
-        {
-            Height = 28,
-            Padding = new Thickness(10, 0),
-            Margin = new Thickness(0, 0, 6, 4),
-            CornerRadius = new CornerRadius(8),
-            Background = isPrimary ? PaletteTheme.TileBrush(IconTint.Blue) : theme.ControlSurface,
-            BorderBrush = isPrimary ? theme.SelectionStroke : theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = row,
-        };
-        btn.Click += (_, _) => onClick();
+        var btn = PreviewUi.CreateModalButton(
+            label,
+            isPrimary ? ModalButtonRole.Primary : ModalButtonRole.Secondary,
+            onClick: onClick);
+        btn.Margin = new Thickness(0, 0, 6, 4);
         return btn;
     }
 }

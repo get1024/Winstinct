@@ -6,6 +6,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Winstinct.Core.Quicklinks;
 using Winstinct.Features.TextInjection;
+using Winstinct.Launcher;
 using Winstinct.Palette;
 using Winstinct.Services;
 using Winstinct.UI;
@@ -154,14 +155,14 @@ public sealed class QuicklinksScreen(AppCore core, IPaletteHost host) : IPalette
         });
 
         var badgeRow = new WrapPanel { Orientation = Orientation.Horizontal };
-        badgeRow.Children.Add(MakePill(QuicklinksFeature.DescribeDestination(destinationKind), null, theme));
+        badgeRow.Children.Add(MakeStyledPill(QuicklinksFeature.DescribeDestination(destinationKind), theme));
         if (placeholders.Count > 0)
         {
-            badgeRow.Children.Add(MakePill(L.T("Dynamic", "动态参数"), "{…}", theme));
+            badgeRow.Children.Add(MakeStyledPill("{…} " + L.T("Dynamic", "动态参数"), theme));
         }
         if (entry.IsPinned)
         {
-            badgeRow.Children.Add(MakePill(L.Pinned, "\uE718", theme, useGlyphFont: true));
+            badgeRow.Children.Add(MakeStyledPill(L.Pinned, theme, tint: IconTint.Blue));
         }
         titleStack.Children.Add(badgeRow);
         Grid.SetColumn(titleStack, 1);
@@ -177,23 +178,18 @@ public sealed class QuicklinksScreen(AppCore core, IPaletteHost host) : IPalette
             FontWeight = FontWeight.SemiBold,
             Foreground = theme.TextSecondary,
         });
-        linkSection.Children.Add(new Border
-        {
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-            Padding = new Thickness(12, 10),
-            Child = new SelectableTextBlock
+        linkSection.Children.Add(PreviewUi.CreateGlassCard(
+            new SelectableTextBlock
             {
                 Text = entry.Link,
                 FontFamily = PaletteTheme.MonoFont,
                 FontSize = 12,
                 LineHeight = 18,
-                Foreground = theme.TextPrimary,
+                Foreground = theme.InlineCodeInk,
                 TextWrapping = TextWrapping.Wrap,
             },
-        });
+            padding: new Thickness(12, 10),
+            cornerRadius: PaletteTheme.Radius.CodeBlock));
         stack.Children.Add(linkSection);
 
         // Detected placeholders chips.
@@ -241,7 +237,7 @@ public sealed class QuicklinksScreen(AppCore core, IPaletteHost host) : IPalette
 
         stack.Children.Add(infoSection);
 
-        return new ScrollViewer
+        var scroller = new ScrollViewer
         {
             Focusable = false,
             Padding = new Thickness(16, 10, 16, 14),
@@ -249,6 +245,8 @@ public sealed class QuicklinksScreen(AppCore core, IPaletteHost host) : IPalette
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Content = stack,
         };
+        EdgeDissolve.AttachToScrollViewer(scroller, topBand: 32, bottomBand: 28);
+        return scroller;
     }
 
     public void Deactivate() { }
@@ -381,13 +379,6 @@ public sealed class QuicklinksScreen(AppCore core, IPaletteHost host) : IPalette
         }
     });
 
-    internal static void StyleErrorBanner(Border banner, TextBlock text, PaletteTheme theme)
-    {
-        text.Foreground = theme.Destructive;
-        banner.Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)36 : (byte)24, 255, 69, 58));
-        banner.BorderBrush = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)110 : (byte)90, 255, 69, 58));
-    }
-
     private static string BuildAliasDisplay(QuicklinkEntry entry)
     {
         var hasAlias = !string.IsNullOrWhiteSpace(entry.Alias);
@@ -399,38 +390,18 @@ public sealed class QuicklinksScreen(AppCore core, IPaletteHost host) : IPalette
         return entry.EffectiveAlias ?? L.T("None", "无");
     }
 
-    private static Border MakePill(string text, string? leading, PaletteTheme theme, bool useGlyphFont = false)
+    private static Border MakeStyledPill(string text, PaletteTheme theme, IconTint? tint = null)
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        if (!string.IsNullOrEmpty(leading))
-        {
-            row.Children.Add(new TextBlock
-            {
-                Text = leading,
-                FontFamily = useGlyphFont ? PaletteTheme.GlyphFont : PaletteTheme.MonoFont,
-                FontSize = 10.5,
-                Foreground = theme.TextSecondary,
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-        }
-        row.Children.Add(new TextBlock
-        {
-            Text = text,
-            FontSize = 11,
-            FontWeight = FontWeight.Medium,
-            Foreground = theme.TextSecondary,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        return new Border
-        {
-            Background = theme.ControlSurface,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(7),
-            Padding = new Thickness(7, 2),
-            Margin = new Thickness(0, 0, 6, 4),
-            Child = row,
-        };
+        var pill = PreviewUi.MakePill(
+            text,
+            theme,
+            fontSize: 11,
+            cornerRadius: PaletteTheme.Radius.KeyCap,
+            foreground: tint.HasValue ? theme.TextPrimary : theme.TextSecondary,
+            background: tint is { } t ? theme.TintedSurface(t) : theme.ControlSurface,
+            borderBrush: tint is { } bt ? theme.TintedBorder(bt) : null);
+        pill.Margin = new Thickness(0, 0, 6, 4);
+        return pill;
     }
 
     private static Border MakePlaceholderChip(QuicklinkPlaceholder placeholder, PaletteTheme theme)
@@ -447,35 +418,18 @@ public sealed class QuicklinksScreen(AppCore core, IPaletteHost host) : IPalette
             _ => placeholder.RawToken,
         };
 
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
-        panel.Children.Add(new TextBlock
-        {
-            Text = label,
-            FontFamily = PaletteTheme.MonoFont,
-            FontSize = 11.5,
-            Foreground = theme.TextPrimary,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        if (placeholder.IsRequired)
-        {
-            panel.Children.Add(new TextBlock
-            {
-                Text = L.T("req", "必填"),
-                FontSize = 10,
-                Foreground = theme.TextTertiary,
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-        }
-
-        return new Border
-        {
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(8, 4),
-            Margin = new Thickness(0, 0, 6, 6),
-            Child = panel,
-        };
+        var text = placeholder.IsRequired ? $"{label} · {L.T("req", "必填")}" : label;
+        var chip = PreviewUi.MakePill(
+            text,
+            theme,
+            fontSize: 11.5,
+            cornerRadius: PaletteTheme.Radius.KeyCap,
+            foreground: theme.TextPrimary,
+            background: theme.CardFill,
+            borderBrush: theme.CardStroke,
+            monospace: true);
+        chip.Padding = new Thickness(8, 4);
+        chip.Margin = new Thickness(0, 0, 6, 6);
+        return chip;
     }
 }

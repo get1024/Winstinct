@@ -37,7 +37,7 @@ public sealed class QuickActionDiffWindow : Window
     private readonly Grid _windowRoot;
     private readonly Grid _titleBar;
     private readonly TextBlock _windowTitleText;
-    private readonly Border _topHairline;
+    private readonly SubWindowGlassOverlay _glassOverlay;
     private readonly TextBlock _actionTitleText;
     private readonly TextBlock _modelText;
     private readonly Border _statsPill;
@@ -92,9 +92,7 @@ public sealed class QuickActionDiffWindow : Window
         MinWidth = 480;
         MinHeight = 340;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        SubWindowChrome.Configure(this, titleBarHeight: 34);
-        TransparencyLevelHint = [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.None];
-        Background = Brushes.Transparent;
+        SubWindowChrome.ConfigureTranslucentWindow(this, titleBarHeight: 34);
         Topmost = true;
 
         SubWindowChrome.ApplyWindowIcon(this);
@@ -145,14 +143,6 @@ public sealed class QuickActionDiffWindow : Window
         };
         titleBrand.Children.Add(_windowTitleText);
         _titleBar.Children.Add(titleBrand);
-
-        _topHairline = new Border
-        {
-            Height = 1,
-            VerticalAlignment = VerticalAlignment.Top,
-            IsHitTestVisible = false,
-        };
-        _windowRoot.Children.Add(_topHairline);
         _windowRoot.Children.Add(_titleBar);
 
         // 1. Header Bar
@@ -197,7 +187,7 @@ public sealed class QuickActionDiffWindow : Window
         };
         _statsPill = new Border
         {
-            CornerRadius = new CornerRadius(9),
+            CornerRadius = new CornerRadius(13),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(9, 3),
             VerticalAlignment = VerticalAlignment.Center,
@@ -216,13 +206,13 @@ public sealed class QuickActionDiffWindow : Window
         _modeToggleButton = new Button
         {
             Height = 26,
-            Padding = new Thickness(9, 0),
-            CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1),
+            MinHeight = 26,
+            Padding = new Thickness(10, 0),
+            CornerRadius = new CornerRadius(13),
             VerticalAlignment = VerticalAlignment.Center,
-            Cursor = new Cursor(StandardCursorType.Hand),
             Content = _modeToggleText,
         };
+        _modeToggleButton.Classes.Add("glass-pill");
         ToolTip.SetTip(_modeToggleButton, L.T("Toggle Inline Diff / Clean Result", "切换 内联对比 / 纯净结果"));
         Grid.SetColumn(_modeToggleButton, 3);
         headerBar.Children.Add(_modeToggleButton);
@@ -243,14 +233,9 @@ public sealed class QuickActionDiffWindow : Window
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             Content = _diffStack,
         };
-        _diffCard = new Border
-        {
-            Margin = new Thickness(16, 12, 16, 12),
-            CornerRadius = new CornerRadius(12),
-            BorderThickness = new Thickness(1),
-            ClipToBounds = true,
-            Child = diffScroller,
-        };
+        _diffCard = SubWindowChrome.CreateGlassCard(diffScroller, cornerRadius: 12);
+        _diffCard.Margin = new Thickness(16, 12, 16, 12);
+        _diffCard.ClipToBounds = true;
         Grid.SetRow(_diffCard, 3);
         _windowRoot.Children.Add(_diffCard);
 
@@ -275,15 +260,15 @@ public sealed class QuickActionDiffWindow : Window
         };
         footerGrid.Children.Add(_statusText);
 
-        _closeButton = MakeButton("\uE711", L.T("Close", "关闭"), out _);
-        _regenerateButton = MakeButton("\uE72C", L.T("Regenerate", "重新生成"), out _);
-        _copyButton = MakeButton("\uE8C8", L.T("Copy Result", "复制结果"), out _copyLabel);
+        _closeButton = MakeButton("\uE711", L.T("Close", "关闭"), "modal-cancel", out _);
+        _regenerateButton = MakeButton("\uE72C", L.T("Regenerate", "重新生成"), "modal-secondary", out _);
+        _copyButton = MakeButton("\uE8C8", L.T("Copy Result", "复制结果"), "modal-secondary", out _copyLabel);
         _copyResetTimer.Tick += (_, _) =>
         {
             _copyResetTimer.Stop();
             _copyLabel.Text = L.T("Copy Result", "复制结果");
         };
-        _replaceButton = MakeButton("\uE77F", L.T("Replace Selection", "替换选区"), out _, isPrimary: true);
+        _replaceButton = MakeButton("\uE77F", L.T("Replace Selection", "替换选区"), "glass-accent", out _, isPrimary: true);
 
         var buttons = new StackPanel
         {
@@ -297,6 +282,15 @@ public sealed class QuickActionDiffWindow : Window
 
         Grid.SetRow(footerGrid, 5);
         _windowRoot.Children.Add(footerGrid);
+
+        _glassOverlay = new SubWindowGlassOverlay
+        {
+            CornerRadiusValue = 8,
+            IsHitTestVisible = false,
+        };
+        Grid.SetRowSpan(_glassOverlay, 6);
+        _windowRoot.Children.Add(_glassOverlay);
+
         Content = _windowRoot;
 
         WireEvents();
@@ -611,19 +605,10 @@ public sealed class QuickActionDiffWindow : Window
         };
         var inlines = tb.Inlines ??= [];
 
-        var addedBg = new SolidColorBrush(_theme.IsDark
-            ? Color.FromArgb(68, 46, 196, 102)
-            : Color.FromArgb(52, 34, 168, 84));
-        var addedFg = new SolidColorBrush(_theme.IsDark
-            ? Color.FromRgb(126, 240, 166)
-            : Color.FromRgb(16, 114, 52));
-
-        var removedBg = new SolidColorBrush(_theme.IsDark
-            ? Color.FromArgb(64, 255, 79, 68)
-            : Color.FromArgb(44, 232, 52, 42));
-        var removedFg = new SolidColorBrush(_theme.IsDark
-            ? Color.FromRgb(255, 138, 130)
-            : Color.FromRgb(186, 30, 22));
+        var addedBg = _theme.SuccessSurface;
+        var addedFg = _theme.Syntax.Inserted;
+        var removedBg = _theme.DangerSurface;
+        var removedFg = _theme.Syntax.Deleted;
 
         DiffKind? prevKind = null;
         foreach (var seg in diff.Segments)
@@ -669,45 +654,52 @@ public sealed class QuickActionDiffWindow : Window
 
     private void UpdateStatsPill(DiffSummary? summary)
     {
-        Color accent;
+        IBrush fg;
+        IBrush bg;
+        IBrush border;
         string text;
 
         if (!string.IsNullOrWhiteSpace(_errorMessage))
         {
-            accent = Color.FromRgb(255, 69, 58);
+            fg = _theme.Destructive;
+            bg = _theme.DangerSurface;
+            border = _theme.DangerBorder;
             text = L.T("Error", "出错");
         }
         else if (_isStreaming && summary is null)
         {
-            accent = _theme.IsDark ? Color.FromRgb(77, 163, 255) : Color.FromRgb(26, 111, 235);
+            fg = _theme.Accent;
+            bg = _theme.TintedSurface(IconTint.Blue);
+            border = _theme.TintedBorder(IconTint.Blue);
             text = L.T("Generating…", "生成中…");
         }
         else if (summary is null || !summary.HasChanges)
         {
-            accent = _theme.IsDark ? Color.FromRgb(160, 170, 185) : Color.FromRgb(105, 115, 132);
+            fg = _theme.TextSecondary;
+            bg = _theme.ControlSurface;
+            border = _theme.CardStroke;
             text = L.T("No changes", "无改动");
         }
         else
         {
-            accent = _theme.IsDark ? Color.FromRgb(74, 222, 128) : Color.FromRgb(22, 163, 74);
+            fg = _theme.IsDark ? _theme.Success : _theme.Syntax.Inserted;
+            bg = _theme.SuccessSurface;
+            border = _theme.SuccessBorder;
             text = L.T($"+{summary.AddedWords} / -{summary.RemovedWords} words", $"+{summary.AddedWords} / -{summary.RemovedWords} 词");
         }
 
         _statsText.Text = text;
-        _statsText.Foreground = new SolidColorBrush(accent);
-        _statsPill.Background = new SolidColorBrush(Color.FromArgb(_theme.IsDark ? (byte)40 : (byte)24, accent.R, accent.G, accent.B));
-        _statsPill.BorderBrush = new SolidColorBrush(Color.FromArgb(115, accent.R, accent.G, accent.B));
+        _statsText.Foreground = fg;
+        _statsPill.Background = bg;
+        _statsPill.BorderBrush = border;
     }
 
     private void UpdateButtonStates()
     {
         var hasResult = _resultBuilder.Length > 0 && string.IsNullOrWhiteSpace(_errorMessage);
         _replaceButton.IsEnabled = !_isStreaming && hasResult;
-        _replaceButton.Opacity = _replaceButton.IsEnabled ? 1.0 : 0.45;
         _copyButton.IsEnabled = hasResult;
-        _copyButton.Opacity = hasResult ? 1.0 : 0.45;
         _regenerateButton.IsEnabled = !_isStreaming;
-        _regenerateButton.Opacity = _isStreaming ? 0.5 : 1.0;
 
         _statusText.Text = _isStreaming
             ? L.T("Streaming response…", "正在流式生成…")
@@ -741,11 +733,9 @@ public sealed class QuickActionDiffWindow : Window
     private void ApplyTheme()
     {
         var theme = _theme;
-        _windowRoot.Background = SubWindowChrome.WindowCanvas(theme);
+        _windowRoot.Background = SubWindowChrome.WindowCanvas(theme, _core.Settings.LiquidGlassIntensity);
+        _glassOverlay.IsDark = theme.IsDark;
 
-        _topHairline.Background = new SolidColorBrush(theme.IsDark
-            ? Color.FromArgb(52, 255, 255, 255)
-            : Color.FromArgb(215, 255, 255, 255));
         _windowTitleText.Foreground = theme.TextPrimary;
         _actionTitleText.Foreground = theme.TextPrimary;
         _modelText.Foreground = theme.TextSecondary;
@@ -753,28 +743,23 @@ public sealed class QuickActionDiffWindow : Window
         _footerDivider.Fill = theme.Separator;
         _statusText.Foreground = theme.TextTertiary;
 
-        _modeToggleButton.Background = theme.ControlSurface;
-        _modeToggleButton.BorderBrush = theme.CardStroke;
-        _modeToggleText.Foreground = theme.TextPrimary;
-
-        _diffCard.Background = theme.CardFill;
-        _diffCard.BorderBrush = theme.CardStroke;
-
-        StyleSecondaryButton(_closeButton, theme);
-        StyleSecondaryButton(_regenerateButton, theme);
-        StyleSecondaryButton(_copyButton, theme);
-
         _replaceButton.Background = PaletteTheme.TileBrush(QuickActionsFeature.ResolveTint(_action));
     }
 
-    private static Button MakeButton(string glyph, string label, out TextBlock textBlock, bool isPrimary = false)
+    private static Button MakeButton(string glyph, string label, string styleClass, out TextBlock textBlock, bool isPrimary = false)
     {
         textBlock = new TextBlock
         {
             Text = label,
             FontSize = 12,
             FontWeight = isPrimary ? FontWeight.SemiBold : FontWeight.Medium,
-            Foreground = isPrimary ? Brushes.White : null,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var glyphBlock = new TextBlock
+        {
+            Text = glyph,
+            FontFamily = PaletteTheme.GlyphFont,
+            FontSize = 11.5,
             VerticalAlignment = VerticalAlignment.Center,
         };
         var row = new StackPanel
@@ -782,41 +767,17 @@ public sealed class QuickActionDiffWindow : Window
             Orientation = Orientation.Horizontal,
             Spacing = 5,
             VerticalAlignment = VerticalAlignment.Center,
-            Children =
-            {
-                new TextBlock
-                {
-                    Text = glyph,
-                    FontFamily = PaletteTheme.GlyphFont,
-                    FontSize = 11.5,
-                    Foreground = isPrimary ? Brushes.White : null,
-                    VerticalAlignment = VerticalAlignment.Center,
-                },
-                textBlock,
-            },
+            Children = { glyphBlock, textBlock },
         };
-        return new Button
+        var button = new Button
         {
             Height = 30,
+            MinHeight = 30,
             Padding = new Thickness(11, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            BorderBrush = isPrimary ? PaletteTheme.Transparent : null,
-            Cursor = new Cursor(StandardCursorType.Hand),
+            CornerRadius = new CornerRadius(15),
             Content = row,
         };
-    }
-
-    private static void StyleSecondaryButton(Button button, PaletteTheme theme)
-    {
-        button.Background = theme.ControlSurface;
-        button.BorderBrush = theme.CardStroke;
-        if (button.Content is StackPanel sp)
-        {
-            foreach (var child in sp.Children)
-            {
-                if (child is TextBlock tb) tb.Foreground = theme.TextPrimary;
-            }
-        }
+        button.Classes.Add(styleClass);
+        return button;
     }
 }

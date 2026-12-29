@@ -49,9 +49,12 @@ public sealed class SnippetEditorScreen : IPaletteScreen
     private readonly TextBox _contentBox;
     private readonly TextBlock _chipsLabel;
     private readonly List<Button> _chipButtons = [];
-    private readonly TextBlock _errorText;
+    private readonly ContentControl _errorHost;
     private readonly Button _cancelButton;
     private readonly Button _saveButton;
+
+    private string? _errorMessage;
+    private PaletteTheme _theme;
 
     public string Placeholder => string.Empty;
     public bool ShowSearchBox => false;
@@ -74,6 +77,7 @@ public sealed class SnippetEditorScreen : IPaletteScreen
         _host = host;
         _existing = existing;
         _onSaved = onSaved;
+        _theme = host.CurrentTheme;
 
         var root = new StackPanel
         {
@@ -106,6 +110,9 @@ public sealed class SnippetEditorScreen : IPaletteScreen
         header.Children.Add(_headerShortcutHint);
         root.Children.Add(header);
 
+        _errorHost = new ContentControl { IsVisible = false };
+        root.Children.Add(_errorHost);
+
         // Name + Keyword side by side
         var topFields = new Grid { ColumnSpacing = 12 };
         topFields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
@@ -118,18 +125,12 @@ public sealed class SnippetEditorScreen : IPaletteScreen
             FontSize = 12,
             FontWeight = FontWeight.SemiBold,
         };
-        _nameBox = new TextBox
-        {
-            Text = existing?.Name ?? string.Empty,
-            PlaceholderText = L.T("e.g. Email Signature", "例如：邮件签名"),
-            FontSize = 13.5,
-            Padding = new Thickness(10, 6),
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(1),
-        };
+        _nameBox = PreviewUi.CreateFormTextBox(
+            watermark: L.T("e.g. Email Signature", "例如：邮件签名"),
+            text: existing?.Name);
         _nameBox.TextChanged += (_, _) => ClearError();
         nameStack.Children.Add(_nameLabel);
-        nameStack.Children.Add(_nameBox);
+        nameStack.Children.Add(PreviewUi.CreateFormField(_nameBox));
         topFields.Children.Add(nameStack);
 
         var keywordStack = new StackPanel { Spacing = 4 };
@@ -139,19 +140,14 @@ public sealed class SnippetEditorScreen : IPaletteScreen
             FontSize = 12,
             FontWeight = FontWeight.SemiBold,
         };
-        _keywordBox = new TextBox
-        {
-            Text = existing?.Keyword ?? string.Empty,
-            PlaceholderText = L.T("e.g. !sig", "例如：!sig"),
-            FontFamily = PaletteTheme.MonoFont,
-            FontSize = 13,
-            Padding = new Thickness(10, 6),
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(1),
-        };
+        _keywordBox = PreviewUi.CreateFormTextBox(
+            watermark: L.T("e.g. !sig", "例如：!sig"),
+            text: existing?.Keyword,
+            monospace: true,
+            fontSize: 13);
         _keywordBox.TextChanged += (_, _) => ClearError();
         keywordStack.Children.Add(_keywordLabel);
-        keywordStack.Children.Add(_keywordBox);
+        keywordStack.Children.Add(PreviewUi.CreateFormField(_keywordBox));
         Grid.SetColumn(keywordStack, 1);
         topFields.Children.Add(keywordStack);
         root.Children.Add(topFields);
@@ -172,16 +168,17 @@ public sealed class SnippetEditorScreen : IPaletteScreen
 
         if (!_core.Settings.Snippets.Enabled || !_core.Settings.Snippets.AutoExpandEnabled)
         {
-            _globalAutoExpandHint = new Button
-            {
-                Content = L.T("Enable global auto-expand in Settings →", "前往设置开启全局自动展开 →"),
-                FontSize = 11.5,
-                Padding = new Thickness(8, 3),
-                CornerRadius = new CornerRadius(7),
-                Classes = { "palette-bar" },
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            _globalAutoExpandHint.Click += (_, _) => _host.OpenSettings("snippets");
+            _globalAutoExpandHint = PreviewUi.CreateBarButton(
+                new TextBlock
+                {
+                    Text = L.T("Enable global auto-expand in Settings →", "前往设置开启全局自动展开 →"),
+                    FontSize = 11.5,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+                onClick: () => _host.OpenSettings("snippets"),
+                rounded: true,
+                compact: true);
+            _globalAutoExpandHint.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(_globalAutoExpandHint, 1);
             optionRow.Children.Add(_globalAutoExpandHint);
         }
@@ -209,23 +206,16 @@ public sealed class SnippetEditorScreen : IPaletteScreen
         contentHeader.Children.Add(_contentStats);
         contentSection.Children.Add(contentHeader);
 
-        _contentBox = new TextBox
-        {
-            Text = existing?.Content ?? string.Empty,
-            PlaceholderText = L.T(
+        _contentBox = PreviewUi.CreateFormTextBox(
+            watermark: L.T(
                 "Write your snippet template… Supports {clipboard}, {date}, {time}, {uuid}, {cursor}, {argument}",
                 "输入片段模板内容… 支持 {clipboard}、{date}、{time}、{uuid}、{cursor}、{argument}"),
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
-            FontFamily = PaletteTheme.MonoFont,
-            FontSize = 12.5,
-            MinHeight = 108,
-            MaxHeight = 126,
-            Padding = new Thickness(10, 8),
-            VerticalContentAlignment = VerticalAlignment.Top,
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-            BorderThickness = new Thickness(1),
-        };
+            text: existing?.Content,
+            multiline: true,
+            monospace: true,
+            fontSize: 12.5);
+        _contentBox.MinHeight = 108;
+        _contentBox.MaxHeight = 126;
         _contentBox.TextChanged += (_, _) =>
         {
             ClearError();
@@ -247,7 +237,7 @@ public sealed class SnippetEditorScreen : IPaletteScreen
                 _contentBox.Focus();
             }
         };
-        contentSection.Children.Add(_contentBox);
+        contentSection.Children.Add(PreviewUi.CreateFormField(_contentBox, padding: new Thickness(10, 8)));
         root.Children.Add(contentSection);
 
         // Clickable placeholder insertion chips
@@ -264,68 +254,36 @@ public sealed class SnippetEditorScreen : IPaletteScreen
         foreach (var (token, tipEn, tipZh) in PlaceholderChips)
         {
             var captured = token;
-            var chip = new Button
-            {
-                Content = new TextBlock
+            var chip = PreviewUi.CreateBarButton(
+                new TextBlock
                 {
                     Text = captured,
                     FontFamily = PaletteTheme.MonoFont,
                     FontSize = 11.5,
+                    VerticalAlignment = VerticalAlignment.Center,
                 },
-                Focusable = false,
-                Padding = new Thickness(8, 3),
-                Margin = new Thickness(0, 0, 6, 4),
-                CornerRadius = new CornerRadius(7),
-                BorderThickness = new Thickness(1),
-                Cursor = new Cursor(StandardCursorType.Hand),
-            };
-            ToolTip.SetTip(chip, L.T(tipEn, tipZh));
-            chip.Click += (_, _) => InsertPlaceholder(captured);
+                onClick: () => InsertPlaceholder(captured),
+                rounded: true,
+                compact: true,
+                tooltip: L.T(tipEn, tipZh));
+            chip.Margin = new Thickness(0, 0, 4, 4);
             _chipButtons.Add(chip);
             chipWrap.Children.Add(chip);
         }
         root.Children.Add(chipWrap);
 
-        // Footer: Validation message + Cancel / Save buttons
-        var footer = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 2, 0, 0) };
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        _errorText = new TextBlock
+        // Footer: Cancel / Save capsule buttons
+        var footer = new StackPanel
         {
-            FontSize = 12,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextWrapping = TextWrapping.Wrap,
-            IsVisible = false,
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 2, 0, 0),
         };
-        footer.Children.Add(_errorText);
 
-        _cancelButton = new Button
-        {
-            Content = L.Cancel,
-            Padding = new Thickness(14, 6),
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-        };
-        _cancelButton.Click += (_, _) => Cancel();
-        Grid.SetColumn(_cancelButton, 1);
+        _cancelButton = PreviewUi.CreateModalButton(L.Cancel, ModalButtonRole.Cancel, Cancel);
+        _saveButton = PreviewUi.CreateModalButton(L.Save, ModalButtonRole.Primary, Save);
         footer.Children.Add(_cancelButton);
-
-        _saveButton = new Button
-        {
-            Content = L.Save,
-            Padding = new Thickness(18, 6),
-            FontWeight = FontWeight.SemiBold,
-            Foreground = Brushes.White,
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(1),
-            BorderBrush = PaletteTheme.Transparent,
-            Cursor = new Cursor(StandardCursorType.Hand),
-        };
-        _saveButton.Click += (_, _) => Save();
-        Grid.SetColumn(_saveButton, 2);
         footer.Children.Add(_saveButton);
 
         root.Children.Add(footer);
@@ -336,9 +294,10 @@ public sealed class SnippetEditorScreen : IPaletteScreen
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Content = root,
         };
+        EdgeDissolve.AttachToScrollViewer(_body, topBand: 32, bottomBand: 28);
 
         UpdateContentStats();
-        ApplyTheme(host.CurrentTheme);
+        ApplyTheme(_theme);
     }
 
     public void Update(string query)
@@ -498,16 +457,18 @@ public sealed class SnippetEditorScreen : IPaletteScreen
 
     private void ShowError(string message)
     {
-        _errorText.Text = message;
-        _errorText.IsVisible = true;
+        _errorMessage = message;
+        _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", message, NoticeBannerTone.Danger, _theme);
+        _errorHost.IsVisible = true;
     }
 
     private void ClearError()
     {
-        if (_errorText.IsVisible)
+        if (_errorHost.IsVisible)
         {
-            _errorText.IsVisible = false;
-            _errorText.Text = string.Empty;
+            _errorHost.IsVisible = false;
+            _errorHost.Content = null;
+            _errorMessage = null;
         }
     }
 
@@ -520,6 +481,7 @@ public sealed class SnippetEditorScreen : IPaletteScreen
 
     private void ApplyTheme(PaletteTheme theme)
     {
+        _theme = theme;
         _headerTitle.Foreground = theme.TextPrimary;
         _headerShortcutHint.Foreground = theme.TextTertiary;
         _nameLabel.Foreground = theme.TextSecondary;
@@ -527,38 +489,20 @@ public sealed class SnippetEditorScreen : IPaletteScreen
         _contentLabel.Foreground = theme.TextSecondary;
         _contentStats.Foreground = theme.TextTertiary;
         _chipsLabel.Foreground = theme.TextSecondary;
-        _autoExpandCheck.Foreground = theme.TextPrimary;
-        _errorText.Foreground = theme.Destructive;
 
-        if (_globalAutoExpandHint is not null)
+        if (_globalAutoExpandHint?.Content is TextBlock hintText)
         {
-            _globalAutoExpandHint.Foreground = theme.TextSecondary;
+            hintText.Foreground = theme.TextSecondary;
         }
-
-        StyleTextBox(_nameBox, theme);
-        StyleTextBox(_keywordBox, theme);
-        StyleTextBox(_contentBox, theme);
 
         foreach (var chip in _chipButtons)
         {
-            chip.Background = theme.KeyCapFill;
-            chip.BorderBrush = theme.KeyCapStroke;
-            if (chip.Content is TextBlock tb) tb.Foreground = theme.TextPrimary;
+            if (chip.Content is TextBlock tb) tb.Foreground = theme.TextSecondary;
         }
 
-        _cancelButton.Background = theme.ControlSurface;
-        _cancelButton.BorderBrush = theme.CardStroke;
-        _cancelButton.Foreground = theme.TextPrimary;
-
-        _saveButton.Background = PaletteTheme.TileBrush(IconTint.Purple);
-    }
-
-    internal static void StyleTextBox(TextBox box, PaletteTheme theme)
-    {
-        box.Background = theme.ControlSurface;
-        box.BorderBrush = theme.CardStroke;
-        box.Foreground = theme.TextPrimary;
-        box.CaretBrush = theme.TextPrimary;
-        box.PlaceholderForeground = theme.TextTertiary;
+        if (_errorHost.IsVisible && !string.IsNullOrEmpty(_errorMessage))
+        {
+            _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", _errorMessage, NoticeBannerTone.Danger, theme);
+        }
     }
 }

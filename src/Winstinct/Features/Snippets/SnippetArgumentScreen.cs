@@ -31,16 +31,13 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
     private readonly TextBlock _titleBlock;
     private readonly TextBlock _subtitleBlock;
     private readonly TextBlock _previewLabel;
-    private readonly Border _previewCard;
     private readonly SelectableTextBlock _previewText;
-    private readonly TextBlock _errorText = new()
-    {
-        FontSize = 12.5,
-        VerticalAlignment = VerticalAlignment.Center,
-        IsVisible = false,
-    };
+    private readonly ContentControl _errorHost = new() { IsVisible = false };
     private readonly Button _cancelButton;
     private readonly Button _submitButton;
+
+    private string? _errorMessage;
+    private PaletteTheme _theme;
 
     public string Placeholder => string.Empty;
     public bool ShowSearchBox => false;
@@ -69,6 +66,7 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
         _snippet = snippet;
         _allSnippets = allSnippets;
         _paste = paste;
+        _theme = host.CurrentTheme;
 
         var root = new StackPanel
         {
@@ -92,6 +90,8 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
         header.Children.Add(_subtitleBlock);
         root.Children.Add(header);
 
+        root.Children.Add(_errorHost);
+
         var fieldsPanel = new StackPanel { Spacing = 10 };
         for (var i = 0; i < arguments.Count; i++)
         {
@@ -110,20 +110,14 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
             };
             group.Children.Add(label);
 
-            var box = new TextBox
-            {
-                Text = arg.DefaultValue ?? string.Empty,
-                PlaceholderText = arg.DefaultValue is not null
+            var box = PreviewUi.CreateFormTextBox(
+                watermark: arg.DefaultValue is not null
                     ? L.T($"Default: {arg.DefaultValue}", $"默认：{arg.DefaultValue}")
                     : L.T($"Enter {arg.Name}…", $"输入 {arg.Name}…"),
-                FontSize = 13.5,
-                Padding = new Thickness(10, 7),
-                CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-                BorderThickness = new Thickness(1),
-            };
+                text: arg.DefaultValue);
             box.TextChanged += (_, _) =>
             {
-                _errorText.IsVisible = false;
+                ClearError();
                 UpdatePreview();
             };
             box.KeyDown += (_, e) =>
@@ -134,7 +128,7 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
                     OnFieldEnter(fieldIndex);
                 }
             };
-            group.Children.Add(box);
+            group.Children.Add(PreviewUi.CreateFormField(box));
 
             var chips = new List<Button>();
             if (arg.Options.Count > 0)
@@ -143,22 +137,22 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
                 foreach (var opt in arg.Options)
                 {
                     var capturedOpt = opt;
-                    var chip = new Button
-                    {
-                        Content = new TextBlock { Text = capturedOpt, FontSize = 11.5 },
-                        Focusable = false,
-                        Padding = new Thickness(8, 3),
-                        Margin = new Thickness(0, 2, 6, 2),
-                        CornerRadius = new CornerRadius(7),
-                        BorderThickness = new Thickness(1),
-                        Cursor = new Cursor(StandardCursorType.Hand),
-                    };
-                    chip.Click += (_, _) =>
-                    {
-                        box.Text = capturedOpt;
-                        box.CaretIndex = capturedOpt.Length;
-                        box.Focus();
-                    };
+                    var chip = PreviewUi.CreateBarButton(
+                        new TextBlock
+                        {
+                            Text = capturedOpt,
+                            FontSize = 11.5,
+                            VerticalAlignment = VerticalAlignment.Center,
+                        },
+                        onClick: () =>
+                        {
+                            box.Text = capturedOpt;
+                            box.CaretIndex = capturedOpt.Length;
+                            box.Focus();
+                        },
+                        rounded: true,
+                        compact: true);
+                    chip.Margin = new Thickness(0, 2, 4, 2);
                     chips.Add(chip);
                     chipWrap.Children.Add(chip);
                 }
@@ -183,51 +177,22 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
             LineHeight = 19,
             TextWrapping = TextWrapping.Wrap,
         };
-        _previewCard = new Border
-        {
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 9),
-            Child = _previewText,
-        };
+        var previewCard = PreviewUi.CreateGlassCard(_previewText, padding: new Thickness(12, 9));
         previewGroup.Children.Add(_previewLabel);
-        previewGroup.Children.Add(_previewCard);
+        previewGroup.Children.Add(previewCard);
         root.Children.Add(previewGroup);
 
-        var footer = new Grid { ColumnSpacing = 8 };
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        footer.Children.Add(_errorText);
-
-        _cancelButton = new Button
+        var footer = new StackPanel
         {
-            Content = L.Cancel,
-            Padding = new Thickness(14, 6),
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Right,
         };
-        _cancelButton.Click += (_, _) => Cancel();
-        Grid.SetColumn(_cancelButton, 1);
+
+        _cancelButton = PreviewUi.CreateModalButton(L.Cancel, ModalButtonRole.Cancel, Cancel);
+        _submitButton = PreviewUi.CreateModalButton(_paste ? L.Paste : L.Copy, ModalButtonRole.Primary, () => Submit(_paste));
         footer.Children.Add(_cancelButton);
-
-        _submitButton = new Button
-        {
-            Content = _paste ? L.Paste : L.Copy,
-            Padding = new Thickness(16, 6),
-            FontWeight = FontWeight.SemiBold,
-            Foreground = Brushes.White,
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(1),
-            BorderBrush = PaletteTheme.Transparent,
-            Cursor = new Cursor(StandardCursorType.Hand),
-        };
-        _submitButton.Click += (_, _) => Submit(_paste);
-        Grid.SetColumn(_submitButton, 2);
         footer.Children.Add(_submitButton);
-
         root.Children.Add(footer);
 
         _body = new ScrollViewer
@@ -236,8 +201,9 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Content = root,
         };
+        EdgeDissolve.AttachToScrollViewer(_body, topBand: 32, bottomBand: 28);
 
-        ApplyTheme(host.CurrentTheme);
+        ApplyTheme(_theme);
         UpdatePreview();
     }
 
@@ -332,8 +298,7 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
         {
             if (!arg.IsOptional && string.IsNullOrWhiteSpace(input.Text))
             {
-                _errorText.Text = L.T($"Please enter a value for “{arg.Name}”.", $"请填写“{arg.Name}”。");
-                _errorText.IsVisible = true;
+                ShowError(L.T($"Please enter a value for “{arg.Name}”.", $"请填写“{arg.Name}”。"));
                 input.Focus();
                 return;
             }
@@ -347,6 +312,23 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
         SnippetTemplateHelper.ExecuteExpanded(_core, _host, expanded, paste);
     }
 
+    private void ShowError(string message)
+    {
+        _errorMessage = message;
+        _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", message, NoticeBannerTone.Danger, _theme);
+        _errorHost.IsVisible = true;
+    }
+
+    private void ClearError()
+    {
+        if (_errorHost.IsVisible)
+        {
+            _errorHost.IsVisible = false;
+            _errorHost.Content = null;
+            _errorMessage = null;
+        }
+    }
+
     private void Cancel()
     {
         if (!_host.PopScreen())
@@ -357,30 +339,23 @@ public sealed class SnippetArgumentScreen : IPaletteScreen
 
     private void ApplyTheme(PaletteTheme theme)
     {
+        _theme = theme;
         _titleBlock.Foreground = theme.TextPrimary;
         _subtitleBlock.Foreground = theme.TextSecondary;
         _previewLabel.Foreground = theme.TextSecondary;
-        _previewCard.Background = theme.CardFill;
-        _previewCard.BorderBrush = theme.CardStroke;
         _previewText.Foreground = theme.TextPrimary;
-        _errorText.Foreground = theme.Destructive;
 
-        _cancelButton.Background = theme.ControlSurface;
-        _cancelButton.BorderBrush = theme.CardStroke;
-        _cancelButton.Foreground = theme.TextPrimary;
+        if (_errorHost.IsVisible && !string.IsNullOrEmpty(_errorMessage))
+        {
+            _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", _errorMessage, NoticeBannerTone.Danger, theme);
+        }
 
-        _submitButton.Background = PaletteTheme.TileBrush(IconTint.Purple);
-
-        foreach (var (_, input, label, chips) in _fields)
+        foreach (var (_, _, label, chips) in _fields)
         {
             label.Foreground = theme.TextPrimary;
-            SnippetEditorScreen.StyleTextBox(input, theme);
-
             foreach (var chip in chips)
             {
-                chip.Background = theme.KeyCapFill;
-                chip.BorderBrush = theme.KeyCapStroke;
-                if (chip.Content is TextBlock tb) tb.Foreground = theme.TextPrimary;
+                if (chip.Content is TextBlock tb) tb.Foreground = theme.TextSecondary;
             }
         }
     }

@@ -26,12 +26,7 @@ public sealed class ClipboardEditScreen : IPaletteScreen
     private readonly Grid _body;
     private readonly TextBlock _titleLabel;
     private readonly TextBlock _metricsLabel;
-    private readonly Border _editorFrame;
     private readonly TextBox _editor;
-    private readonly Button _cancelButton;
-    private readonly Button _saveButton;
-    private readonly TextBlock _cancelText;
-    private readonly TextBlock _saveText;
     private readonly TextBlock _hintLabel;
 
     public ClipboardEditScreen(AppCore core, IPaletteHost host, ClipboardEntry entry, Action? onSaved = null)
@@ -48,7 +43,7 @@ public sealed class ClipboardEditScreen : IPaletteScreen
         _titleLabel = new TextBlock
         {
             Text = L.T("Edit Clipboard Text", "编辑剪贴板文本"),
-            FontSize = 15,
+            FontSize = PaletteTheme.Typography.PanelTitle,
             FontWeight = FontWeight.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -59,40 +54,8 @@ public sealed class ClipboardEditScreen : IPaletteScreen
             VerticalAlignment = VerticalAlignment.Center,
         };
 
-        _cancelText = new TextBlock
-        {
-            Text = L.Cancel,
-            FontSize = 13,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        _cancelButton = new Button
-        {
-            Height = PaletteTheme.Size.BarButtonHeight,
-            Padding = new Thickness(12, 0),
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(1),
-            Classes = { "palette-bar" },
-            Content = _cancelText,
-        };
-        _cancelButton.Click += (_, _) => _host.PopScreen();
-
-        _saveText = new TextBlock
-        {
-            Text = L.Save,
-            FontSize = 13,
-            FontWeight = FontWeight.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        _saveButton = new Button
-        {
-            Height = PaletteTheme.Size.BarButtonHeight,
-            Padding = new Thickness(14, 0),
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(1),
-            Classes = { "palette-bar" },
-            Content = _saveText,
-        };
-        _saveButton.Click += (_, _) => SaveAndPop();
+        var cancelButton = PreviewUi.CreateModalButton(L.Cancel, ModalButtonRole.Cancel, () => _host.PopScreen());
+        var saveButton = PreviewUi.CreateModalButton(L.Save, ModalButtonRole.Primary, SaveAndPop);
 
         var topBar = new Grid { ColumnSpacing = 12 };
         topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -110,38 +73,24 @@ public sealed class ClipboardEditScreen : IPaletteScreen
         var buttonStack = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 8,
+            Spacing = PaletteTheme.Spacing.Md,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { _cancelButton, _saveButton },
+            Children = { cancelButton, saveButton },
         };
         Grid.SetColumn(buttonStack, 1);
         topBar.Children.Add(buttonStack);
 
-        _editor = new TextBox
-        {
-            Text = entry.Text ?? string.Empty,
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
-            FontFamily = ClipboardPreviewBuilder.MonoFont,
-            FontSize = 13,
-            Background = PaletteTheme.Transparent,
-            BorderThickness = new Thickness(0),
-            Padding = new Thickness(0),
-            VerticalContentAlignment = VerticalAlignment.Top,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Stretch,
-            Classes = { "palette-search" },
-        };
+        _editor = PreviewUi.CreateFormTextBox(
+            text: entry.Text ?? string.Empty,
+            multiline: true,
+            monospace: true,
+            fontSize: 13);
+        _editor.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _editor.VerticalAlignment = VerticalAlignment.Stretch;
         _editor.TextChanged += (_, _) => UpdateMetrics();
 
-        _editorFrame = new Border
-        {
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 10),
-            ClipToBounds = true,
-            Child = _editor,
-        };
+        var editorFrame = PreviewUi.CreateFormField(_editor, padding: new Thickness(12, 10));
+        editorFrame.ClipToBounds = true;
 
         _hintLabel = new TextBlock
         {
@@ -163,8 +112,8 @@ public sealed class ClipboardEditScreen : IPaletteScreen
             },
         };
         _body.Children.Add(topBar);
-        Grid.SetRow(_editorFrame, 1);
-        _body.Children.Add(_editorFrame);
+        Grid.SetRow(editorFrame, 1);
+        _body.Children.Add(editorFrame);
         Grid.SetRow(_hintLabel, 2);
         _body.Children.Add(_hintLabel);
 
@@ -263,18 +212,5 @@ public sealed class ClipboardEditScreen : IPaletteScreen
         _titleLabel.Foreground = theme.TextPrimary;
         _metricsLabel.Foreground = theme.TextSecondary;
         _hintLabel.Foreground = theme.TextTertiary;
-
-        _editorFrame.Background = theme.CardFill;
-        _editorFrame.BorderBrush = theme.CardStroke;
-        _editor.Foreground = theme.TextPrimary;
-        _editor.CaretBrush = theme.TextPrimary;
-
-        _cancelButton.Background = theme.ControlSurface;
-        _cancelButton.BorderBrush = theme.CardStroke;
-        _cancelText.Foreground = theme.TextSecondary;
-
-        _saveButton.Background = theme.Selection;
-        _saveButton.BorderBrush = theme.SelectionStroke;
-        _saveText.Foreground = theme.TextPrimary;
     }
 }

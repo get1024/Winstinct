@@ -25,6 +25,7 @@ using Winstinct.Features.Updates;
 using Winstinct.Launcher;
 using Winstinct.Services;
 using Winstinct.UI;
+using Winstinct.UI.LiquidGlass;
 using Path = System.IO.Path;
 
 namespace Winstinct.Features.Settings;
@@ -241,98 +242,8 @@ internal sealed class SettingsPaneBuilder(
             (LiquidGlassIntensity.Reduced, L.T("Reduced (High-Contrast Frost)", "减弱（高对比磨砂）")),
         };
 
-        // Visual preview card reflecting current Dark/Light Liquid Glass tokens.
-        var previewPill = new Border
-        {
-            Height = 46,
-            CornerRadius = new CornerRadius(23),
-            Padding = new Thickness(16, 0),
-            Background = theme.IsDark
-                ? new LinearGradientBrush
-                {
-                    StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                    EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                    GradientStops =
-                    {
-                        new GradientStop(Color.FromArgb(225, 30, 42, 68), 0),
-                        new GradientStop(Color.FromArgb(225, 18, 25, 42), 0.55),
-                        new GradientStop(Color.FromArgb(225, 28, 44, 78), 1),
-                    },
-                }
-                : new LinearGradientBrush
-                {
-                    StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                    EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                    GradientStops =
-                    {
-                        new GradientStop(Color.FromArgb(235, 248, 251, 255), 0),
-                        new GradientStop(Color.FromArgb(235, 229, 238, 252), 0.55),
-                        new GradientStop(Color.FromArgb(235, 244, 248, 255), 1),
-                    },
-                },
-            BorderBrush = theme.SelectionStroke,
-            BorderThickness = new Thickness(1),
-            Child = new Grid
-            {
-                ColumnDefinitions =
-                {
-                    new ColumnDefinition { Width = GridLength.Auto },
-                    new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                    new ColumnDefinition { Width = GridLength.Auto },
-                },
-                ColumnSpacing = 10,
-                Children =
-                {
-                    new TextBlock
-                    {
-                        Text = "\uE721",
-                        FontFamily = SettingsUiKit.GlyphFont,
-                        FontSize = 15,
-                        Foreground = theme.TextSecondary,
-                        VerticalAlignment = VerticalAlignment.Center,
-                    },
-                    WithColumn(new TextBlock
-                    {
-                        Text = L.T("Winstinct Liquid Glass · 26px G² Squircle", "Winstinct 液态玻璃 · 26px G² 连续超椭圆"),
-                        FontSize = 14,
-                        Foreground = theme.TextPrimary,
-                        VerticalAlignment = VerticalAlignment.Center,
-                    }, 1),
-                    WithColumn(SettingsUiKit.StatusPill(s.LiquidGlassIntensity.ToString(), SettingsUiKit.AccentBrush(theme), theme), 2),
-                },
-            },
-        };
-
-        var previewHost = new Border
-        {
-            Margin = new Thickness(14, 14, 14, 14),
-            Padding = new Thickness(20, 18),
-            CornerRadius = new CornerRadius(12),
-            Background = theme.IsDark
-                ? new LinearGradientBrush
-                {
-                    StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                    EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                    GradientStops =
-                    {
-                        new GradientStop(Color.FromArgb(255, 13, 18, 32), 0),
-                        new GradientStop(Color.FromArgb(255, 36, 72, 136), 0.52),
-                        new GradientStop(Color.FromArgb(255, 11, 16, 28), 1),
-                    },
-                }
-                : new LinearGradientBrush
-                {
-                    StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                    EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                    GradientStops =
-                    {
-                        new GradientStop(Color.FromArgb(255, 206, 223, 248), 0),
-                        new GradientStop(Color.FromArgb(255, 166, 198, 246), 0.52),
-                        new GradientStop(Color.FromArgb(255, 218, 232, 250), 1),
-                    },
-                },
-            Child = previewPill,
-        };
+        // Genuine interactive Liquid Glass preview over a luminous studio backdrop.
+        var previewHost = BuildOpticalPreviewCard(s.LiquidGlassIntensity, theme);
 
         return
         [
@@ -361,7 +272,7 @@ internal sealed class SettingsPaneBuilder(
                         val =>
                         {
                             mutateSettings(next => next.LiquidGlassIntensity = val, null);
-                            refreshCurrentPane();
+                            rebuildChrome();
                         },
                         theme,
                         width: 245),
@@ -666,12 +577,21 @@ internal sealed class SettingsPaneBuilder(
         var theme = Theme;
         var sorted = entries.OrderBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
 
-        var filterBox = new TextBox
+        var filterBox = SubWindowChrome.CreateFormTextBox(watermark: filterPlaceholder, fontSize: 13);
+        var filterFieldGrid = new Grid { ColumnSpacing = 8 };
+        filterFieldGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        filterFieldGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        filterFieldGrid.Children.Add(new TextBlock
         {
-            PlaceholderText = filterPlaceholder,
-            FontSize = 13,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-        };
+            Text = "\uE721",
+            FontFamily = SettingsUiKit.GlyphFont,
+            FontSize = 12.5,
+            Foreground = theme.TextSecondary,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        Grid.SetColumn(filterBox, 1);
+        filterFieldGrid.Children.Add(filterBox);
+        var filterField = SubWindowChrome.CreateFormField(filterFieldGrid, padding: new Thickness(10, 0), minHeight: 34);
 
         var summaryText = new TextBlock
         {
@@ -766,7 +686,7 @@ internal sealed class SettingsPaneBuilder(
         var toolbar = new Grid { ColumnSpacing = 12 };
         toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        toolbar.Children.Add(filterBox);
+        toolbar.Children.Add(filterField);
         Grid.SetColumn(summaryText, 1);
         toolbar.Children.Add(summaryText);
 
@@ -783,14 +703,7 @@ internal sealed class SettingsPaneBuilder(
         return
         [
             toolbar,
-            new Border
-            {
-                CornerRadius = new CornerRadius(12),
-                Background = theme.CardFill,
-                BorderBrush = theme.CardStroke,
-                BorderThickness = new Thickness(1),
-                Child = tableStack,
-            },
+            SettingsUiKit.CreateGlassCard(tableStack, cornerRadius: 12),
         ];
     }
 
@@ -861,16 +774,14 @@ internal sealed class SettingsPaneBuilder(
         row.Children.Add(info);
 
         // Column 1: Inline Alias TextBox
-        var aliasBox = new TextBox
-        {
-            Text = core.Customization.GetAlias(key) ?? "",
-            PlaceholderText = L.T("Alias", "别名"),
-            FontSize = 12,
-            Height = 30,
-            MinHeight = 30,
-            Padding = new Thickness(8, 5, 8, 4),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
+        var aliasBox = SettingsUiKit.CreateTextInput(
+            text: core.Customization.GetAlias(key) ?? "",
+            placeholder: L.T("Alias", "别名"),
+            fontSize: 12,
+            minHeight: 30);
+        aliasBox.Height = 30;
+        aliasBox.CornerRadius = new CornerRadius(8);
+        aliasBox.Padding = new Thickness(8, 4);
         void CommitAlias()
         {
             var next = aliasBox.Text?.Trim();
@@ -1449,15 +1360,18 @@ internal sealed class SettingsPaneBuilder(
                 FontSize = 18,
                 Width = 34,
                 Height = 34,
+                MinHeight = 34,
                 Padding = new Thickness(0),
                 CornerRadius = new CornerRadius(9),
-                Background = selected ? theme.Selection : theme.ControlSurface,
-                BorderBrush = selected ? SettingsUiKit.AccentBrush(theme) : theme.CardStroke,
-                BorderThickness = new Thickness(selected ? 1.5 : 1),
-                HorizontalContentAlignment = HorizontalAlignment.Center,
-                VerticalContentAlignment = VerticalAlignment.Center,
-                Cursor = new Cursor(StandardCursorType.Hand),
             };
+            btn.Classes.Add("glass-pill");
+            if (selected)
+            {
+                btn.Classes.Add("selected");
+                btn.Background = theme.Selection;
+                btn.BorderBrush = SettingsUiKit.AccentBrush(theme);
+                btn.BorderThickness = new Thickness(1.5);
+            }
             ToolTip.SetTip(btn, label);
             btn.Click += (_, _) =>
             {
@@ -1586,13 +1500,11 @@ internal sealed class SettingsPaneBuilder(
             captured => mutateSettings(next => next.FileSearch.IgnorePatterns.RemoveAll(p => string.Equals(p, captured, StringComparison.OrdinalIgnoreCase)), null),
             theme);
 
-        var addPatBox = new TextBox
-        {
-            PlaceholderText = L.T("Folder/pattern (e.g. dist)", "目录或模式（如 dist）"),
-            Width = 190,
-            FontSize = 12.5,
-        };
-        var addPatPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var addPatBox = SettingsUiKit.CreateTextInput(
+            placeholder: L.T("Folder/pattern (e.g. dist)", "目录或模式（如 dist）"),
+            width: 190,
+            fontSize: 12.5);
+        var addPatPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         addPatPanel.Children.Add(addPatBox);
         addPatPanel.Children.Add(SettingsUiKit.PillButton(L.T("Add", "添加"), () =>
         {
@@ -2384,17 +2296,15 @@ internal sealed class SettingsPaneBuilder(
         var hasSavedKey = SecretVault.Has(keySlot);
         var keyIsOptional = activeProvider.Kind is AIProviderKind.Ollama or AIProviderKind.InstalledCli;
 
-        var apiKeyBox = new TextBox
-        {
-            PasswordChar = '•',
-            PlaceholderText = hasSavedKey
+        var apiKeyBox = SettingsUiKit.CreateTextInput(
+            placeholder: hasSavedKey
                 ? L.T("•••••••••••••••• (saved in vault)", "••••••••••••••••（已加密保存）")
                 : keyIsOptional
                     ? L.T("Optional for local provider", "本地提供方可选")
                     : L.T("Enter API key (DPAPI encrypted)…", "输入 API Key（DPAPI 加密保存）…"),
-            Width = 220,
-            FontSize = 12.5,
-        };
+            width: 220,
+            fontSize: 12.5,
+            passwordChar: '•');
         var keyControls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         keyControls.Children.Add(SettingsUiKit.StatusPill(
             hasSavedKey ? L.T("Saved", "已保存") : keyIsOptional ? L.T("Optional", "可选") : L.T("Not Set", "未配置"),
@@ -2438,16 +2348,11 @@ internal sealed class SettingsPaneBuilder(
             theme);
 
         // System prompt editor
-        var promptBox = new TextBox
-        {
-            Text = ai.SystemPrompt,
-            PlaceholderText = L.T("Optional global system instructions appended to Quick AI and new chats…", "可选的全局系统提示词，应用于快捷 AI 与新对话…"),
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
-            Height = 68,
-            FontSize = 12.5,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-        };
+        var promptBox = SettingsUiKit.CreateTextEditor(
+            text: ai.SystemPrompt,
+            placeholder: L.T("Optional global system instructions appended to Quick AI and new chats…", "可选的全局系统提示词，应用于快捷 AI 与新对话…"),
+            height: 74,
+            fontSize: 12.5);
         var promptStack = new StackPanel { Spacing = 8, Margin = new Thickness(14, 10, 14, 12) };
         promptStack.Children.Add(new TextBlock
         {
@@ -2557,16 +2462,18 @@ internal sealed class SettingsPaneBuilder(
         }
 
         // Inline Add MCP Server row
-        var mcpHandleBox = new TextBox { PlaceholderText = L.T("handle (e.g. github)", "句柄（如 github）"), Width = 125, FontSize = 12 };
-        var mcpNameBox = new TextBox { PlaceholderText = L.T("Display Name", "显示名称"), Width = 125, FontSize = 12 };
+        var mcpHandleBox = SettingsUiKit.CreateTextInput(placeholder: L.T("handle (e.g. github)", "句柄（如 github）"), width: 125, fontSize: 12);
+        var mcpNameBox = SettingsUiKit.CreateTextInput(placeholder: L.T("Display Name", "显示名称"), width: 125, fontSize: 12);
         var mcpTransportCombo = new ComboBox
         {
             Width = 105,
+            MinHeight = 30,
             FontSize = 12,
             ItemsSource = new[] { "HTTP / SSE", "Stdio" },
             SelectedIndex = 0,
+            VerticalAlignment = VerticalAlignment.Center,
         };
-        var mcpTargetBox = new TextBox { PlaceholderText = L.T("https://… or command + args", "https://… 或命令与参数"), Width = 215, FontSize = 12 };
+        var mcpTargetBox = SettingsUiKit.CreateTextInput(placeholder: L.T("https://… or command + args", "https://… 或命令与参数"), width: 215, fontSize: 12);
 
         var addMcpWrap = new WrapPanel { Margin = new Thickness(14, 10, 14, 10) };
         foreach (var ctrl in new Control[] { mcpHandleBox, mcpNameBox, mcpTransportCombo, mcpTargetBox })
@@ -2835,6 +2742,7 @@ internal sealed class SettingsPaneBuilder(
             FormatString = "0",
             Width = 100,
             FontSize = 12.5,
+            VerticalAlignment = VerticalAlignment.Center,
         };
         joinWindowNumeric.ValueChanged += (_, _) =>
         {
@@ -3377,22 +3285,18 @@ internal sealed class SettingsPaneBuilder(
                 L.T("WebDAV URL updated", "WebDAV 地址已更新")),
             theme);
 
-        var webdavUserBox = new TextBox
-        {
-            Text = cs.WebDavUsername ?? "",
-            PlaceholderText = L.T("Username", "用户名"),
-            Width = 140,
-            FontSize = 12,
-        };
+        var webdavUserBox = SettingsUiKit.CreateTextInput(
+            text: cs.WebDavUsername ?? "",
+            placeholder: L.T("Username", "用户名"),
+            width: 140,
+            fontSize: 12);
         var hasWebDavPw = SecretVault.Has(CloudSyncService.WebDavPasswordVaultKey);
-        var webdavPwBox = new TextBox
-        {
-            PasswordChar = '•',
-            PlaceholderText = hasWebDavPw ? "•••••••• (saved)" : L.T("Password (DPAPI)", "密码（DPAPI）"),
-            Width = 140,
-            FontSize = 12,
-        };
-        var webdavAuthControls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var webdavPwBox = SettingsUiKit.CreateTextInput(
+            placeholder: hasWebDavPw ? "•••••••• (saved)" : L.T("Password (DPAPI)", "密码（DPAPI）"),
+            width: 140,
+            fontSize: 12,
+            passwordChar: '•');
+        var webdavAuthControls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         webdavAuthControls.Children.Add(webdavUserBox);
         webdavAuthControls.Children.Add(webdavPwBox);
         webdavAuthControls.Children.Add(SettingsUiKit.PillButton(L.T("Save", "保存"), () =>
@@ -3410,15 +3314,13 @@ internal sealed class SettingsPaneBuilder(
 
         // E2EE Passphrase stored strictly in SecretVault (CloudSyncService.PassphraseVaultKey).
         var hasPassphrase = SecretVault.Has(CloudSyncService.PassphraseVaultKey);
-        var passphraseBox = new TextBox
-        {
-            PasswordChar = '•',
-            PlaceholderText = hasPassphrase
+        var passphraseBox = SettingsUiKit.CreateTextInput(
+            placeholder: hasPassphrase
                 ? L.T("•••••••••••••••• (set in DPAPI vault)", "••••••••••••••••（已存入 DPAPI 密钥库）")
                 : L.T("Enter strong E2EE sync passphrase…", "输入端到端加密同步口令…"),
-            Width = 220,
-            FontSize = 12.5,
-        };
+            width: 220,
+            fontSize: 12.5,
+            passwordChar: '•');
         var passphraseControls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         passphraseControls.Children.Add(SettingsUiKit.StatusPill(
             hasPassphrase ? L.T("Vault Ready", "已配置") : L.T("Required", "未设置"),
@@ -3469,7 +3371,6 @@ internal sealed class SettingsPaneBuilder(
                 Content = label,
                 IsChecked = cs.Categories.HasFlag(capturedFlag),
                 FontSize = 12.5,
-                Foreground = theme.TextPrimary,
                 Margin = new Thickness(0, 0, 16, 6),
             };
             cb.IsCheckedChanged += (_, _) =>
@@ -3959,6 +3860,306 @@ internal sealed class SettingsPaneBuilder(
 
     // ==================== Helpers ====================
 
+    private Border BuildOpticalPreviewCard(LiquidGlassIntensity intensity, PaletteTheme theme)
+    {
+        var isDark = theme.IsDark;
+
+        // Luminous translucent studio backdrop with layered light orbs + diagonal highlight ribbon
+        // so LiquidGlassSurface displays genuine backdrop blur, Snell rim refraction, and dispersion.
+        var backdropLayer = new Grid { IsHitTestVisible = false };
+
+        backdropLayer.Children.Add(new Border
+        {
+            Background = isDark
+                ? new LinearGradientBrush
+                {
+                    StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
+                    EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(204, 18, 22, 36), 0),
+                        new GradientStop(Color.FromArgb(196, 12, 16, 26), 0.55),
+                        new GradientStop(Color.FromArgb(204, 20, 18, 34), 1),
+                    },
+                }
+                : new LinearGradientBrush
+                {
+                    StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
+                    EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(212, 232, 240, 252), 0),
+                        new GradientStop(Color.FromArgb(204, 220, 232, 248), 0.55),
+                        new GradientStop(Color.FromArgb(212, 240, 232, 248), 1),
+                    },
+                },
+        });
+
+        backdropLayer.Children.Add(new Ellipse
+        {
+            Width = 300,
+            Height = 180,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(-50, -56, 0, 0),
+            Fill = new RadialGradientBrush
+            {
+                GradientStops =
+                {
+                    new GradientStop(isDark ? Color.FromArgb(180, 96, 166, 255) : Color.FromArgb(148, 108, 174, 255), 0),
+                    new GradientStop(isDark ? Color.FromArgb(52, 96, 166, 255) : Color.FromArgb(44, 108, 174, 255), 0.55),
+                    new GradientStop(Colors.Transparent, 1),
+                },
+            },
+        });
+
+        backdropLayer.Children.Add(new Ellipse
+        {
+            Width = 280,
+            Height = 170,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, -44, -48),
+            Fill = new RadialGradientBrush
+            {
+                GradientStops =
+                {
+                    new GradientStop(isDark ? Color.FromArgb(168, 158, 118, 255) : Color.FromArgb(142, 174, 134, 255), 0),
+                    new GradientStop(isDark ? Color.FromArgb(46, 158, 118, 255) : Color.FromArgb(40, 174, 134, 255), 0.55),
+                    new GradientStop(Colors.Transparent, 1),
+                },
+            },
+        });
+
+        backdropLayer.Children.Add(new Ellipse
+        {
+            Width = 220,
+            Height = 120,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(24, 0, 0, -34),
+            Fill = new RadialGradientBrush
+            {
+                GradientStops =
+                {
+                    new GradientStop(isDark ? Color.FromArgb(142, 74, 212, 232) : Color.FromArgb(124, 88, 206, 236), 0),
+                    new GradientStop(Colors.Transparent, 1),
+                },
+            },
+        });
+
+        // Luminous diagonal architectural band crossing beneath the glass bevel to reveal optical refraction.
+        backdropLayer.Children.Add(new Border
+        {
+            Height = 24,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(-40, 0, -40, 0),
+            CornerRadius = new CornerRadius(12),
+            RenderTransformOrigin = new RelativePoint(0.5, 0.5, RelativeUnit.Relative),
+            RenderTransform = new RotateTransform(-11),
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
+                EndPoint = new RelativePoint(1, 0, RelativeUnit.Relative),
+                GradientStops =
+                {
+                    new GradientStop(Colors.Transparent, 0),
+                    new GradientStop(isDark ? Color.FromArgb(130, 116, 190, 255) : Color.FromArgb(128, 86, 166, 255), 0.25),
+                    new GradientStop(isDark ? Color.FromArgb(150, 206, 158, 255) : Color.FromArgb(128, 178, 136, 255), 0.58),
+                    new GradientStop(isDark ? Color.FromArgb(120, 96, 224, 236) : Color.FromArgb(118, 76, 204, 226), 0.85),
+                    new GradientStop(Colors.Transparent, 1),
+                },
+            },
+        });
+
+        // Real LiquidGlassSurface (Dialog variant) showing live optical frost, refraction, and Fresnel rim.
+        var previewSurface = SubWindowChrome.CreateGlassSurface(LiquidGlassVariant.Dialog, cornerRadius: 20);
+        previewSurface.IsDark = !isDark;
+        previewSurface.IsDark = isDark;
+        ApplyPreviewGlassIntensity(previewSurface, intensity, isDark);
+        previewSurface.AttachedToVisualTree += (_, _) => ApplyPreviewGlassIntensity(previewSurface, intensity, isDark);
+
+        // Interactive LiquidGlassSurface Capsule holding Regular / Subtle / Reduced intensity pills.
+        var switcherCapsule = SubWindowChrome.CreateGlassSurface(LiquidGlassVariant.Capsule, cornerRadius: 15);
+        switcherCapsule.IsDark = !isDark;
+        switcherCapsule.IsDark = isDark;
+        ApplyPreviewGlassIntensity(switcherCapsule, intensity, isDark);
+        switcherCapsule.AttachedToVisualTree += (_, _) => ApplyPreviewGlassIntensity(switcherCapsule, intensity, isDark);
+
+        var switcherRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 2,
+            Margin = new Thickness(3),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var intensityPills = new (LiquidGlassIntensity Mode, string Label)[]
+        {
+            (LiquidGlassIntensity.Regular, L.T("Regular", "标准")),
+            (LiquidGlassIntensity.Subtle, L.T("Subtle", "柔和")),
+            (LiquidGlassIntensity.Reduced, L.T("Reduced", "减弱")),
+        };
+        foreach (var (mode, label) in intensityPills)
+        {
+            var captured = mode;
+            var isSelected = intensity == captured;
+            var pill = SubWindowChrome.CreateBarButton(
+                new TextBlock
+                {
+                    Text = label,
+                    FontSize = 11.5,
+                    FontWeight = isSelected ? FontWeight.SemiBold : FontWeight.Medium,
+                    Foreground = isSelected ? theme.TextPrimary : theme.TextSecondary,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+                onClick: () =>
+                {
+                    if (core.Settings.LiquidGlassIntensity == captured) return;
+                    mutateSettings(next => next.LiquidGlassIntensity = captured, null);
+                    rebuildChrome();
+                },
+                compact: true,
+                selected: isSelected);
+            pill.Height = 24;
+            pill.MinHeight = 24;
+            pill.CornerRadius = new CornerRadius(12);
+            pill.Padding = new Thickness(9, 0);
+            switcherRow.Children.Add(pill);
+        }
+        switcherCapsule.Content = switcherRow;
+
+        var headerRow = new Grid
+        {
+            Margin = new Thickness(16, 12, 14, 10),
+            ColumnSpacing = 10,
+            ColumnDefinitions =
+            {
+                new ColumnDefinition { Width = GridLength.Auto },
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
+                new ColumnDefinition { Width = GridLength.Auto },
+            },
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = "\uE721",
+                    FontFamily = SettingsUiKit.GlyphFont,
+                    FontSize = 15,
+                    Foreground = theme.TextSecondary,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+                WithColumn(new TextBlock
+                {
+                    Text = L.T("Winstinct Liquid Glass · 26px G² Squircle", "Winstinct 液态玻璃 · 26px G² 连续超椭圆"),
+                    FontSize = 14,
+                    FontWeight = FontWeight.Medium,
+                    Foreground = theme.TextPrimary,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center,
+                }, 1),
+                WithColumn(SettingsUiKit.StatusPill(
+                    isDark ? L.T("Dark Glass", "深色玻璃") : L.T("Light Glass", "浅色玻璃"),
+                    SettingsUiKit.AccentBrush(theme),
+                    theme), 2),
+            },
+        };
+
+        var opticalNote = intensity switch
+        {
+            LiquidGlassIntensity.Subtle => L.T("Snell 0.55× · Gentle Dispersion · Soft Translucent Frost", "0.55× 折射 · 柔和色散 · 轻透磨砂层次"),
+            LiquidGlassIntensity.Reduced => L.T("Snell 0.12× · Zero Dispersion · High-Contrast Frost", "0.12× 折射 · 零色散 · 高对比度磨砂"),
+            _ => L.T("Snell 1.0× · Specular Fresnel Rim · Full Translucent Depth", "1.0× 折射 · 菲涅尔高光边 · 完整通透景深"),
+        };
+
+        var footerRow = new Grid
+        {
+            Margin = new Thickness(16, 8, 10, 9),
+            ColumnSpacing = 10,
+            ColumnDefinitions =
+            {
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
+                new ColumnDefinition { Width = GridLength.Auto },
+            },
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = opticalNote,
+                    FontSize = 11.5,
+                    Foreground = theme.TextSecondary,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+                WithColumn(switcherCapsule, 1),
+            },
+        };
+
+        var surfaceStack = new StackPanel { Spacing = 0 };
+        surfaceStack.Children.Add(headerRow);
+        surfaceStack.Children.Add(new Rectangle { Height = 1, Fill = theme.Separator });
+        surfaceStack.Children.Add(footerRow);
+
+        previewSurface.Content = new Border
+        {
+            CornerRadius = previewSurface.EffectiveCornerRadius(),
+            ClipToBounds = true,
+            Child = surfaceStack,
+        };
+        previewSurface.Margin = new Thickness(22, 18);
+        previewSurface.VerticalAlignment = VerticalAlignment.Center;
+
+        var stage = new Grid { MinHeight = 136 };
+        stage.Children.Add(backdropLayer);
+        stage.Children.Add(previewSurface);
+
+        return new Border
+        {
+            Margin = new Thickness(14),
+            CornerRadius = new CornerRadius(12),
+            BorderBrush = theme.CardStroke,
+            BorderThickness = new Thickness(1),
+            ClipToBounds = true,
+            Child = stage,
+        };
+    }
+
+    private static void ApplyPreviewGlassIntensity(
+        LiquidGlassSurface surface,
+        LiquidGlassIntensity intensity,
+        bool isDark)
+    {
+        var preset = LiquidGlassSurface.ResolvePreset(surface.GlassVariant, isDark);
+        var isCapsule = surface.GlassVariant == LiquidGlassVariant.Capsule;
+        switch (intensity)
+        {
+            case LiquidGlassIntensity.Subtle:
+                surface.BlurSigma = preset.BlurSigma * 0.92;
+                surface.Refraction = preset.Refraction * 0.55;
+                surface.Dispersion = preset.Dispersion * 0.50;
+                surface.TintAlpha = isCapsule ? (isDark ? 0.10 : 0.22) : (isDark ? 0.44 : 0.58);
+                surface.SharpMix = isCapsule ? 0.10 : 0.08;
+                surface.RimBoost = 0.88;
+                break;
+            case LiquidGlassIntensity.Reduced:
+                surface.BlurSigma = preset.BlurSigma * 1.25;
+                surface.Refraction = preset.Refraction * 0.12;
+                surface.Dispersion = 0.0;
+                surface.TintAlpha = isCapsule ? (isDark ? 0.16 : 0.34) : (isDark ? 0.68 : 0.78);
+                surface.SharpMix = 0.02;
+                surface.RimBoost = 0.65;
+                break;
+            default:
+                surface.BlurSigma = preset.BlurSigma * 0.72;
+                surface.Refraction = preset.Refraction * 1.40;
+                surface.Dispersion = preset.Dispersion * 1.45;
+                surface.TintAlpha = isCapsule ? (isDark ? 0.08 : 0.16) : (isDark ? 0.30 : 0.42);
+                surface.SharpMix = 0.14;
+                surface.RimBoost = 1.15;
+                break;
+        }
+    }
+
     private static StackPanel BuildInlineTextAction(
         string initialText,
         string placeholder,
@@ -3968,14 +4169,17 @@ internal sealed class SettingsPaneBuilder(
         Action<string> onSubmit,
         PaletteTheme theme)
     {
-        var box = new TextBox
+        var box = SettingsUiKit.CreateTextInput(
+            text: initialText,
+            placeholder: placeholder,
+            width: width,
+            fontSize: fontSize);
+        var panel = new StackPanel
         {
-            Text = initialText,
-            PlaceholderText = placeholder,
-            Width = width,
-            FontSize = fontSize,
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
         };
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         panel.Children.Add(box);
         panel.Children.Add(SettingsUiKit.PillButton(buttonLabel, () => onSubmit(box.Text?.Trim() ?? ""), theme, accent: true));
         return panel;

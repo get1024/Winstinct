@@ -20,6 +20,14 @@ namespace Winstinct.UI;
 /// </summary>
 internal interface IMinimalRowArtwork;
 
+/// <summary>Sanctioned keycap sizes matching Tinycast <c>KeyCapChip.Scale</c>.</summary>
+public enum KeyCapScale
+{
+    Compact,
+    Standard,
+    Hero,
+}
+
 /// <summary>
 /// Builds and recycles row views for the results list. Views are plain code, bound per row, so a
 /// keystroke rebinds realized rows rather than rebuilding a template tree.
@@ -62,13 +70,13 @@ public sealed class RowFactory : IRecyclingDataTemplate
     }
 }
 
-/// <summary>A section header: secondary ink, medium weight, with section rhythm above it.</summary>
+/// <summary>A section header: secondary ink, medium weight, with exact Tinycast section rhythm.</summary>
 public sealed class HeaderView : Border
 {
     private readonly TextBlock _title = new()
     {
         FontSize = PaletteTheme.Typography.SectionHeader,
-        FontWeight = FontWeight.SemiBold,
+        FontWeight = FontWeight.Medium,
         TextTrimming = TextTrimming.CharacterEllipsis,
     };
 
@@ -82,20 +90,21 @@ public sealed class HeaderView : Border
     {
         _title.Text = row.Title;
         _title.Foreground = theme.TextSecondary;
-        Padding = new Thickness(PaletteTheme.Spacing.Md,
-            row.IsFirst ? PaletteTheme.Spacing.Xs : PaletteTheme.Spacing.SectionSpacing + PaletteTheme.Spacing.Xs,
-            PaletteTheme.Spacing.Md, PaletteTheme.Spacing.SectionHeaderBottom);
+        Padding = new Thickness(
+            PaletteTheme.Spacing.Md,
+            row.IsFirst ? PaletteTheme.Spacing.Xs : PaletteTheme.Spacing.SectionSpacing,
+            PaletteTheme.Spacing.Md,
+            PaletteTheme.Spacing.SectionHeaderBottom);
     }
 }
 
-/// <summary>Selection beats hover; hover lights only while the pointer really moves over the row.</summary>
+/// <summary>Selection beats hover; borderless flat alpha fills matching Tinycast row grammar.</summary>
 public abstract class SelectableView : Grid
 {
     protected readonly RowFactory Factory;
     protected readonly Border Fill = new()
     {
         CornerRadius = new CornerRadius(PaletteTheme.Radius.Row),
-        BorderThickness = new Thickness(1),
         IsHitTestVisible = false,
     };
     private bool _hovered;
@@ -153,7 +162,6 @@ public abstract class SelectableView : Grid
     {
         IsRowSelected = selected;
         Fill.Background = selected ? _theme.Selection : _hovered ? _theme.RowHover : null;
-        Fill.BorderBrush = selected ? _theme.SelectionStroke : PaletteTheme.Transparent;
     }
 
     private void SetHovered(bool hovered)
@@ -164,22 +172,26 @@ public abstract class SelectableView : Grid
     }
 }
 
-/// <summary>An app, command, file, or feature row: icon/swatch/thumbnail, title, dimmed detail and trailing slot.</summary>
+/// <summary>An app, command, file, or feature row: 26px icon slot, 10px gap, title, detail, trailing slot.</summary>
 public sealed class ItemView : SelectableView
 {
     private const double MinimalArtworkSize = 20;
-    private const double MinimalArtworkRadius = 5.5;
     private static readonly IBrush CheckerboardBrush = CreateCheckerboardBrush(5);
-    private static readonly IBrush MinimalDarkFill = new SolidColorBrush(Color.FromArgb(23, 255, 255, 255));
-    private static readonly IBrush MinimalLightFill = new SolidColorBrush(Color.FromArgb(18, 0, 0, 0));
-    private static readonly IBrush MinimalDarkInk = new SolidColorBrush(Color.FromArgb(216, 255, 255, 255));
-    private static readonly IBrush MinimalLightInk = new SolidColorBrush(Color.FromArgb(198, 0, 0, 0));
 
     private readonly Grid _iconHost = new()
     {
         Width = PaletteTheme.Size.ResultRowIcon,
         Height = PaletteTheme.Size.ResultRowIcon,
         UseLayoutRounding = true,
+    };
+    private readonly Border _iconPlaceholder = new()
+    {
+        Width = PaletteTheme.Size.RowIcon,
+        Height = PaletteTheme.Size.RowIcon,
+        CornerRadius = new CornerRadius(PaletteTheme.Size.RowIcon * 0.26),
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+        IsVisible = false,
     };
     private readonly Image _image = new()
     {
@@ -190,7 +202,13 @@ public sealed class ItemView : SelectableView
         HorizontalAlignment = HorizontalAlignment.Center,
         VerticalAlignment = VerticalAlignment.Center,
     };
-    private readonly IconTile _tile = new();
+    private readonly IconTile _tile = new()
+    {
+        Width = PaletteTheme.Size.RowIcon,
+        Height = PaletteTheme.Size.RowIcon,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
 
     // Clean 20×20 translucent monochrome symbol tile for minimal rows (e.g. Clipboard text/link/missing files).
     private readonly TextBlock _minimalGlyph = new()
@@ -212,7 +230,7 @@ public sealed class ItemView : SelectableView
     private readonly Border _swatchClip;
     private readonly Border _swatchStroke = new()
     {
-        CornerRadius = new CornerRadius(MinimalArtworkRadius),
+        CornerRadius = new CornerRadius(PaletteTheme.Radius.Thumbnail),
         BorderThickness = new Thickness(1),
         IsHitTestVisible = false,
     };
@@ -226,7 +244,7 @@ public sealed class ItemView : SelectableView
     };
     private readonly Border _thumbStroke = new()
     {
-        CornerRadius = new CornerRadius(MinimalArtworkRadius),
+        CornerRadius = new CornerRadius(PaletteTheme.Radius.Thumbnail),
         BorderThickness = new Thickness(1),
         IsHitTestVisible = false,
     };
@@ -268,7 +286,7 @@ public sealed class ItemView : SelectableView
         {
             Width = MinimalArtworkSize,
             Height = MinimalArtworkSize,
-            CornerRadius = new CornerRadius(MinimalArtworkRadius),
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.Thumbnail),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             IsVisible = false,
@@ -277,7 +295,7 @@ public sealed class ItemView : SelectableView
 
         _swatchClip = new Border
         {
-            CornerRadius = new CornerRadius(MinimalArtworkRadius),
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.Thumbnail),
             ClipToBounds = true,
             Child = new Grid
             {
@@ -296,7 +314,7 @@ public sealed class ItemView : SelectableView
 
         var thumbClip = new Border
         {
-            CornerRadius = new CornerRadius(MinimalArtworkRadius),
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.Thumbnail),
             ClipToBounds = true,
             Child = _thumbImage,
         };
@@ -319,6 +337,7 @@ public sealed class ItemView : SelectableView
         content.ColumnDefinitions.Add(_detailCol);
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+        _iconHost.Children.Add(_iconPlaceholder);
         _iconHost.Children.Add(_image);
         _iconHost.Children.Add(_tile);
         _iconHost.Children.Add(_minimalTile);
@@ -344,7 +363,8 @@ public sealed class ItemView : SelectableView
         BindBase(row, selected, theme);
         _title.Foreground = theme.TextPrimary;
         _detail.Foreground = theme.TextSecondary;
-        _trailing.Foreground = theme.TextSecondary;
+        _trailing.Foreground = theme.TextTertiary;
+        _iconPlaceholder.Background = theme.IconPlaceholder;
         _slot.Bind(null, theme);
 
         string detailText;
@@ -414,8 +434,6 @@ public sealed class ItemView : SelectableView
         _detail.Text = detailText;
         var hasDetail = detailText.Length > 0;
         _detail.IsVisible = hasDetail;
-        // When no secondary detail sits beside the title, let the title claim the Star column
-        // so long single-line previews ellipsis-trim right before any trailing keycap slot.
         if (hasDetail)
         {
             _titleCol.Width = GridLength.Auto;
@@ -434,6 +452,7 @@ public sealed class ItemView : SelectableView
     private void HideAllArtwork()
     {
         _iconKey = null;
+        _iconPlaceholder.IsVisible = false;
         _image.Source = null;
         _image.IsVisible = false;
         _tile.IsVisible = false;
@@ -467,8 +486,8 @@ public sealed class ItemView : SelectableView
 
     private void ApplyMinimalSymbol(string glyph, PaletteTheme theme)
     {
-        _minimalTile.Background = theme.IsDark ? MinimalDarkFill : MinimalLightFill;
-        _minimalGlyph.Foreground = theme.IsDark ? MinimalDarkInk : MinimalLightInk;
+        _minimalTile.Background = theme.ControlSurface;
+        _minimalGlyph.Foreground = theme.MenuSymbol;
         _minimalGlyph.Text = glyph;
         _minimalTile.IsVisible = true;
     }
@@ -498,7 +517,6 @@ public sealed class ItemView : SelectableView
             return;
         }
 
-        // Show placeholder glyph until off-thread decode completes so recycled rows never flash blank.
         if (minimal)
         {
             ApplyMinimalSymbol(fallbackGlyph, theme);
@@ -518,7 +536,7 @@ public sealed class ItemView : SelectableView
         _thumbHost.IsVisible = true;
     }
 
-    /// <summary>Paints a placeholder at once; the decode lands only if the row still shows the same item.</summary>
+    /// <summary>Paints an IconPlaceholder tile at once; the decode lands only if the row still shows the same item.</summary>
     private async void ShowIcon(string shellPath, bool transient)
     {
         HideAllArtwork();
@@ -530,8 +548,13 @@ public sealed class ItemView : SelectableView
         var cached = Factory.Icons.Cached(shellPath, pixels);
         _image.Source = cached;
         if (cached is not null) return;
+        _iconPlaceholder.IsVisible = true;
         var image = await Factory.Icons.GetAsync(shellPath, pixels, transient);
-        if (_iconKey == key) _image.Source = image;
+        if (_iconKey == key)
+        {
+            _image.Source = image;
+            _iconPlaceholder.IsVisible = image is null;
+        }
     }
 
     internal static IBrush CreateCheckerboardBrush(double cellSize = 5)
@@ -673,7 +696,6 @@ internal static class RowThumbnailCache
     {
         while (Cache.Count > MaxEntries && InsertionOrder.TryDequeue(out var oldest))
         {
-            // Do not explicitly Dispose here: a live Image control on the UI thread may still paint it.
             Cache.TryRemove(oldest, out _);
         }
     }
@@ -710,8 +732,9 @@ public sealed class MessageView : SelectableView
 }
 
 /// <summary>
-/// The icon pack's tile: a rounded square at 26% corner, a top-to-bottom gradient of the feature's
-/// tint and a white glyph at 56% of the side.
+/// The icon pack's tile (Tinycast <c>IconTile</c>): a rounded square at 26% corner, a top-to-bottom
+/// gradient of the feature's tint, a faint white top edge light (0.26 → 0.03), and a white glyph at
+/// 60% of the side.
 /// </summary>
 public sealed class IconTile : Border
 {
@@ -726,7 +749,8 @@ public sealed class IconTile : Border
     public IconTile()
     {
         Child = _glyph;
-        ApplyTileMetrics(PaletteTheme.Size.ResultRowIcon);
+        BorderBrush = PaletteTheme.TileEdgeLight;
+        ApplyTileMetrics(PaletteTheme.Size.RowIcon);
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -735,8 +759,8 @@ public sealed class IconTile : Border
         if (change.Property == WidthProperty || change.Property == HeightProperty)
         {
             var side = Math.Min(
-                double.IsNaN(Width) ? PaletteTheme.Size.ResultRowIcon : Width,
-                double.IsNaN(Height) ? PaletteTheme.Size.ResultRowIcon : Height);
+                double.IsNaN(Width) ? PaletteTheme.Size.RowIcon : Width,
+                double.IsNaN(Height) ? PaletteTheme.Size.RowIcon : Height);
             if (side > 0) ApplyTileMetrics(side);
         }
     }
@@ -744,7 +768,8 @@ public sealed class IconTile : Border
     private void ApplyTileMetrics(double side)
     {
         CornerRadius = new CornerRadius(side * 0.26);
-        _glyph.FontSize = side * 0.56;
+        BorderThickness = new Thickness(Math.Max(0.5, side * 0.02));
+        _glyph.FontSize = side * 0.60;
     }
 
     public void Bind(string glyph, IconTint tint)
@@ -754,10 +779,16 @@ public sealed class IconTile : Border
     }
 }
 
-/// <summary>Keycap chips: outlined on rows, filled in the footer.</summary>
+/// <summary>
+/// Keycap chips matching Tinycast <c>KeyCapChip</c> verbatim:
+/// <c>Filled = true</c> uses <c>ControlSurface</c> with NO border;
+/// <c>Filled = false</c> uses 1px <c>Border</c> with NO fill;
+/// 18×18 min size (or Compact/Hero scale), corner radius 6, and +1.1 render drop on ↵.
+/// </summary>
 public sealed class KeyCaps : StackPanel
 {
     public bool Filled { get; init; }
+    public KeyCapScale Scale { get; init; } = KeyCapScale.Standard;
 
     public KeyCaps()
     {
@@ -771,26 +802,42 @@ public sealed class KeyCaps : StackPanel
         Children.Clear();
         IsVisible = caps is { Count: > 0 };
         if (caps is null) return;
+
+        var side = Scale switch
+        {
+            KeyCapScale.Compact => PaletteTheme.Size.CompactKeyCap,
+            KeyCapScale.Hero => PaletteTheme.Size.HeroKeyCap,
+            _ => PaletteTheme.Size.KeyCap,
+        };
+        var fontSize = Scale switch
+        {
+            KeyCapScale.Compact => PaletteTheme.Typography.CompactKeyCap,
+            KeyCapScale.Hero => PaletteTheme.Typography.HeroKeyCap,
+            _ => PaletteTheme.Typography.KeyCap,
+        };
+
         foreach (var cap in caps)
         {
+            var text = new TextBlock
+            {
+                Text = cap,
+                FontSize = fontSize,
+                Foreground = theme.TextSecondary,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                RenderTransform = cap == "↵" ? new TranslateTransform(0, 1.1) : null,
+            };
             Children.Add(new Border
             {
-                MinWidth = PaletteTheme.Size.KeyCap,
-                Height = PaletteTheme.Size.KeyCap + 2,
-                Padding = new Thickness(PaletteTheme.Spacing.Xs + 1, 0, PaletteTheme.Spacing.Xs + 1, 0),
+                MinWidth = side,
+                MinHeight = side,
+                Height = side,
+                Padding = new Thickness(PaletteTheme.Spacing.Xs, 0),
                 CornerRadius = new CornerRadius(PaletteTheme.Radius.KeyCap),
-                Background = Filled ? theme.KeyCapFill : null,
-                BorderBrush = Filled ? theme.KeyCapStroke : theme.Border,
-                BorderThickness = new Thickness(1),
-                Child = new TextBlock
-                {
-                    Text = cap,
-                    FontSize = cap == "↵" ? PaletteTheme.Typography.KeyCap + 1 : PaletteTheme.Typography.KeyCap,
-                    Foreground = theme.TextSecondary,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Margin = cap == "↵" ? new Thickness(0, 1, 0, 0) : default,
-                },
+                Background = Filled ? theme.ControlSurface : null,
+                BorderBrush = Filled ? null : theme.Border,
+                BorderThickness = Filled ? default : new Thickness(1),
+                Child = text,
             });
         }
     }

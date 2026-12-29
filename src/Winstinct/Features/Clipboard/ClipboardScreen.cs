@@ -53,16 +53,21 @@ public sealed class ClipboardScreen : IPaletteScreen
     public bool UsesSplitPane => true;
     public string? EmptyMessage => EmptyMessageFor(_filter);
     public string? FilterButtonTitle => FilterTitle(_filter);
+    public string? FilterButtonGlyph => FilterGlyph(_filter);
+    public double? FilterMenuWidth => PaletteTheme.Size.ClipboardFilterMenuWidth;
     public int ActiveFilterIndex => (int)_filter;
     public IReadOnlyList<Row> Rows { get; private set; } = [];
     public event Action? RowsChanged;
 
     public IReadOnlyList<MenuItem> FilterMenuItems() =>
-        Enum.GetValues<ClipboardViewFilter>().Select(filter => new MenuItem(FilterTitle(filter), FilterGlyph(filter), () =>
+        Enum.GetValues<ClipboardViewFilter>().Select((filter, idx) => new MenuItem(FilterTitle(filter), FilterGlyph(filter), () =>
         {
             _filter = filter;
             _host.Rerender();
-        })).ToList();
+        })
+        {
+            StartsSection = idx == 1,
+        }).ToList();
 
     public void Update(string query)
     {

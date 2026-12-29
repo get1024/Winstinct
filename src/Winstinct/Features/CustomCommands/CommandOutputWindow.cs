@@ -24,6 +24,9 @@ public sealed class CommandOutputWindow : Window
 {
     private const int MaxRenderedLines = 2_000;
 
+    private static readonly IBrush DarkTerminalGlass = new SolidColorBrush(Color.FromArgb(104, 8, 10, 14));
+    private static readonly IBrush LightTerminalGlass = new SolidColorBrush(Color.FromArgb(132, 255, 255, 255));
+
     private readonly AppCore _core;
     private readonly CommandInvocation _invocation;
     private readonly JobProcessRunner _runner = new();
@@ -32,7 +35,7 @@ public sealed class CommandOutputWindow : Window
     private readonly DispatcherTimer _copyResetTimer;
 
     private readonly Grid _windowRoot;
-    private readonly Border _topHairline;
+    private readonly SubWindowGlassOverlay _glassOverlay;
     private readonly Grid _titleBar;
     private readonly TextBlock _windowTitleText;
     private readonly Grid _headerBar;
@@ -78,19 +81,12 @@ public sealed class CommandOutputWindow : Window
         MinWidth = 520;
         MinHeight = 320;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        SubWindowChrome.Configure(this, titleBarHeight: 34);
-        TransparencyLevelHint = [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.None];
-        Background = Brushes.Transparent;
+        SubWindowChrome.ConfigureTranslucentWindow(this, titleBarHeight: 34);
 
         SubWindowChrome.ApplyWindowIcon(this);
 
         // Top drag title bar (height 34 clears Windows caption buttons on top-right cleanly).
-        _topHairline = new Border
-        {
-            Height = 1,
-            VerticalAlignment = VerticalAlignment.Top,
-            IsHitTestVisible = false,
-        };
+        _glassOverlay = new SubWindowGlassOverlay { CornerRadiusValue = 8 };
 
         _titleBar = new Grid
         {
@@ -187,14 +183,9 @@ public sealed class CommandOutputWindow : Window
             Content = outputStage,
         };
 
-        _terminalCard = new Border
-        {
-            Margin = new Thickness(16, 12, 16, 12),
-            CornerRadius = new CornerRadius(12),
-            BorderThickness = new Thickness(1),
-            ClipToBounds = true,
-            Child = _outputScroller,
-        };
+        _terminalCard = SubWindowChrome.CreateGlassCard(_outputScroller, cornerRadius: PaletteTheme.Radius.CodeBlock);
+        _terminalCard.Margin = new Thickness(16, 12, 16, 12);
+        _terminalCard.ClipToBounds = true;
 
         _footerDivider = new Rectangle { Height = 1 };
 
@@ -222,13 +213,13 @@ public sealed class CommandOutputWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
         };
 
-        _stopButton = MakeActionButton("\uE71A", L.T("Stop", "停止"), out _);
+        _stopButton = MakeActionButton("\uE71A", L.T("Stop", "停止"), "modal-destructive", out _);
         _stopButton.Click += (_, _) => _runner.Stop();
 
-        _runAgainButton = MakeActionButton("\uE72C", L.T("Run Again", "重新运行"), out _);
+        _runAgainButton = MakeActionButton("\uE72C", L.T("Run Again", "重新运行"), "modal-secondary", out _);
         _runAgainButton.Click += (_, _) => LaunchRun();
 
-        _copyButton = MakeActionButton("\uE8C8", L.T("Copy Output", "复制输出"), out _copyLabel);
+        _copyButton = MakeActionButton("\uE8C8", L.T("Copy Output", "复制输出"), "modal-secondary", out _copyLabel);
         _copyButton.Click += (_, _) => CopyOutput();
 
         buttons.Children.Add(_stopButton);
@@ -245,21 +236,22 @@ public sealed class CommandOutputWindow : Window
         _windowRoot.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // 4: Footer Divider
         _windowRoot.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // 5: Footer Actions
 
-        Grid.SetRow(_topHairline, 0);
         Grid.SetRow(_titleBar, 0);
         Grid.SetRow(_headerBar, 1);
         Grid.SetRow(_headerDivider, 2);
         Grid.SetRow(_terminalCard, 3);
         Grid.SetRow(_footerDivider, 4);
         Grid.SetRow(footerBar, 5);
+        Grid.SetRow(_glassOverlay, 0);
+        Grid.SetRowSpan(_glassOverlay, 6);
 
-        _windowRoot.Children.Add(_topHairline);
         _windowRoot.Children.Add(_titleBar);
         _windowRoot.Children.Add(_headerBar);
         _windowRoot.Children.Add(_headerDivider);
         _windowRoot.Children.Add(_terminalCard);
         _windowRoot.Children.Add(_footerDivider);
         _windowRoot.Children.Add(footerBar);
+        _windowRoot.Children.Add(_glassOverlay);
         Content = _windowRoot;
 
         _flushTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(45) };
@@ -523,9 +515,7 @@ public sealed class CommandOutputWindow : Window
     private void UpdateStatusAndButtons()
     {
         _stopButton.IsEnabled = _isRunning;
-        _stopButton.Opacity = _isRunning ? 1.0 : 0.45;
         _runAgainButton.IsEnabled = !_isRunning;
-        _runAgainButton.Opacity = _isRunning ? 0.55 : 1.0;
 
         var (accentBrush, label) = _isRunning
             ? (_theme.Accent, L.T("Running…", "运行中…"))
@@ -565,11 +555,9 @@ public sealed class CommandOutputWindow : Window
     private void ApplyTheme()
     {
         var theme = _theme;
-        _windowRoot.Background = SubWindowChrome.WindowCanvas(theme);
+        _windowRoot.Background = SubWindowChrome.WindowCanvas(theme, _core.Settings.LiquidGlassIntensity);
+        _glassOverlay.IsDark = theme.IsDark;
 
-        _topHairline.Background = new SolidColorBrush(theme.IsDark
-            ? Color.FromArgb(52, 255, 255, 255)
-            : Color.FromArgb(215, 255, 255, 255));
         _windowTitleText.Foreground = theme.TextPrimary;
         _titleText.Foreground = theme.TextPrimary;
         _subtitleText.Foreground = theme.TextSecondary;
@@ -578,18 +566,13 @@ public sealed class CommandOutputWindow : Window
         _elapsedText.Foreground = theme.TextSecondary;
         _emptyHint.Foreground = theme.TextTertiary;
 
-        _terminalCard.Background = theme.IsDark
-            ? new SolidColorBrush(Color.FromArgb(210, 10, 13, 20))
-            : new SolidColorBrush(Color.FromArgb(220, 255, 255, 255));
+        _terminalCard.Background = theme.IsDark ? DarkTerminalGlass : LightTerminalGlass;
         _terminalCard.BorderBrush = theme.CardStroke;
 
-        StyleButton(_stopButton, theme, destructive: true);
-        StyleButton(_runAgainButton, theme, destructive: false);
-        StyleButton(_copyButton, theme, destructive: false);
         UpdateStatusAndButtons();
     }
 
-    private static Button MakeActionButton(string glyph, string label, out TextBlock textBlock)
+    private static Button MakeActionButton(string glyph, string label, string styleClass, out TextBlock textBlock)
     {
         textBlock = new TextBlock
         {
@@ -613,41 +596,8 @@ public sealed class CommandOutputWindow : Window
         });
         row.Children.Add(textBlock);
 
-        return new Button
-        {
-            Height = 30,
-            Padding = new Thickness(12, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = row,
-        };
-    }
-
-    private static void StyleButton(Button button, PaletteTheme theme, bool destructive)
-    {
-        if (destructive)
-        {
-            button.Background = new SolidColorBrush(theme.IsDark ? Color.FromArgb(40, 255, 69, 58) : Color.FromArgb(26, 255, 69, 58));
-            button.BorderBrush = new SolidColorBrush(Color.FromArgb(135, 255, 69, 58));
-            SetPanelForeground(button, theme.Destructive);
-        }
-        else
-        {
-            button.Background = theme.ControlSurface;
-            button.BorderBrush = theme.CardStroke;
-            SetPanelForeground(button, theme.TextPrimary);
-        }
-    }
-
-    private static void SetPanelForeground(Button button, IBrush brush)
-    {
-        if (button.Content is StackPanel sp)
-        {
-            foreach (var child in sp.Children)
-            {
-                if (child is TextBlock tb) tb.Foreground = brush;
-            }
-        }
+        var button = new Button { Content = row };
+        button.Classes.Add(styleClass);
+        return button;
     }
 }

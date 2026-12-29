@@ -24,8 +24,6 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
     private sealed record ArgumentField(
         QuicklinkPlaceholder Placeholder,
         TextBox Input,
-        TextBlock Prompt,
-        Border Frame,
         TextBlock Label,
         TextBlock Badge,
         IReadOnlyList<Button> OptionButtons);
@@ -38,15 +36,15 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
     private readonly ScrollViewer _root;
     private readonly TextBlock _titleText;
     private readonly TextBlock _subtitleText;
-    private readonly Border _errorBanner;
-    private readonly TextBlock _errorText;
+    private readonly ContentControl _errorHost;
     private readonly TextBlock _previewHeading;
     private readonly Border _previewKindPill;
     private readonly TextBlock _previewKindText;
-    private readonly Border _previewCard;
     private readonly SelectableTextBlock _previewUrlText;
     private readonly TextBlock _openWithHint;
 
+    private string? _errorMessage;
+    private PaletteTheme _theme;
     private bool _initialized;
 
     public string Placeholder => "";
@@ -61,6 +59,7 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
         ArgumentNullException.ThrowIfNull(core);
         _host = host;
         _entry = entry;
+        _theme = host.CurrentTheme;
         _clipboardSnapshot = QuicklinkTemplate.UsesClipboard(entry.Link)
             ? WindowsTextInjector.TryGetClipboardText()
             : null;
@@ -96,16 +95,8 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
         stack.Children.Add(headerGrid);
 
         // Inline validation banner.
-        _errorText = new TextBlock { FontSize = 12.5, TextWrapping = TextWrapping.Wrap };
-        _errorBanner = new Border
-        {
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(10, 7),
-            IsVisible = false,
-            Child = _errorText,
-        };
-        stack.Children.Add(_errorBanner);
+        _errorHost = new ContentControl { IsVisible = false };
+        stack.Children.Add(_errorHost);
 
         // One clean labeled TextBox per declared argument.
         var arguments = QuicklinkTemplate.ExtractArguments(entry.Link);
@@ -139,46 +130,17 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
             fieldPanel.Children.Add(labelRow);
 
             var initialText = i == 0 && !string.IsNullOrWhiteSpace(initialQuery) ? initialQuery.Trim() : "";
-            var prompt = new TextBlock
-            {
-                Text = arg.DefaultValue ?? L.T($"Enter {arg.Name}…", $"输入 {arg.Name}…"),
-                FontSize = 14,
-                VerticalAlignment = VerticalAlignment.Center,
-                IsHitTestVisible = false,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                IsVisible = initialText.Length == 0,
-            };
-
-            var textBox = new TextBox
-            {
-                FontSize = 14,
-                Text = initialText,
-                Background = Brushes.Transparent,
-                BorderThickness = new Thickness(0),
-                Padding = new Thickness(0),
-                MinHeight = 22,
-                VerticalContentAlignment = VerticalAlignment.Center,
-                Classes = { "palette-search" },
-            };
+            var textBox = PreviewUi.CreateFormTextBox(
+                watermark: arg.DefaultValue ?? L.T($"Enter {arg.Name}…", $"输入 {arg.Name}…"),
+                text: initialText,
+                fontSize: 14);
             textBox.TextChanged += (_, _) =>
             {
-                prompt.IsVisible = string.IsNullOrEmpty(textBox.Text);
-                _errorBanner.IsVisible = false;
+                ClearError();
                 UpdatePreview();
             };
 
-            var inputGrid = new Grid();
-            inputGrid.Children.Add(prompt);
-            inputGrid.Children.Add(textBox);
-
-            var frame = new Border
-            {
-                CornerRadius = new CornerRadius(10),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(12, 8),
-                Child = inputGrid,
-            };
-            fieldPanel.Children.Add(frame);
+            fieldPanel.Children.Add(PreviewUi.CreateFormField(textBox, padding: new Thickness(12, 8)));
 
             var optionButtons = new List<Button>();
             if (arg.Options.Count > 0)
@@ -188,35 +150,29 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
                 {
                     var capturedOpt = opt;
                     var capturedBox = textBox;
-                    var optBtn = new Button
-                    {
-                        Height = 24,
-                        Padding = new Thickness(9, 0),
-                        Margin = new Thickness(0, 0, 5, 4),
-                        CornerRadius = new CornerRadius(7),
-                        BorderThickness = new Thickness(1),
-                        Focusable = false,
-                        Cursor = new Cursor(StandardCursorType.Hand),
-                        Content = new TextBlock
+                    var optBtn = PreviewUi.CreateBarButton(
+                        new TextBlock
                         {
                             Text = capturedOpt,
                             FontSize = 11.5,
                             VerticalAlignment = VerticalAlignment.Center,
                         },
-                    };
-                    optBtn.Click += (_, _) =>
-                    {
-                        capturedBox.Text = capturedOpt;
-                        capturedBox.Focus();
-                        capturedBox.CaretIndex = capturedOpt.Length;
-                    };
+                        onClick: () =>
+                        {
+                            capturedBox.Text = capturedOpt;
+                            capturedBox.Focus();
+                            capturedBox.CaretIndex = capturedOpt.Length;
+                        },
+                        rounded: true,
+                        compact: true);
+                    optBtn.Margin = new Thickness(0, 0, 4, 4);
                     optionButtons.Add(optBtn);
                     optionWrap.Children.Add(optBtn);
                 }
                 fieldPanel.Children.Add(optionWrap);
             }
 
-            _fields.Add(new ArgumentField(arg, textBox, prompt, frame, label, badge, optionButtons));
+            _fields.Add(new ArgumentField(arg, textBox, label, badge, optionButtons));
             stack.Children.Add(fieldPanel);
         }
 
@@ -233,14 +189,8 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
             FontWeight = FontWeight.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        _previewKindText = new TextBlock { FontSize = 11, FontWeight = FontWeight.Medium };
-        _previewKindPill = new Border
-        {
-            CornerRadius = new CornerRadius(7),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(7, 2),
-            Child = _previewKindText,
-        };
+        _previewKindPill = PreviewUi.MakePill(string.Empty, _theme);
+        _previewKindText = (TextBlock)_previewKindPill.Child!;
         Grid.SetColumn(_previewKindPill, 1);
         previewHeader.Children.Add(_previewHeading);
         previewHeader.Children.Add(_previewKindPill);
@@ -253,14 +203,11 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
             LineHeight = 18,
             TextWrapping = TextWrapping.Wrap,
         };
-        _previewCard = new Border
-        {
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 10),
-            Child = _previewUrlText,
-        };
-        previewSection.Children.Add(_previewCard);
+        var previewCard = PreviewUi.CreateGlassCard(
+            _previewUrlText,
+            padding: new Thickness(12, 10),
+            cornerRadius: PaletteTheme.Radius.CodeBlock);
+        previewSection.Children.Add(previewCard);
 
         _openWithHint = new TextBlock
         {
@@ -281,9 +228,10 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Content = stack,
         };
+        EdgeDissolve.AttachToScrollViewer(_root, topBand: 32, bottomBand: 28);
 
         UpdatePreview();
-        ApplyTheme(_host.CurrentTheme);
+        ApplyTheme(_theme);
     }
 
     public void Update(string query)
@@ -349,10 +297,9 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
             var value = (field.Input.Text ?? "").Trim();
             if (field.Placeholder.IsRequired && value.Length == 0)
             {
-                _errorText.Text = L.T(
+                ShowError(L.T(
                     $"Please enter a value for \"{field.Placeholder.Name}\".",
-                    $"请填写“{field.Placeholder.Name}”。");
-                _errorBanner.IsVisible = true;
+                    $"请填写“{field.Placeholder.Name}”。"));
                 field.Input.Focus();
                 return;
             }
@@ -360,6 +307,23 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
 
         var resolved = ResolveCurrent(freshClipboard: true);
         QuicklinksFeature.LaunchResolved(_host, _entry, resolved);
+    }
+
+    private void ShowError(string message)
+    {
+        _errorMessage = message;
+        _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", message, NoticeBannerTone.Danger, _theme);
+        _errorHost.IsVisible = true;
+    }
+
+    private void ClearError()
+    {
+        if (_errorHost.IsVisible)
+        {
+            _errorHost.IsVisible = false;
+            _errorHost.Content = null;
+            _errorMessage = null;
+        }
     }
 
     private void CopyResolvedLink()
@@ -455,36 +419,30 @@ public sealed class QuicklinkArgumentScreen : IPaletteScreen
 
     private void ApplyTheme(PaletteTheme theme)
     {
+        _theme = theme;
         _titleText.Foreground = theme.TextPrimary;
         _subtitleText.Foreground = theme.TextSecondary;
         _previewHeading.Foreground = theme.TextSecondary;
         _previewKindText.Foreground = theme.TextSecondary;
         _previewKindPill.Background = theme.ControlSurface;
-        _previewKindPill.BorderBrush = theme.CardStroke;
-        _previewCard.Background = theme.CardFill;
-        _previewCard.BorderBrush = theme.CardStroke;
-        _previewUrlText.Foreground = theme.TextPrimary;
+        _previewUrlText.Foreground = theme.InlineCodeInk;
         _openWithHint.Foreground = theme.TextTertiary;
 
-        QuicklinksScreen.StyleErrorBanner(_errorBanner, _errorText, theme);
+        if (_errorHost.IsVisible && !string.IsNullOrEmpty(_errorMessage))
+        {
+            _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", _errorMessage, NoticeBannerTone.Danger, theme);
+        }
 
         foreach (var field in _fields)
         {
             field.Label.Foreground = theme.TextPrimary;
             field.Badge.Foreground = theme.TextTertiary;
-            field.Prompt.Foreground = theme.TextTertiary;
-            field.Frame.Background = theme.ControlSurface;
-            field.Frame.BorderBrush = theme.CardStroke;
-            field.Input.Foreground = theme.TextPrimary;
-            field.Input.CaretBrush = theme.TextPrimary;
 
             foreach (var btn in field.OptionButtons)
             {
-                btn.Background = theme.CardFill;
-                btn.BorderBrush = theme.CardStroke;
                 if (btn.Content is TextBlock tb)
                 {
-                    tb.Foreground = theme.TextPrimary;
+                    tb.Foreground = theme.TextSecondary;
                 }
             }
         }

@@ -49,8 +49,12 @@ public sealed class ManageWidgetsScreen : IPaletteScreen
         };
         _root = new ScrollViewer
         {
+            Focusable = false,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             Content = _contentStack,
         };
+        EdgeDissolve.AttachToScrollViewer(_root, topBand: 28, bottomBand: 28);
 
         Rebuild();
     }
@@ -135,12 +139,12 @@ public sealed class ManageWidgetsScreen : IPaletteScreen
         });
         header.Children.Add(headLeft);
 
-        var headButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        var undoBtn = PillButton(L.T("Undo", "撤销"), PerformUndo, theme);
+        var headButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = PaletteTheme.Spacing.Sm, VerticalAlignment = VerticalAlignment.Center };
+        var undoBtn = CreateActionBarButton(L.T("Undo", "撤销"), PerformUndo, theme);
         undoBtn.IsEnabled = _core.WidgetLayouts.CanUndo;
         headButtons.Children.Add(undoBtn);
-        headButtons.Children.Add(PillButton(L.T("Reset Defaults", "恢复默认"), PerformReset, theme));
-        headButtons.Children.Add(PillButton(L.T("Settings", "设置"), () => _host.OpenSettings("calendar-widgets"), theme, accent: true));
+        headButtons.Children.Add(CreateActionBarButton(L.T("Reset Defaults", "恢复默认"), PerformReset, theme));
+        headButtons.Children.Add(CreateTintedPillButton(L.T("Settings", "设置"), () => _host.OpenSettings("calendar-widgets"), theme, destructive: false));
         Grid.SetColumn(headButtons, 1);
         header.Children.Add(headButtons);
         _contentStack.Children.Add(header);
@@ -150,17 +154,7 @@ public sealed class ManageWidgetsScreen : IPaletteScreen
         {
             Margin = new Thickness(0),
         };
-        var previewFrame = new Border
-        {
-            CornerRadius = new CornerRadius(14),
-            Padding = new Thickness(8),
-            Background = theme.IsDark
-                ? new SolidColorBrush(Color.FromArgb(42, 0, 0, 0))
-                : new SolidColorBrush(Color.FromArgb(30, 15, 23, 42)),
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Child = liveRow,
-        };
+        var previewFrame = PreviewUi.CreateGlassCard(liveRow, padding: new Thickness(PaletteTheme.Spacing.Md));
         _contentStack.Children.Add(previewFrame);
 
         // 3. Active slots editor card (Move Left / Right, Resize 3/4/6/8/12, Remove).
@@ -207,19 +201,23 @@ public sealed class ManageWidgetsScreen : IPaletteScreen
             row.Children.Add(titleStack);
 
             // Span size buttons (3 / 4 / 6 / 8 / 12)
-            var spanPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            var spanPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = PaletteTheme.Spacing.Xs, VerticalAlignment = VerticalAlignment.Center };
             foreach (var spanOpt in SpanChoices)
             {
                 var capturedSpan = spanOpt;
                 var feasible = capturedSpan <= maxSpan && (slots.Count > 1 || capturedSpan == 12);
                 var active = slot.SpanColumns == capturedSpan;
-                var btn = PillButton($"{capturedSpan}", () =>
-                {
-                    _core.WidgetLayouts.ResizeSlot(slot.Id, capturedSpan);
-                    Rebuild();
-                }, theme, accent: active);
-                btn.Padding = new Thickness(7, 3);
-                btn.FontSize = 11.5;
+                var btn = CreateActionBarButton(
+                    $"{capturedSpan}",
+                    () =>
+                    {
+                        _core.WidgetLayouts.ResizeSlot(slot.Id, capturedSpan);
+                        Rebuild();
+                    },
+                    theme,
+                    selected: active,
+                    compact: true);
+                btn.MinWidth = 28;
                 btn.IsEnabled = feasible;
                 spanPanel.Children.Add(btn);
             }
@@ -227,36 +225,49 @@ public sealed class ManageWidgetsScreen : IPaletteScreen
             row.Children.Add(spanPanel);
 
             // Reorder & remove buttons
-            var actionsPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-            var leftBtn = PillButton("←", () =>
-            {
-                _core.WidgetLayouts.MoveSlot(slot.Id, index - 1);
-                Rebuild();
-            }, theme);
-            leftBtn.Padding = new Thickness(7, 3);
+            var actionsPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = PaletteTheme.Spacing.Xs, VerticalAlignment = VerticalAlignment.Center };
+            var leftBtn = CreateActionBarButton(
+                "←",
+                () =>
+                {
+                    _core.WidgetLayouts.MoveSlot(slot.Id, index - 1);
+                    Rebuild();
+                },
+                theme,
+                compact: true);
+            leftBtn.Width = 28;
             leftBtn.IsEnabled = index > 0;
 
-            var rightBtn = PillButton("→", () =>
-            {
-                _core.WidgetLayouts.MoveSlot(slot.Id, index + 1);
-                Rebuild();
-            }, theme);
-            rightBtn.Padding = new Thickness(7, 3);
+            var rightBtn = CreateActionBarButton(
+                "→",
+                () =>
+                {
+                    _core.WidgetLayouts.MoveSlot(slot.Id, index + 1);
+                    Rebuild();
+                },
+                theme,
+                compact: true);
+            rightBtn.Width = 28;
             rightBtn.IsEnabled = index < slots.Count - 1;
 
-            var rmBtn = PillButton("×", () =>
-            {
-                try
+            var rmBtn = CreateTintedPillButton(
+                "×",
+                () =>
                 {
-                    _core.WidgetLayouts.RemoveSlot(slot.Id);
-                    Rebuild();
-                }
-                catch (InvalidOperationException ex)
-                {
-                    _host.ShowNotice(ex.Message, isError: true);
-                }
-            }, theme, destructive: true);
-            rmBtn.Padding = new Thickness(8, 3);
+                    try
+                    {
+                        _core.WidgetLayouts.RemoveSlot(slot.Id);
+                        Rebuild();
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        _host.ShowNotice(ex.Message, isError: true);
+                    }
+                },
+                theme,
+                destructive: true);
+            rmBtn.Width = 28;
+            rmBtn.Padding = new Thickness(0);
             rmBtn.IsEnabled = slots.Count > 1;
 
             actionsPanel.Children.Add(leftBtn);
@@ -268,14 +279,7 @@ public sealed class ManageWidgetsScreen : IPaletteScreen
             slotRows.Children.Add(row);
         }
 
-        _contentStack.Children.Add(new Border
-        {
-            CornerRadius = new CornerRadius(12),
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Child = slotRows,
-        });
+        _contentStack.Children.Add(PreviewUi.CreateGlassCard(slotRows));
 
         // 4. Add Widget Catalog section (all built-in kinds + Extension).
         var canAdd = slots.Count < WidgetLayoutEngine.MaxSlots;
@@ -284,8 +288,8 @@ public sealed class ManageWidgetsScreen : IPaletteScreen
             Text = canAdd
                 ? L.T("Add a Widget Card", "添加小组件卡片")
                 : L.T("Add a Widget Card (Maximum 4 reached — remove one above first)", "添加小组件卡片（已达上限 4 张，请先移除一张）"),
-            FontSize = 12,
-            FontWeight = FontWeight.SemiBold,
+            FontSize = PaletteTheme.Typography.SectionHeader,
+            FontWeight = FontWeight.Medium,
             Foreground = theme.TextSecondary,
             Margin = new Thickness(2, 2, 2, -4),
         });
@@ -308,15 +312,14 @@ public sealed class ManageWidgetsScreen : IPaletteScreen
             var addBtn = new Button
             {
                 Content = chipContent,
-                Padding = new Thickness(9, 6),
+                MinHeight = 30,
+                Padding = new Thickness(9, 4),
                 Margin = new Thickness(0, 0, 6, 6),
-                CornerRadius = new CornerRadius(9),
-                Background = theme.ControlSurface,
-                BorderBrush = theme.CardStroke,
-                BorderThickness = new Thickness(1),
-                Cursor = new Cursor(StandardCursorType.Hand),
+                CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
+                Focusable = false,
                 IsEnabled = canAdd,
             };
+            addBtn.Classes.Add("glass-pill");
             ToolTip.SetTip(addBtn, captured.Description);
             addBtn.Click += (_, _) =>
             {
@@ -336,49 +339,45 @@ public sealed class ManageWidgetsScreen : IPaletteScreen
             catalogWrap.Children.Add(addBtn);
         }
 
-        _contentStack.Children.Add(new Border
-        {
-            CornerRadius = new CornerRadius(12),
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Child = catalogWrap,
-        });
+        _contentStack.Children.Add(PreviewUi.CreateGlassCard(catalogWrap));
     }
 
-    private static Button PillButton(string label, Action onClick, PaletteTheme theme, bool accent = false, bool destructive = false)
+    private static Button CreateActionBarButton(
+        string label,
+        Action onClick,
+        PaletteTheme theme,
+        bool selected = false,
+        bool compact = false)
     {
-        var fg = destructive
-            ? theme.Destructive
-            : accent
-                ? Brushes.White
-                : theme.TextPrimary;
-        var bg = destructive
-            ? new SolidColorBrush(theme.IsDark ? Color.FromArgb(40, 255, 69, 58) : Color.FromArgb(26, 255, 69, 58))
-            : accent
-                ? theme.Accent
-                : theme.ControlSurface;
-        var border = destructive
-            ? new SolidColorBrush(Color.FromArgb(140, 255, 69, 58))
-            : accent
-                ? theme.Accent
-                : theme.CardStroke;
+        var text = new TextBlock
+        {
+            Text = label,
+            FontSize = 12,
+            FontWeight = selected ? FontWeight.SemiBold : FontWeight.Medium,
+            Foreground = selected ? theme.TextPrimary : theme.TextSecondary,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        return PreviewUi.CreateBarButton(text, onClick, rounded: true, compact: compact, selected: selected);
+    }
 
+    private static Button CreateTintedPillButton(string label, Action onClick, PaletteTheme theme, bool destructive)
+    {
         var button = new Button
         {
             Content = label,
             FontSize = 12,
             FontWeight = FontWeight.Medium,
-            Foreground = fg,
-            Background = bg,
-            BorderBrush = border,
+            Height = PaletteTheme.Size.BarButtonHeight,
+            MinHeight = PaletteTheme.Size.BarButtonHeight,
+            Padding = new Thickness(10, 0),
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
+            Foreground = destructive ? theme.Destructive : theme.Accent,
+            Background = destructive ? theme.DangerSurface : theme.TintedSurface(IconTint.Blue),
+            BorderBrush = destructive ? theme.DangerBorder : theme.TintedBorder(IconTint.Blue),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(10, 5),
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Cursor = new Cursor(StandardCursorType.Hand),
+            Focusable = false,
         };
+        button.Classes.Add("glass-pill");
         button.Click += (_, _) => onClick();
         return button;
     }

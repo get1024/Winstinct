@@ -6,6 +6,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
+using Avalonia.Threading;
 using Winstinct.Core.Settings;
 using Winstinct.Core.Updates;
 using Winstinct.Launcher;
@@ -26,12 +27,22 @@ public sealed class UpdateWindow : Window
     private readonly UpdateReleaseManifest _manifest;
     private readonly AppVersion _currentVersion;
     private readonly UpdateInstallMode _installMode;
-    private readonly PaletteTheme _theme;
+    private readonly PaletteTheme? _forcedTheme;
+    private readonly string _modeLabel;
 
+    private readonly Grid _windowRoot;
+    private readonly SubWindowGlassOverlay _glassOverlay;
+    private readonly TextBlock _titleText;
+    private readonly TextBlock _headlineText;
+    private readonly TextBlock _versionDiffText;
+    private readonly TextBlock? _sizeText;
+    private readonly ContentControl _modePillHost;
+    private readonly SelectableTextBlock _notesTextBlock;
     private readonly ProgressBar _progressBar;
     private readonly TextBlock _statusText;
     private readonly Border _errorCard;
     private readonly TextBlock _errorText;
+    private readonly Rectangle _footerDivider;
     private readonly Button _primaryButton;
     private readonly TextBlock _primaryLabel;
     private readonly Button _browserButton;
@@ -39,6 +50,9 @@ public sealed class UpdateWindow : Window
     private readonly Button _laterButton;
     private readonly TextBlock _laterLabel;
 
+    private PaletteTheme _theme = PaletteTheme.Dark;
+    private bool _syncingTheme;
+    private bool _isOpen = true;
     private CancellationTokenSource? _downloadCts;
     private VerifiedUpdatePackage? _verifiedPackage;
     private bool _isBusy;
@@ -54,32 +68,29 @@ public sealed class UpdateWindow : Window
         _manifest = manifest ?? throw new ArgumentNullException(nameof(manifest));
         _currentVersion = currentVersion ?? throw new ArgumentNullException(nameof(currentVersion));
         _installMode = forcedInstallMode ?? AuthenticodeVerifier.DetectCurrentInstallMode();
-        _theme = forcedTheme ?? ResolveTheme(core);
+        _forcedTheme = forcedTheme;
 
         Title = L.T("Winstinct Software Update", "Winstinct 软件更新");
         Width = 540;
         Height = 460;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        SubWindowChrome.Configure(this, titleBarHeight: 36);
-        TransparencyLevelHint = [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.None];
-        Background = Brushes.Transparent;
-        RequestedThemeVariant = _theme.IsDark ? ThemeVariant.Dark : ThemeVariant.Light;
+        SubWindowChrome.ConfigureTranslucentWindow(this, titleBarHeight: 36);
 
         SubWindowChrome.ApplyWindowIcon(this);
 
-        var root = new Grid
+        _windowRoot = new Grid
         {
-            Background = SubWindowChrome.WindowCanvas(_theme),
             RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto,Auto"),
         };
+        _glassOverlay = new SubWindowGlassOverlay { CornerRadiusValue = 8 };
 
-        // 0. Draggable title strip (height 36 & right margin 140 clear Windows caption buttons cleanly)
+        // 0. Draggable title strip (height 36 & CaptionButtonsRightMargin clear Windows caption buttons cleanly)
         var titleBar = new Grid
         {
             Height = 36,
             Background = Brushes.Transparent,
-            Margin = new Thickness(14, 0, 140, 0),
+            Margin = new Thickness(14, 0, SubWindowChrome.CaptionButtonsRightMargin, 0),
         };
         SubWindowChrome.MarkDragTitleBar(titleBar);
         var titleBrand = new StackPanel
@@ -89,22 +100,22 @@ public sealed class UpdateWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
         };
         titleBrand.Children.Add(SubWindowChrome.CreateMiniBadge("\uE896", IconTint.Blue, size: 18));
-        titleBrand.Children.Add(new TextBlock
+        _titleText = new TextBlock
         {
             Text = L.T("Software Update", "软件更新"),
             FontSize = 12.5,
             FontWeight = FontWeight.SemiBold,
-            Foreground = _theme.TextPrimary,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
-        });
+        };
+        titleBrand.Children.Add(_titleText);
         titleBar.Children.Add(titleBrand);
         titleBar.PointerPressed += (_, e) =>
         {
             if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) BeginMoveDrag(e);
         };
         Grid.SetRow(titleBar, 0);
-        root.Children.Add(titleBar);
+        _windowRoot.Children.Add(titleBar);
 
         // 1. Header: App Logo + Version Diff + Mode Pill
         var header = new Grid
@@ -133,50 +144,49 @@ public sealed class UpdateWindow : Window
         }
 
         var headlineStack = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        headlineStack.Children.Add(new TextBlock
+        _headlineText = new TextBlock
         {
             Text = L.T($"Winstinct v{_manifest.Version} is available", $"发现新版本 Winstinct v{_manifest.Version}"),
             FontSize = 17,
             FontWeight = FontWeight.Bold,
-            Foreground = _theme.TextPrimary,
-        });
+        };
+        headlineStack.Children.Add(_headlineText);
 
         var metaRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        metaRow.Children.Add(new TextBlock
+        _versionDiffText = new TextBlock
         {
             Text = $"v{_currentVersion}  →  v{_manifest.Version}",
             FontSize = 12.5,
             FontWeight = FontWeight.Medium,
-            Foreground = _theme.Accent,
             VerticalAlignment = VerticalAlignment.Center,
-        });
+        };
+        metaRow.Children.Add(_versionDiffText);
         if (_manifest.InstallerAsset is { SizeBytes: > 0 } instAsset)
         {
-            metaRow.Children.Add(new TextBlock
+            _sizeText = new TextBlock
             {
                 Text = $"·  {instAsset.SizeBytes / (1024.0 * 1024.0):0.1} MB",
                 FontSize = 12,
-                Foreground = _theme.TextTertiary,
                 VerticalAlignment = VerticalAlignment.Center,
-            });
+            };
+            metaRow.Children.Add(_sizeText);
         }
         headlineStack.Children.Add(metaRow);
         Grid.SetColumn(headlineStack, 1);
         header.Children.Add(headlineStack);
 
-        var modeLabel = _installMode switch
+        _modeLabel = _installMode switch
         {
             UpdateInstallMode.PerUserInstaller => L.T("In-App Silent Update", "应用内静默更新"),
             UpdateInstallMode.PerMachineInstaller => L.T("System Install (UAC)", "系统安装（需 UAC）"),
             _ => L.T("Portable Build", "便携版"),
         };
-        var modePill = SubWindowChrome.StatusPill(modeLabel, _theme.Accent, _theme);
-        modePill.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(modePill, 2);
-        header.Children.Add(modePill);
+        _modePillHost = new ContentControl { VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(_modePillHost, 2);
+        header.Children.Add(_modePillHost);
 
         Grid.SetRow(header, 1);
-        root.Children.Add(header);
+        _windowRoot.Children.Add(header);
 
         // 2. Release Notes Card
         var notesText = string.IsNullOrWhiteSpace(_manifest.ReleaseNotes)
@@ -185,31 +195,25 @@ public sealed class UpdateWindow : Window
                 "本次更新包含问题修复、液态玻璃视觉打磨与性能优化。更新过程中您的所有设置、收藏、剪贴板历史、AI 对话与文本片段都将完整保留。")
             : _manifest.ReleaseNotes.Trim();
 
+        _notesTextBlock = new SelectableTextBlock
+        {
+            Text = notesText,
+            FontSize = 12.5,
+            LineHeight = 19,
+            TextWrapping = TextWrapping.Wrap,
+        };
+
         var notesScroller = new ScrollViewer
         {
             Padding = new Thickness(14, 12),
-            Content = new SelectableTextBlock
-            {
-                Text = notesText,
-                FontSize = 12.5,
-                LineHeight = 19,
-                Foreground = _theme.TextSecondary,
-                TextWrapping = TextWrapping.Wrap,
-            },
+            Content = _notesTextBlock,
         };
 
-        var notesCard = new Border
-        {
-            Margin = new Thickness(20, 0, 20, 12),
-            CornerRadius = new CornerRadius(12),
-            Background = _theme.CardFill,
-            BorderBrush = _theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            ClipToBounds = true,
-            Child = notesScroller,
-        };
+        var notesCard = SubWindowChrome.CreateGlassCard(notesScroller, cornerRadius: 12);
+        notesCard.Margin = new Thickness(20, 0, 20, 12);
+        notesCard.ClipToBounds = true;
         Grid.SetRow(notesCard, 2);
-        root.Children.Add(notesCard);
+        _windowRoot.Children.Add(notesCard);
 
         // 3. Progress + Security Verification Status + Error Banner
         var progressPanel = new StackPanel
@@ -220,13 +224,9 @@ public sealed class UpdateWindow : Window
 
         _progressBar = new ProgressBar
         {
-            Height = 6,
             Minimum = 0,
             Maximum = 100,
             Value = 0,
-            CornerRadius = new CornerRadius(3),
-            Foreground = _theme.Accent,
-            Background = _theme.ControlSurface,
             IsVisible = false,
         };
         progressPanel.Children.Add(_progressBar);
@@ -243,7 +243,6 @@ public sealed class UpdateWindow : Window
         {
             Text = defaultHint,
             FontSize = 11.5,
-            Foreground = _theme.TextTertiary,
             TextWrapping = TextWrapping.Wrap,
         };
         progressPanel.Children.Add(_statusText);
@@ -251,27 +250,25 @@ public sealed class UpdateWindow : Window
         _errorText = new TextBlock
         {
             FontSize = 12,
-            Foreground = _theme.Destructive,
             TextWrapping = TextWrapping.Wrap,
         };
         _errorCard = new Border
         {
             IsVisible = false,
-            CornerRadius = new CornerRadius(9),
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
             Padding = new Thickness(11, 8),
-            Background = new SolidColorBrush(_theme.IsDark ? Color.FromArgb(44, 255, 69, 58) : Color.FromArgb(26, 255, 69, 58)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(130, 255, 69, 58)),
             BorderThickness = new Thickness(1),
             Child = _errorText,
         };
         progressPanel.Children.Add(_errorCard);
 
         Grid.SetRow(progressPanel, 3);
-        root.Children.Add(progressPanel);
+        _windowRoot.Children.Add(progressPanel);
 
         // 4. Footer Bar
         var footerWrapper = new StackPanel { Spacing = 0 };
-        footerWrapper.Children.Add(new Rectangle { Height = 1, Fill = _theme.Separator });
+        _footerDivider = new Rectangle { Height = 1 };
+        footerWrapper.Children.Add(_footerDivider);
 
         var footer = new Grid
         {
@@ -281,14 +278,14 @@ public sealed class UpdateWindow : Window
         };
 
         var leftActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        _skipButton = BuildActionButton(L.T("Skip Version", "跳过此版本"), isPrimary: false, out _);
-        _browserButton = BuildActionButton(L.T("GitHub", "浏览器打开"), isPrimary: false, out _, glyph: "\uE8A7");
+        _skipButton = BuildActionButton(L.T("Skip Version", "跳过此版本"), "glass-pill", isPrimary: false, out _);
+        _browserButton = BuildActionButton(L.T("GitHub", "浏览器打开"), "glass-pill", isPrimary: false, out _, glyph: "\uE8A7");
         leftActions.Children.Add(_skipButton);
         leftActions.Children.Add(_browserButton);
         footer.Children.Add(leftActions);
 
         var rightActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        _laterButton = BuildActionButton(L.T("Later", "稍后"), isPrimary: false, out _laterLabel);
+        _laterButton = BuildActionButton(L.T("Later", "稍后"), "modal-cancel", isPrimary: false, out _laterLabel);
 
         var canSilentInstall = _manifest.InstallerAsset is not null && _manifest.ChecksumsAsset is not null;
         var primaryText = !canSilentInstall
@@ -296,7 +293,7 @@ public sealed class UpdateWindow : Window
             : _installMode == UpdateInstallMode.Portable
                 ? L.T("Install & Upgrade", "下载安装版升级")
                 : L.T("Update & Restart", "立即下载并重启更新");
-        _primaryButton = BuildActionButton(primaryText, isPrimary: true, out _primaryLabel, glyph: "\uE896");
+        _primaryButton = BuildActionButton(primaryText, "glass-accent", isPrimary: true, out _primaryLabel, glyph: "\uE896");
 
         rightActions.Children.Add(_laterButton);
         rightActions.Children.Add(_primaryButton);
@@ -305,9 +302,13 @@ public sealed class UpdateWindow : Window
 
         footerWrapper.Children.Add(footer);
         Grid.SetRow(footerWrapper, 4);
-        root.Children.Add(footerWrapper);
+        _windowRoot.Children.Add(footerWrapper);
 
-        Content = root;
+        Grid.SetRow(_glassOverlay, 0);
+        Grid.SetRowSpan(_glassOverlay, 5);
+        _windowRoot.Children.Add(_glassOverlay);
+
+        Content = _windowRoot;
 
         _skipButton.Click += (_, _) =>
         {
@@ -327,6 +328,15 @@ public sealed class UpdateWindow : Window
             _ = StartDownloadAndInstallAsync();
         };
 
+        ActualThemeVariantChanged += (_, _) =>
+        {
+            if (_syncingTheme || _forcedTheme is not null) return;
+            _theme = SubWindowChrome.ResolveWindowTheme(this);
+            ApplyTheme();
+        };
+
+        _core.SettingsChanged += OnCoreSettingsChanged;
+
         KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape)
@@ -338,9 +348,15 @@ public sealed class UpdateWindow : Window
 
         Closed += (_, _) =>
         {
+            _isOpen = false;
+            _core.SettingsChanged -= OnCoreSettingsChanged;
             CancelDownload();
             if (ReferenceEquals(_active, this)) _active = null;
         };
+
+        SyncRequestedTheme();
+        _theme = _forcedTheme ?? SubWindowChrome.ResolveWindowTheme(this);
+        ApplyTheme();
     }
 
     public static void ShowOrFocus(AppCore core, UpdateReleaseManifest manifest, AppVersion currentVersion)
@@ -377,7 +393,6 @@ public sealed class UpdateWindow : Window
         _progressBar.IsVisible = true;
         _progressBar.IsIndeterminate = true;
         _primaryButton.IsEnabled = false;
-        _primaryButton.Opacity = 0.65;
         _skipButton.IsEnabled = false;
         _laterLabel.Text = L.T("Cancel", "取消");
 
@@ -435,7 +450,6 @@ public sealed class UpdateWindow : Window
             _downloadCts = null;
             cts.Dispose();
             _primaryButton.IsEnabled = true;
-            _primaryButton.Opacity = 1.0;
             _skipButton.IsEnabled = true;
             _laterLabel.Text = L.T("Later", "稍后");
         }
@@ -475,15 +489,66 @@ public sealed class UpdateWindow : Window
         catch { /* ignored */ }
     }
 
-    private Button BuildActionButton(string label, bool isPrimary, out TextBlock textBlock, string? glyph = null)
+    private void OnCoreSettingsChanged(SettingsDiff diff)
     {
-        var accent = _theme.Accent;
+        if (!diff.Affects(SettingsSection.Appearance)) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!_isOpen) return;
+            if (_forcedTheme is null)
+            {
+                SyncRequestedTheme();
+                _theme = SubWindowChrome.ResolveWindowTheme(this);
+            }
+            ApplyTheme();
+        });
+    }
+
+    private void SyncRequestedTheme()
+    {
+        _syncingTheme = true;
+        try
+        {
+            RequestedThemeVariant = _forcedTheme is not null
+                ? (_forcedTheme.IsDark ? ThemeVariant.Dark : ThemeVariant.Light)
+                : SubWindowChrome.ToThemeVariant(_core.Settings.ThemeMode);
+        }
+        finally
+        {
+            _syncingTheme = false;
+        }
+    }
+
+    private void ApplyTheme()
+    {
+        var theme = _theme;
+        _windowRoot.Background = SubWindowChrome.WindowCanvas(theme, _core.Settings.LiquidGlassIntensity);
+        _glassOverlay.IsDark = theme.IsDark;
+
+        _titleText.Foreground = theme.TextPrimary;
+        _headlineText.Foreground = theme.TextPrimary;
+        _versionDiffText.Foreground = theme.Accent;
+        if (_sizeText is not null) _sizeText.Foreground = theme.TextTertiary;
+
+        var modePill = SubWindowChrome.StatusPill(_modeLabel, theme.Accent, theme);
+        modePill.VerticalAlignment = VerticalAlignment.Center;
+        _modePillHost.Content = modePill;
+
+        _notesTextBlock.Foreground = theme.TextSecondary;
+        _statusText.Foreground = theme.TextTertiary;
+        _errorText.Foreground = theme.Destructive;
+        _errorCard.Background = theme.DangerSurface;
+        _errorCard.BorderBrush = theme.DangerBorder;
+        _footerDivider.Fill = theme.Separator;
+    }
+
+    private static Button BuildActionButton(string label, string styleClass, bool isPrimary, out TextBlock textBlock, string? glyph = null)
+    {
         textBlock = new TextBlock
         {
             Text = label,
             FontSize = 12.5,
             FontWeight = isPrimary ? FontWeight.SemiBold : FontWeight.Medium,
-            Foreground = isPrimary ? Brushes.White : _theme.TextPrimary,
             VerticalAlignment = VerticalAlignment.Center,
         };
 
@@ -496,7 +561,6 @@ public sealed class UpdateWindow : Window
                 Text = glyph,
                 FontFamily = PaletteTheme.GlyphFont,
                 FontSize = 13,
-                Foreground = isPrimary ? Brushes.White : _theme.TextPrimary,
                 VerticalAlignment = VerticalAlignment.Center,
             });
             stack.Children.Add(textBlock);
@@ -507,27 +571,17 @@ public sealed class UpdateWindow : Window
             content = textBlock;
         }
 
-        return new Button
+        var button = new Button
         {
             Content = content,
-            Padding = new Thickness(isPrimary ? 14 : 11, 6),
-            MinHeight = 31,
-            CornerRadius = new CornerRadius(9),
-            Background = isPrimary ? accent : _theme.ControlSurface,
-            BorderBrush = isPrimary ? accent : _theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            VerticalContentAlignment = VerticalAlignment.Center,
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            Cursor = new Cursor(StandardCursorType.Hand),
+            Height = 32,
+            MinHeight = 32,
+            Padding = new Thickness(isPrimary ? 14 : 12, 0),
+            CornerRadius = new CornerRadius(16),
         };
+        button.Classes.Add(styleClass);
+        return button;
     }
-
-    private static PaletteTheme ResolveTheme(AppCore core) => core.Settings.ThemeMode switch
-    {
-        ThemeMode.Dark => PaletteTheme.Dark,
-        ThemeMode.Light => PaletteTheme.Light,
-        _ => PaletteTheme.For(Application.Current?.ActualThemeVariant),
-    };
 
 #if DEBUG
     /// <summary>Renders an offscreen visual verification snapshot of the UpdateWindow with sample download progress.</summary>
@@ -567,7 +621,7 @@ public sealed class UpdateWindow : Window
         win._progressBar.Value = 64;
         win._statusText.Text = L.T("Downloading installer… 30.8 / 48.2 MB (64%) · SHA-256 & SignPath verified before install", "正在下载安装包… 30.8 / 48.2 MB（64%）· 安装前自动校验 SHA-256 与 SignPath 签名");
 
-        await SubWindowChrome.CapturePreviewPngAsync(win, win, outputPath, settleDelayMs: 220);
+        await SubWindowChrome.CapturePreviewPngAsync(win, win._windowRoot, outputPath, settleDelayMs: 220);
     }
 #endif
 }

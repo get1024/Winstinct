@@ -168,16 +168,34 @@ public sealed class NotesSearchScreen : IPaletteScreen
         });
 
         var pills = new WrapPanel { Orientation = Orientation.Horizontal };
-        pills.Children.Add(CreatePill(
+        var wordPill = PreviewUi.MakePill(
             L.T($"{note.WordCount} {(note.WordCount == 1 ? "word" : "words")}", $"{note.WordCount} 词"),
             theme,
-            accentTint: IconTint.Yellow));
-        pills.Children.Add(CreatePill(
+            fontSize: 11.5,
+            cornerRadius: PaletteTheme.Radius.KeyCap,
+            foreground: theme.TextPrimary,
+            background: theme.TintedSurface(IconTint.Yellow),
+            borderBrush: theme.TintedBorder(IconTint.Yellow));
+        wordPill.Margin = new Thickness(0, 0, 6, 4);
+        pills.Children.Add(wordPill);
+
+        var charPill = PreviewUi.MakePill(
             L.T($"{note.CharacterCount} chars", $"{note.CharacterCount} 字符"),
-            theme));
+            theme,
+            fontSize: 11.5,
+            cornerRadius: PaletteTheme.Radius.KeyCap);
+        charPill.Margin = new Thickness(0, 0, 6, 4);
+        pills.Children.Add(charPill);
+
         if (note.UpdatedAt != default)
         {
-            pills.Children.Add(CreatePill(PreviewUi.FormatRelativeTime(note.UpdatedAt), theme));
+            var timePill = PreviewUi.MakePill(
+                PreviewUi.FormatRelativeTime(note.UpdatedAt),
+                theme,
+                fontSize: 11.5,
+                cornerRadius: PaletteTheme.Radius.KeyCap);
+            timePill.Margin = new Thickness(0, 0, 6, 4);
+            pills.Children.Add(timePill);
         }
         header.Children.Add(pills);
         stack.Children.Add(header);
@@ -189,15 +207,7 @@ public sealed class NotesSearchScreen : IPaletteScreen
             onToggleCheckbox: lineIndex => ToggleCheckboxInPreview(note, lineIndex),
             compact: true);
 
-        stack.Children.Add(new Border
-        {
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 10),
-            Child = rendered,
-        });
+        stack.Children.Add(PreviewUi.CreateGlassCard(rendered, padding: new Thickness(12, 10)));
 
         // Metadata Information Table
         var info = new StackPanel { Spacing = 0 };
@@ -205,7 +215,7 @@ public sealed class NotesSearchScreen : IPaletteScreen
         {
             Text = L.Information,
             FontSize = PaletteTheme.Typography.SectionHeader,
-            FontWeight = FontWeight.SemiBold,
+            FontWeight = FontWeight.Medium,
             Foreground = theme.TextSecondary,
             Margin = new Thickness(0, 2, 0, 4),
         });
@@ -220,19 +230,21 @@ public sealed class NotesSearchScreen : IPaletteScreen
             info.Children.Add(PreviewUi.MakeInfoRow(L.T("Created", "创建时间"), note.CreatedAt.LocalDateTime.ToString("g", CultureInfo.CurrentCulture), theme));
         }
         var filePath = note.FilePath ?? _core.NotesDirectory;
-        var fileRow = PreviewUi.MakeInfoRow(L.File, filePath, theme);
+        var fileRow = PreviewUi.MakeInfoRow(L.File, filePath, theme, showBottomBorder: false);
         ToolTip.SetTip(fileRow, filePath);
         info.Children.Add(fileRow);
         stack.Children.Add(info);
 
-        return new ScrollViewer
+        var scroller = new ScrollViewer
         {
             Focusable = false,
-            Padding = new Thickness(16, 10, 16, 14),
+            Padding = new Thickness(PaletteTheme.Spacing.Xl, PaletteTheme.Spacing.Lg, PaletteTheme.Spacing.Xl, 14),
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             Content = stack,
         };
+        EdgeDissolve.AttachToScrollViewer(scroller, topBand: 28, bottomBand: 28);
+        return scroller;
     }
 
     public void Deactivate()
@@ -432,36 +444,5 @@ public sealed class NotesSearchScreen : IPaletteScreen
 
         var result = sb.ToString().Trim();
         return truncated ? result + "…" : result;
-    }
-
-    private static Border CreatePill(string text, PaletteTheme theme, IconTint? accentTint = null)
-    {
-        IBrush bg = theme.ControlSurface;
-        IBrush border = theme.CardStroke;
-        IBrush fg = theme.TextSecondary;
-
-        if (accentTint is { } tint)
-        {
-            var (top, _) = PaletteTheme.TileFill(tint);
-            bg = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)46 : (byte)36, top.R, top.G, top.B));
-            border = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)104 : (byte)84, top.R, top.G, top.B));
-            fg = theme.TextPrimary;
-        }
-
-        return new Border
-        {
-            CornerRadius = new CornerRadius(7),
-            Background = bg,
-            BorderBrush = border,
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(8, 3),
-            Margin = new Thickness(0, 0, 6, 4),
-            Child = new TextBlock
-            {
-                Text = text,
-                FontSize = 11.5,
-                Foreground = fg,
-            },
-        };
     }
 }

@@ -161,8 +161,7 @@ internal static partial class AIMarkdownView
         Action<bool>? onToggled = null)
     {
         var expanded = initiallyExpanded;
-        var (purpleTop, purpleBottom) = PaletteTheme.TileFill(IconTint.Purple);
-        var accentBrush = new SolidColorBrush(theme.IsDark ? purpleTop : purpleBottom);
+        var accentBrush = theme.Syntax.Constant;
 
         var chevron = new TextBlock
         {
@@ -243,9 +242,9 @@ internal static partial class AIMarkdownView
 
         return new Border
         {
-            CornerRadius = new CornerRadius(10),
-            Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)32 : (byte)22, purpleTop.R, purpleTop.G, purpleTop.B)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)85 : (byte)64, purpleTop.R, purpleTop.G, purpleTop.B)),
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
+            Background = theme.TintedSurface(IconTint.Purple),
+            BorderBrush = theme.TintedBorder(IconTint.Purple),
             BorderThickness = new Thickness(1),
             Child = new StackPanel
             {
@@ -268,16 +267,13 @@ internal static partial class AIMarkdownView
             Content = L.T("Open Settings -> AI & MCP", "打开设置 -> AI 与 MCP"),
             FontSize = 11.5,
             FontWeight = FontWeight.SemiBold,
-            Foreground = theme.TextPrimary,
-            Background = theme.ControlSurface,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(7),
-            Padding = new Thickness(10, 4),
+            MinHeight = 26,
+            CornerRadius = new CornerRadius(13),
+            Padding = new Thickness(11, 3),
             HorizontalAlignment = HorizontalAlignment.Left,
             Focusable = buttonFocusable,
-            Cursor = new Cursor(StandardCursorType.Hand),
         };
+        openSettingsBtn.Classes.Add("glass-pill");
         openSettingsBtn.Click += (_, _) => onOpenSettings();
 
         var messageBlock = new SelectableTextBlock
@@ -294,9 +290,9 @@ internal static partial class AIMarkdownView
 
         return new Border
         {
-            CornerRadius = new CornerRadius(10),
-            Background = new SolidColorBrush(theme.IsDark ? Color.FromArgb(44, 255, 69, 58) : Color.FromArgb(26, 255, 69, 58)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(135, 255, 69, 58)),
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
+            Background = theme.DangerSurface,
+            BorderBrush = theme.DangerBorder,
             BorderThickness = new Thickness(1),
             Padding = new Thickness(12, verticalPadding),
             Child = new StackPanel
@@ -312,11 +308,9 @@ internal static partial class AIMarkdownView
         PaletteTheme theme,
         Action<string>? onNotice)
     {
-        var (blueTop, blueBottom) = PaletteTheme.TileFill(IconTint.Blue);
-        var pillBg = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)38 : (byte)24, blueTop.R, blueTop.G, blueTop.B));
-        var pillHover = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)70 : (byte)46, blueTop.R, blueTop.G, blueTop.B));
-        var pillStroke = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)102 : (byte)80, blueTop.R, blueTop.G, blueTop.B));
-        var pillFg = new SolidColorBrush(theme.IsDark ? blueTop : blueBottom);
+        var pillBg = theme.TintedSurface(IconTint.Blue);
+        var pillStroke = theme.TintedBorder(IconTint.Blue);
+        var pillFg = theme.Accent;
 
         var wrap = new WrapPanel { Orientation = Orientation.Horizontal };
         foreach (var cit in citations)
@@ -324,16 +318,16 @@ internal static partial class AIMarkdownView
             var captured = cit;
             var labelText = captured.Title.Length > 34 ? captured.Title[..33].TrimEnd() + "…" : captured.Title;
 
-            var chip = new Border
+            var chip = new Button
             {
-                CornerRadius = new CornerRadius(8),
+                MinHeight = 24,
+                CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
                 Background = pillBg,
                 BorderBrush = pillStroke,
-                BorderThickness = new Thickness(1),
                 Padding = new Thickness(7, 3),
                 Margin = new Thickness(0, 0, 6, 4),
-                Cursor = new Cursor(StandardCursorType.Hand),
-                Child = new StackPanel
+                Focusable = false,
+                Content = new StackPanel
                 {
                     Orientation = Orientation.Horizontal,
                     Spacing = 5,
@@ -358,19 +352,13 @@ internal static partial class AIMarkdownView
                     },
                 },
             };
+            chip.Classes.Add("glass-pill");
 
             ToolTip.SetTip(chip, string.IsNullOrWhiteSpace(captured.Snippet)
                 ? captured.Url
                 : $"{captured.Title}\n{captured.Url}\n{captured.Snippet}");
 
-            chip.PointerEntered += (_, _) => chip.Background = pillHover;
-            chip.PointerExited += (_, _) => chip.Background = pillBg;
-            chip.PointerPressed += (_, e) =>
-            {
-                if (!e.GetCurrentPoint(chip).Properties.IsLeftButtonPressed) return;
-                e.Handled = true;
-                OpenCitationUrl(captured.Url, onNotice);
-            };
+            chip.Click += (_, _) => OpenCitationUrl(captured.Url, onNotice);
 
             wrap.Children.Add(chip);
         }
@@ -445,12 +433,11 @@ internal static partial class AIMarkdownView
         HashSet<int> citationIndices,
         bool compact)
     {
-        var (accentTop, _) = PaletteTheme.TileFill(IconTint.Purple);
         var bullet = new Ellipse
         {
             Width = 5,
             Height = 5,
-            Fill = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)200 : (byte)180, accentTop.R, accentTop.G, accentTop.B)),
+            Fill = theme.Syntax.Constant,
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(2, compact ? 7 : 8, 0, 0),
         };
@@ -518,7 +505,6 @@ internal static partial class AIMarkdownView
         HashSet<int> citationIndices,
         bool compact)
     {
-        var (accentTop, _) = PaletteTheme.TileFill(IconTint.Purple);
         var grid = new Grid { ColumnSpacing = 10 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -527,7 +513,7 @@ internal static partial class AIMarkdownView
         {
             Width = 3,
             CornerRadius = new CornerRadius(1.5),
-            Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)205 : (byte)185, accentTop.R, accentTop.G, accentTop.B)),
+            Background = theme.Syntax.Constant,
         });
 
         var text = CreateInlineSelectableText(
@@ -544,8 +530,8 @@ internal static partial class AIMarkdownView
 
         return new Border
         {
-            CornerRadius = new CornerRadius(8),
-            Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)22 : (byte)16, accentTop.R, accentTop.G, accentTop.B)),
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
+            Background = theme.CardFill,
             BorderBrush = theme.CardStroke,
             BorderThickness = new Thickness(1),
             Padding = new Thickness(10, 7),
@@ -583,13 +569,10 @@ internal static partial class AIMarkdownView
         };
         var copyBtn = new Button
         {
-            Padding = new Thickness(7, 2),
+            Height = 22,
+            MinHeight = 22,
+            Padding = new Thickness(7, 0),
             CornerRadius = new CornerRadius(6),
-            Background = theme.ControlSurface,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Focusable = false,
-            Cursor = new Cursor(StandardCursorType.Hand),
             Content = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -608,6 +591,8 @@ internal static partial class AIMarkdownView
                 },
             },
         };
+        copyBtn.Classes.Add("bar-button");
+        copyBtn.Classes.Add("rounded");
         AttachCopyFeedback(copyBtn, copyLabel, () =>
         {
             try
@@ -636,20 +621,18 @@ internal static partial class AIMarkdownView
                 FontFamily = PaletteTheme.MonoFont,
                 FontSize = compact ? 11.5 : 12.0,
                 LineHeight = compact ? 16.5 : 17.8,
-                Foreground = theme.TextPrimary,
+                Foreground = theme.InlineCodeInk,
                 TextWrapping = TextWrapping.NoWrap,
             },
         };
 
         return new Border
         {
-            CornerRadius = new CornerRadius(9),
-            Background = theme.IsDark
-                ? new SolidColorBrush(Color.FromArgb(148, 10, 14, 22))
-                : new SolidColorBrush(Color.FromArgb(185, 240, 245, 253)),
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.CodeBlock),
+            Background = theme.CodeBlockFill,
             BorderBrush = theme.CardStroke,
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(11, 8),
+            Padding = new Thickness(12, 9),
             Child = new StackPanel
             {
                 Children = { header, codeScroller },
@@ -684,12 +667,10 @@ internal static partial class AIMarkdownView
             return tb;
         }
 
-        var (accentTop, accentBottom) = PaletteTheme.TileFill(IconTint.Blue);
-        var linkBrush = new SolidColorBrush(theme.IsDark ? accentTop : accentBottom);
-        var codeBrush = new SolidColorBrush(theme.IsDark
-            ? Color.FromArgb(255, 165, 214, 255)
-            : Color.FromArgb(255, 18, 92, 206));
-        var citBg = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)55 : (byte)36, accentTop.R, accentTop.G, accentTop.B));
+        var linkBrush = theme.Accent;
+        var codeBrush = theme.InlineCodeInk;
+        var codeBg = theme.ControlSurface;
+        var citBg = theme.TintedSurface(IconTint.Blue);
 
         var pos = 0;
         foreach (Match m in InlineTokenRegex().Matches(text))
@@ -706,6 +687,7 @@ internal static partial class AIMarkdownView
                     FontFamily = PaletteTheme.MonoFont,
                     FontSize = Math.Max(11, fontSize - 1),
                     Foreground = codeBrush,
+                    Background = codeBg,
                 });
             }
             else if (m.Groups["bold"].Success)

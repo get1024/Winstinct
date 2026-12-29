@@ -36,12 +36,10 @@ public sealed class UninstallPlanScreen : IPaletteScreen
     private readonly TextBlock _metaText;
     private readonly Border _summaryPill;
     private readonly TextBlock _summaryText;
+    private readonly ContentControl _safetyBannerHost;
     private readonly StackPanel _listHost;
-    private readonly TextBlock _statusMessage;
     private readonly Button _officialButton;
-    private readonly TextBlock _officialLabel;
     private readonly Button _recycleButton;
-    private readonly TextBlock _recycleLabel;
 
     private CancellationTokenSource? _scanCts;
     private bool _scanning;
@@ -64,8 +62,9 @@ public sealed class UninstallPlanScreen : IPaletteScreen
         _root = new Grid
         {
             Margin = new Thickness(20, 8, 20, 14),
-            RowSpacing = 12,
+            RowSpacing = 10,
         };
+        _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -103,18 +102,18 @@ public sealed class UninstallPlanScreen : IPaletteScreen
         Grid.SetColumn(titleStack, 1);
         header.Children.Add(titleStack);
 
-        _summaryText = new TextBlock { FontSize = 11.5, FontWeight = FontWeight.SemiBold };
-        _summaryPill = new Border
-        {
-            CornerRadius = new CornerRadius(10),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(10, 4),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = _summaryText,
-        };
+        _summaryPill = PreviewUi.MakePill(string.Empty, _host.CurrentTheme, fontSize: 11.5);
+        _summaryPill.Padding = new Thickness(10, 4);
+        _summaryText = (TextBlock)_summaryPill.Child!;
+        _summaryText.FontWeight = FontWeight.SemiBold;
         Grid.SetColumn(_summaryPill, 2);
         header.Children.Add(_summaryPill);
         _root.Children.Add(header);
+
+        // Safe-cleanup notice banner
+        _safetyBannerHost = new ContentControl();
+        Grid.SetRow(_safetyBannerHost, 1);
+        _root.Children.Add(_safetyBannerHost);
 
         // Scrollable leftovers list
         _listHost = new StackPanel { Spacing = 6 };
@@ -125,70 +124,34 @@ public sealed class UninstallPlanScreen : IPaletteScreen
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             Content = _listHost,
         };
-        Grid.SetRow(scroller, 1);
+        EdgeDissolve.AttachToScrollViewer(scroller, topBand: 32, bottomBand: 28);
+        Grid.SetRow(scroller, 2);
         _root.Children.Add(scroller);
 
         // Footer bar
-        var footer = new Grid { ColumnSpacing = 10 };
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        _statusMessage = new TextBlock
+        var buttons = new StackPanel
         {
-            FontSize = 11.5,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextWrapping = TextWrapping.Wrap,
-            Text = L.T("Safe cleanup: files are always moved to Recycle Bin (undoable).",
-                "安全清理：所有选定项仅移至回收站（可随时还原）。"),
-        };
-        footer.Children.Add(_statusMessage);
-
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-
-        _officialLabel = new TextBlock
-        {
-            Text = L.T("Run Official Uninstaller", "运行官方卸载程序"),
-            FontSize = 12.5,
-            FontWeight = FontWeight.Medium,
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        _officialButton = new Button
-        {
-            Height = 32,
-            Padding = new Thickness(12, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            IsVisible = !string.IsNullOrWhiteSpace(app.UninstallString),
-            Content = _officialLabel,
-        };
-        _officialButton.Click += (_, _) => RunOfficialUninstaller();
 
-        _recycleLabel = new TextBlock
-        {
-            Text = L.T("Move Selected to Recycle Bin", "将选中项移到回收站"),
-            FontSize = 12.5,
-            FontWeight = FontWeight.SemiBold,
-            Foreground = Brushes.White,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        _recycleButton = new Button
-        {
-            Height = 32,
-            Padding = new Thickness(14, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = _recycleLabel,
-        };
-        _recycleButton.Click += (_, _) => RecycleSelected();
+        _officialButton = PreviewUi.CreateModalButton(
+            L.T("Run Official Uninstaller", "运行官方卸载程序"),
+            ModalButtonRole.Secondary,
+            RunOfficialUninstaller);
+        _officialButton.IsVisible = !string.IsNullOrWhiteSpace(app.UninstallString);
+
+        _recycleButton = PreviewUi.CreateModalButton(
+            L.T("Move Selected to Recycle Bin", "将选中项移到回收站"),
+            ModalButtonRole.Destructive,
+            RecycleSelected);
 
         buttons.Children.Add(_officialButton);
         buttons.Children.Add(_recycleButton);
-        Grid.SetColumn(buttons, 1);
-        footer.Children.Add(buttons);
-        Grid.SetRow(footer, 2);
-        _root.Children.Add(footer);
+        Grid.SetRow(buttons, 3);
+        _root.Children.Add(buttons);
 
         ApplyTheme(_host.CurrentTheme);
     }
@@ -383,14 +346,8 @@ public sealed class UninstallPlanScreen : IPaletteScreen
     {
         _listHost.Children.Clear();
         var theme = _host.CurrentTheme;
-        _listHost.Children.Add(new Border
-        {
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(16, 22),
-            Child = new TextBlock
+        _listHost.Children.Add(PreviewUi.CreateGlassCard(
+            new TextBlock
             {
                 Text = message,
                 FontSize = 13,
@@ -398,7 +355,7 @@ public sealed class UninstallPlanScreen : IPaletteScreen
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
             },
-        });
+            padding: new Thickness(16, 22)));
     }
 
     private void RenderLeftovers()
@@ -422,9 +379,8 @@ public sealed class UninstallPlanScreen : IPaletteScreen
     private Border BuildLeftoverRow(LeftoverSelection item, PaletteTheme theme)
     {
         var leftover = item.Leftover;
-        var amberColor = theme.WarningAmber is ISolidColorBrush sb ? sb.Color : Color.FromRgb(245, 158, 11);
-        var row = new Grid { ColumnSpacing = 10 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+        var row = new Grid { ColumnSpacing = PaletteTheme.Spacing.Lg };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(PaletteTheme.Size.ResultRowIcon) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -435,9 +391,9 @@ public sealed class UninstallPlanScreen : IPaletteScreen
             {
                 Width = 22,
                 Height = 22,
-                CornerRadius = new CornerRadius(6),
-                Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)45 : (byte)32, amberColor.R, amberColor.G, amberColor.B)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(130, amberColor.R, amberColor.G, amberColor.B)),
+                CornerRadius = new CornerRadius(PaletteTheme.Radius.KeyCap),
+                Background = theme.WarningSurface,
+                BorderBrush = theme.WarningBorder,
                 BorderThickness = new Thickness(1),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -446,7 +402,7 @@ public sealed class UninstallPlanScreen : IPaletteScreen
                     Text = "\uE72E",
                     FontFamily = PaletteTheme.GlyphFont,
                     FontSize = 11.5,
-                    Foreground = theme.WarningAmber,
+                    Foreground = theme.Warning,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
                 },
@@ -474,38 +430,20 @@ public sealed class UninstallPlanScreen : IPaletteScreen
 
         var pathStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         var topLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        topLine.Children.Add(new Border
-        {
-            CornerRadius = new CornerRadius(5),
-            Padding = new Thickness(6, 1),
-            Background = theme.ControlSurface,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Child = new TextBlock
-            {
-                Text = DescribeKind(leftover.Kind),
-                FontSize = 10,
-                FontWeight = FontWeight.SemiBold,
-                Foreground = theme.TextSecondary,
-            },
-        });
+        var kindPill = PreviewUi.MakePill(DescribeKind(leftover.Kind), theme, fontSize: 10);
+        kindPill.Padding = new Thickness(6, 1.5);
+        topLine.Children.Add(kindPill);
         if (leftover.IsProtected)
         {
-            topLine.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(5),
-                Padding = new Thickness(6, 1),
-                Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)40 : (byte)28, amberColor.R, amberColor.G, amberColor.B)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(120, amberColor.R, amberColor.G, amberColor.B)),
-                BorderThickness = new Thickness(1),
-                Child = new TextBlock
-                {
-                    Text = L.T("Protected", "受保护"),
-                    FontSize = 10,
-                    FontWeight = FontWeight.SemiBold,
-                    Foreground = theme.WarningAmber,
-                },
-            });
+            var protPill = PreviewUi.MakePill(
+                L.T("Protected", "受保护"),
+                theme,
+                fontSize: 10,
+                foreground: theme.Warning,
+                background: theme.WarningSurface,
+                borderBrush: theme.WarningBorder);
+            protPill.Padding = new Thickness(6, 1.5);
+            topLine.Children.Add(protPill);
         }
         pathStack.Children.Add(topLine);
 
@@ -545,18 +483,8 @@ public sealed class UninstallPlanScreen : IPaletteScreen
         Grid.SetColumn(sizeBlock, 2);
         row.Children.Add(sizeBlock);
 
-        var revealBtn = new Button
-        {
-            Width = 26,
-            Height = 26,
-            Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(7),
-            Background = theme.ControlSurface,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            VerticalAlignment = VerticalAlignment.Center,
-            Content = new TextBlock
+        var revealBtn = PreviewUi.CreateBarButton(
+            new TextBlock
             {
                 Text = "\uED43",
                 FontFamily = PaletteTheme.GlyphFont,
@@ -565,22 +493,17 @@ public sealed class UninstallPlanScreen : IPaletteScreen
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             },
-        };
-        ToolTip.SetTip(revealBtn, L.ShowInExplorer);
-        revealBtn.Click += (_, _) => _host.Guard(() => AppLauncher.Reveal(leftover.Path));
+            onClick: () => _host.Guard(() => AppLauncher.Reveal(leftover.Path)),
+            rounded: true,
+            compact: true,
+            tooltip: L.ShowInExplorer);
+        revealBtn.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(revealBtn, 3);
         row.Children.Add(revealBtn);
 
-        return new Border
-        {
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(11, 8),
-            Opacity = leftover.IsProtected ? 0.78 : 1.0,
-            Child = row,
-        };
+        var card = PreviewUi.CreateGlassCard(row, padding: new Thickness(11, 8), cornerRadius: PaletteTheme.Radius.Row);
+        card.Opacity = leftover.IsProtected ? 0.65 : 1.0;
+        return card;
     }
 
     private void UpdateSummary()
@@ -603,27 +526,23 @@ public sealed class UninstallPlanScreen : IPaletteScreen
                 $"已选 {selected.Count} 项 · {WindowsAppScanner.FormatBytes(totalBytes)}");
         }
 
-        var canRecycle = !_scanning && !_recycling && selected.Count > 0;
-        _recycleButton.IsEnabled = canRecycle;
-        _recycleButton.Opacity = canRecycle ? 1.0 : 0.45;
+        _recycleButton.IsEnabled = !_scanning && !_recycling && selected.Count > 0;
     }
 
     private void ApplyTheme(PaletteTheme theme)
     {
         _titleText.Foreground = theme.TextPrimary;
         _metaText.Foreground = theme.TextSecondary;
-        _statusMessage.Foreground = theme.TextTertiary;
 
         _summaryPill.Background = theme.ControlSurface;
-        _summaryPill.BorderBrush = theme.CardStroke;
         _summaryText.Foreground = theme.TextPrimary;
 
-        _officialLabel.Foreground = theme.TextPrimary;
-        _officialButton.Background = theme.ControlSurface;
-        _officialButton.BorderBrush = theme.CardStroke;
-
-        _recycleButton.Background = PaletteTheme.TileBrush(IconTint.Red);
-        _recycleButton.BorderBrush = theme.SelectionStroke;
+        _safetyBannerHost.Content = PreviewUi.CreateNoticeBanner(
+            "\uE946",
+            L.T("Safe cleanup: files are always moved to Recycle Bin (undoable).",
+                "安全清理：所有选定项仅移至回收站（可随时还原）。"),
+            NoticeBannerTone.Info,
+            theme);
     }
 
     private static string DescribeKind(LeftoverKind kind) => kind switch

@@ -1,7 +1,7 @@
 using System.Text;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Input;
+using Avalonia.Controls.Shapes;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -59,6 +59,8 @@ public sealed class DictionaryScreen : IPaletteScreen
     public bool UsesSplitPane => true;
     public string? EmptyMessage => L.T("No matching words found", "未找到匹配的词条");
     public string? FilterButtonTitle => ScopeTitle(_scope);
+    public string? FilterButtonGlyph => ScopeGlyph(_scope);
+    public double? FilterMenuWidth => PaletteTheme.Size.ClipboardFilterMenuWidth;
     public int ActiveFilterIndex => (int)_scope;
     public IReadOnlyList<Row> Rows { get; private set; } = [];
 
@@ -76,12 +78,15 @@ public sealed class DictionaryScreen : IPaletteScreen
 
     public IReadOnlyList<PaletteMenuItem> FilterMenuItems() =>
         Enum.GetValues<DictionaryScope>()
-            .Select(scope => new PaletteMenuItem(ScopeTitle(scope), ScopeGlyph(scope), () =>
+            .Select((scope, idx) => new PaletteMenuItem(ScopeTitle(scope), ScopeGlyph(scope), () =>
             {
                 _scope = scope;
                 Update(_query);
                 _host.Rerender();
-            }))
+            })
+            {
+                StartsSection = idx == 1,
+            })
             .ToList();
 
     public void Update(string query)
@@ -179,307 +184,225 @@ public sealed class DictionaryScreen : IPaletteScreen
         }
 
         var entry = data.Entry;
-        var stack = new StackPanel { Spacing = 12 };
+        var stack = new StackPanel { Spacing = PaletteTheme.Spacing.Xl };
 
-        // 1. Word Header: Large bold word + IPA phonetic pill + source/stem badges
-        var headerStack = new StackPanel { Spacing = 7 };
+        // 1. Monochrome Tinycast headword header: bold headword + secondary IPA + optional source pill
+        var headerStack = new StackPanel { Spacing = PaletteTheme.Spacing.Sm };
 
-        var titleRow = new WrapPanel
-        {
-            Orientation = Orientation.Horizontal,
-        };
+        var titleRow = new WrapPanel { Orientation = Orientation.Horizontal };
         titleRow.Children.Add(new SelectableTextBlock
         {
             Text = entry.Word,
-            FontSize = 24,
+            FontSize = 26,
             FontWeight = FontWeight.Bold,
             Foreground = theme.TextPrimary,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 10, 2),
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, PaletteTheme.Spacing.Lg, 0),
         });
 
         if (!string.IsNullOrWhiteSpace(entry.Phonetic))
         {
-            titleRow.Children.Add(new Border
+            titleRow.Children.Add(new SelectableTextBlock
             {
-                CornerRadius = new CornerRadius(9),
-                Background = theme.ControlSurface,
-                BorderBrush = theme.CardStroke,
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(9, 3),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 2, 6, 2),
-                Child = new SelectableTextBlock
-                {
-                    Text = entry.Phonetic,
-                    FontSize = 12.5,
-                    Foreground = theme.TextSecondary,
-                    VerticalAlignment = VerticalAlignment.Center,
-                },
+                Text = $"| {entry.Phonetic} |",
+                FontSize = PaletteTheme.Typography.RowTitle,
+                Foreground = theme.TextSecondary,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, PaletteTheme.Spacing.Md, 3),
             });
         }
 
         if (!string.IsNullOrWhiteSpace(data.Source)
             && !string.Equals(data.Source, "built-in", StringComparison.OrdinalIgnoreCase))
         {
-            titleRow.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(7),
-                Background = theme.ControlSurface,
-                BorderBrush = theme.CardStroke,
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(7, 2),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 2, 0, 2),
-                Child = new TextBlock
-                {
-                    Text = data.Source,
-                    FontSize = 10.5,
-                    FontWeight = FontWeight.SemiBold,
-                    Foreground = theme.TextTertiary,
-                },
-            });
+            var sourcePill = PreviewUi.MakePill(
+                data.Source,
+                theme,
+                fontSize: 10.5,
+                cornerRadius: PaletteTheme.Radius.KeyCap);
+            sourcePill.Margin = new Thickness(0, 0, 0, 2);
+            titleRow.Children.Add(sourcePill);
         }
 
         headerStack.Children.Add(titleRow);
 
-        // Stemmed match notice pill
+        // Stemmed match notice (monochrome neutral banner)
         if (!string.IsNullOrWhiteSpace(data.StemmedFrom))
         {
-            var (indigoTop, indigoBottom) = PaletteTheme.TileFill(IconTint.Indigo);
-            var stemContent = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 6,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            stemContent.Children.Add(new TextBlock
-            {
-                Text = "\uE8AB",
-                FontFamily = PaletteTheme.GlyphFont,
-                FontSize = 11,
-                Foreground = new SolidColorBrush(theme.IsDark ? indigoTop : indigoBottom),
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-            stemContent.Children.Add(new TextBlock
-            {
-                Text = L.T(
+            headerStack.Children.Add(PreviewUi.CreateNoticeBanner(
+                "\uE8AB",
+                L.T(
                     $"Matched from stem “{data.StemmedFrom}”",
                     $"由词形「{data.StemmedFrom}」词干匹配"),
-                FontSize = 11.5,
-                FontWeight = FontWeight.Medium,
-                Foreground = theme.TextPrimary,
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-
-            headerStack.Children.Add(new Border
-            {
-                HorizontalAlignment = HorizontalAlignment.Left,
-                CornerRadius = new CornerRadius(8),
-                Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)42 : (byte)28, indigoTop.R, indigoTop.G, indigoTop.B)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)112 : (byte)90, indigoTop.R, indigoTop.G, indigoTop.B)),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(9, 4),
-                Child = stemContent,
-            });
+                NoticeBannerTone.Neutral,
+                theme));
         }
 
         stack.Children.Add(headerStack);
 
-        // 2. Numbered Sense Cards
+        // 2. Numbered senses in Tinycast hanging-gutter typography
         for (var i = 0; i < entry.Senses.Count; i++)
         {
-            stack.Children.Add(BuildSenseCard(i + 1, entry.Senses[i], theme));
+            if (i > 0)
+            {
+                stack.Children.Add(new Rectangle
+                {
+                    Height = 1,
+                    Fill = theme.Separator,
+                });
+            }
+            stack.Children.Add(BuildSenseBlock(i + 1, entry.Senses[i], theme));
         }
 
-        return new ScrollViewer
+        var scroller = new ScrollViewer
         {
             Focusable = false,
-            Padding = new Thickness(16, 10, 16, 16),
+            Padding = new Thickness(PaletteTheme.Spacing.Xxl, PaletteTheme.Spacing.Md, PaletteTheme.Spacing.Xxl, PaletteTheme.Spacing.Xxl),
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             Content = stack,
         };
+        EdgeDissolve.AttachToScrollViewer(scroller, topBand: 28, bottomBand: 28);
+        return scroller;
     }
 
     public void Deactivate() { }
 
-    private Border BuildSenseCard(int index, DictionarySense sense, PaletteTheme theme)
+    private Grid BuildSenseBlock(int index, DictionarySense sense, PaletteTheme theme)
     {
-        var cardStack = new StackPanel { Spacing = 8 };
+        var row = new Grid { ColumnSpacing = PaletteTheme.Spacing.Sm };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(PaletteTheme.Spacing.Xxl) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        // Top row: sense number + colored Part-of-Speech pill
-        var topRow = new StackPanel
+        // Hanging right-aligned sense number gutter matching Tinycast DictionaryBlockView.
+        row.Children.Add(new TextBlock
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 7,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-
-        topRow.Children.Add(new Border
-        {
-            Width = 20,
-            Height = 20,
-            CornerRadius = new CornerRadius(10),
-            Background = theme.ControlSurface,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Child = new TextBlock
-            {
-                Text = index.ToString(),
-                FontSize = 11,
-                FontWeight = FontWeight.SemiBold,
-                Foreground = theme.TextSecondary,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            },
+            Text = index.ToString(),
+            FontSize = PaletteTheme.Typography.RowTitle,
+            FontWeight = FontWeight.SemiBold,
+            Foreground = theme.TextSecondary,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 1, 0, 0),
         });
 
-        topRow.Children.Add(BuildPartOfSpeechPill(sense.PartOfSpeech, theme));
-        cardStack.Children.Add(topRow);
+        var body = new StackPanel { Spacing = PaletteTheme.Spacing.Sm };
+
+        // Monochrome Part-of-Speech pill
+        var pos = string.IsNullOrWhiteSpace(sense.PartOfSpeech) ? "term" : sense.PartOfSpeech.Trim().ToLowerInvariant();
+        var posPill = PreviewUi.MakePill(pos, theme, fontSize: 11, cornerRadius: PaletteTheme.Radius.KeyCap);
+        posPill.HorizontalAlignment = HorizontalAlignment.Left;
+        body.Children.Add(posPill);
 
         // English definition
         if (!string.IsNullOrWhiteSpace(sense.Definition))
         {
-            cardStack.Children.Add(new SelectableTextBlock
+            body.Children.Add(new SelectableTextBlock
             {
                 Text = sense.Definition,
-                FontSize = _scope == DictionaryScope.Thesaurus ? 12.2 : 13.3,
-                LineHeight = _scope == DictionaryScope.Thesaurus ? 17.5 : 19.5,
+                FontSize = _scope == DictionaryScope.Thesaurus ? PaletteTheme.Typography.RowTrailing : PaletteTheme.Typography.RowTitle,
+                LineHeight = _scope == DictionaryScope.Thesaurus ? 18 : 20,
                 Foreground = _scope == DictionaryScope.Thesaurus ? theme.TextSecondary : theme.TextPrimary,
                 TextWrapping = TextWrapping.Wrap,
             });
         }
 
-        // Chinese gloss
+        // Chinese gloss in clean monochrome secondary typography
         if (!string.IsNullOrWhiteSpace(sense.ChineseGloss))
         {
-            var (tealTop, tealBottom) = PaletteTheme.TileFill(IconTint.Cyan);
-            cardStack.Children.Add(new SelectableTextBlock
+            body.Children.Add(new SelectableTextBlock
             {
                 Text = sense.ChineseGloss,
-                FontSize = 12.8,
+                FontSize = PaletteTheme.Typography.RowTrailing,
                 FontWeight = FontWeight.Medium,
-                Foreground = new SolidColorBrush(theme.IsDark ? tealTop : tealBottom),
+                Foreground = theme.TextSecondary,
                 TextWrapping = TextWrapping.Wrap,
             });
         }
 
-        // Italic example sentence (skip clutter in pure Thesaurus mode when synonyms exist)
+        // Example note card using unified Border.glass-card (skip clutter in pure Thesaurus mode)
         if (!string.IsNullOrWhiteSpace(sense.Example) && _scope != DictionaryScope.Thesaurus)
         {
-            var quoteGrid = new Grid { ColumnSpacing = 8 };
-            quoteGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            quoteGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            quoteGrid.Children.Add(new Border
-            {
-                Width = 2,
-                CornerRadius = new CornerRadius(1),
-                Background = theme.Border,
-                Margin = new Thickness(0, 2),
-            });
-
-            var exText = new SelectableTextBlock
-            {
-                Text = $"“{sense.Example}”",
-                FontSize = 12,
-                FontStyle = FontStyle.Italic,
-                LineHeight = 17.5,
-                Foreground = theme.TextSecondary,
-                TextWrapping = TextWrapping.Wrap,
-            };
-            Grid.SetColumn(exText, 1);
-            quoteGrid.Children.Add(exText);
-            cardStack.Children.Add(quoteGrid);
+            var exampleCard = PreviewUi.CreateGlassCard(
+                new SelectableTextBlock
+                {
+                    Text = $"“{sense.Example}”",
+                    FontSize = 12.5,
+                    FontStyle = FontStyle.Italic,
+                    LineHeight = 18,
+                    Foreground = theme.TextSecondary,
+                    TextWrapping = TextWrapping.Wrap,
+                },
+                padding: new Thickness(PaletteTheme.Spacing.Xl, PaletteTheme.Spacing.Md));
+            body.Children.Add(exampleCard);
         }
 
         // Interactive Synonyms wrap chips
         if (sense.Synonyms.Count > 0)
         {
-            cardStack.Children.Add(BuildRelationChipsSection(
+            body.Children.Add(BuildRelationChipsSection(
                 L.T("Synonyms", "同义词"),
                 sense.Synonyms,
-                IconTint.Teal,
                 theme));
         }
 
         // Interactive Antonyms wrap chips
         if (sense.Antonyms.Count > 0)
         {
-            cardStack.Children.Add(BuildRelationChipsSection(
+            body.Children.Add(BuildRelationChipsSection(
                 L.T("Antonyms", "反义词"),
                 sense.Antonyms,
-                IconTint.Pink,
                 theme));
         }
 
-        return new Border
-        {
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 10),
-            Child = cardStack,
-        };
+        Grid.SetColumn(body, 1);
+        row.Children.Add(body);
+        return row;
     }
 
     private StackPanel BuildRelationChipsSection(
         string heading,
         IReadOnlyList<string> words,
-        IconTint tint,
         PaletteTheme theme)
     {
-        var section = new StackPanel { Spacing = 5, Margin = new Thickness(0, 2, 0, 0) };
-        section.Children.Add(new TextBlock
+        var section = new StackPanel { Spacing = PaletteTheme.Spacing.Sm, Margin = new Thickness(0, PaletteTheme.Spacing.Xs, 0, 0) };
+
+        var titleStack = new StackPanel { Spacing = PaletteTheme.Spacing.Xs };
+        titleStack.Children.Add(new TextBlock
         {
             Text = heading,
-            FontSize = 11,
-            FontWeight = FontWeight.SemiBold,
+            FontSize = PaletteTheme.Typography.SectionHeader,
+            FontWeight = FontWeight.Medium,
             Foreground = theme.TextTertiary,
         });
+        titleStack.Children.Add(new Rectangle
+        {
+            Height = 1,
+            Fill = theme.Separator,
+        });
+        section.Children.Add(titleStack);
 
         var wrap = new WrapPanel { Orientation = Orientation.Horizontal };
-        var (top, bottom) = PaletteTheme.TileFill(tint);
-        var normalBg = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)36 : (byte)24, top.R, top.G, top.B));
-        var hoverBg = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)72 : (byte)52, top.R, top.G, top.B));
-        var stroke = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)96 : (byte)76, top.R, top.G, top.B));
-        var fg = new SolidColorBrush(theme.IsDark ? top : bottom);
-
         foreach (var rawWord in words)
         {
             var chipWord = rawWord.Trim();
             if (chipWord.Length == 0) continue;
 
-            var chip = new Border
+            var chip = new Button
             {
-                CornerRadius = new CornerRadius(8),
-                Background = normalBg,
-                BorderBrush = stroke,
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(8, 3),
+                Content = chipWord,
+                FontSize = 11.5,
+                FontWeight = FontWeight.Medium,
+                MinHeight = 24,
+                Height = 24,
+                Padding = new Thickness(8, 0),
+                CornerRadius = new CornerRadius(PaletteTheme.Radius.KeyCap),
                 Margin = new Thickness(0, 0, 6, 5),
-                Cursor = new Cursor(StandardCursorType.Hand),
-                Child = new TextBlock
-                {
-                    Text = chipWord,
-                    FontSize = 11.5,
-                    FontWeight = FontWeight.Medium,
-                    Foreground = fg,
-                },
+                Focusable = false,
             };
-
+            chip.Classes.Add("glass-pill");
             ToolTip.SetTip(chip, L.T($"Look up “{chipWord}”", $"查询「{chipWord}」"));
-            chip.PointerEntered += (_, _) => chip.Background = hoverBg;
-            chip.PointerExited += (_, _) => chip.Background = normalBg;
-            chip.PointerPressed += (_, e) =>
-            {
-                if (!e.GetCurrentPoint(chip).Properties.IsLeftButtonPressed) return;
-                e.Handled = true;
-                JumpToWord(chipWord);
-            };
-
+            chip.Click += (_, _) => JumpToWord(chipWord);
             wrap.Children.Add(chip);
         }
 
@@ -770,38 +693,6 @@ public sealed class DictionaryScreen : IPaletteScreen
         }
 
         return sb.ToString();
-    }
-
-    private static Border BuildPartOfSpeechPill(string? partOfSpeech, PaletteTheme theme)
-    {
-        var pos = string.IsNullOrWhiteSpace(partOfSpeech) ? "term" : partOfSpeech.Trim().ToLowerInvariant();
-        var tint = pos switch
-        {
-            "noun" or "n" or "n." => IconTint.Blue,
-            "verb" or "v" or "v." => IconTint.Green,
-            "adjective" or "adj" or "adj." => IconTint.Purple,
-            "adverb" or "adv" or "adv." => IconTint.Orange,
-            "preposition" or "conjunction" or "pronoun" => IconTint.Teal,
-            _ => IconTint.Indigo,
-        };
-
-        var (top, bottom) = PaletteTheme.TileFill(tint);
-        return new Border
-        {
-            CornerRadius = new CornerRadius(7),
-            Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)46 : (byte)32, top.R, top.G, top.B)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)112 : (byte)86, top.R, top.G, top.B)),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(8, 2),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock
-            {
-                Text = pos,
-                FontSize = 11,
-                FontWeight = FontWeight.SemiBold,
-                Foreground = new SolidColorBrush(theme.IsDark ? top : bottom),
-            },
-        };
     }
 
     private static string? AbbreviatePartOfSpeech(string? partOfSpeech)

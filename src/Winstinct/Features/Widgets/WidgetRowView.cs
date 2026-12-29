@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Winstinct.Core.Calendar;
 using Winstinct.Core.Notes;
 using Winstinct.Core.Widgets;
@@ -16,12 +17,12 @@ using Winstinct.UI;
 namespace Winstinct.Features.Widgets;
 
 /// <summary>
-/// Fixed-height (90 DIP) 12-track horizontal Liquid Glass Dashboard Widget Row rendered on Winstinct's
-/// root search screen and inside the interactive Manage Widgets editor.
+/// Compact fixed-height (64 DIP, matching Tinycast <c>Theme.Size.widgetRowHeight</c>) 12-track horizontal
+/// Liquid Glass Dashboard Widget Row rendered on Winstinct's root search screen and inside Manage Widgets.
 /// </summary>
 public sealed class WidgetRowView : Border
 {
-    public const double RowHeight = 90;
+    public const double RowHeight = PaletteTheme.Size.WidgetRowHeight;
 
     private readonly AppCore _core;
     private readonly SystemTelemetryService _telemetry;
@@ -42,7 +43,7 @@ public sealed class WidgetRowView : Border
         Margin = new Thickness(0);
         Background = Brushes.Transparent;
 
-        _trackGrid = new Grid { ColumnSpacing = 8 };
+        _trackGrid = new Grid { ColumnSpacing = PaletteTheme.Spacing.Md };
         for (var i = 0; i < WidgetLayoutEngine.TotalColumns; i++)
         {
             _trackGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -119,7 +120,7 @@ public sealed class WidgetRowView : Border
             WidgetKind.Cpu => (BuildCpuBody(slot, snap), openWidgetSettings),
             WidgetKind.Memory => (BuildMemoryBody(slot, snap), openWidgetSettings),
             WidgetKind.Network => (BuildNetworkBody(slot, snap), openWidgetSettings),
-            WidgetKind.WorldClocks => (BuildWorldClocksBody(slot, spanColumns), openWidgetSettings),
+            WidgetKind.WorldClocks => (BuildWorldClocksBody(slot), openWidgetSettings),
             WidgetKind.Weather => (BuildWeatherBody(slot, snap), openWidgetSettings),
             WidgetKind.Agenda => BuildAgendaBody(slot),
             WidgetKind.NowPlaying => (BuildNowPlayingBody(slot, snap), null),
@@ -133,11 +134,10 @@ public sealed class WidgetRowView : Border
 
         var card = new Border
         {
-            CornerRadius = new CornerRadius(12),
-            Background = _theme.CardFill,
-            BorderBrush = _theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(11, 8, 11, 8),
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.Row),
+            Background = _theme.EmojiCell,
+            BorderThickness = default,
+            Padding = new Thickness(PaletteTheme.Spacing.Lg, PaletteTheme.Spacing.Sm),
             ClipToBounds = true,
             Child = body,
         };
@@ -145,20 +145,12 @@ public sealed class WidgetRowView : Border
         if (onClick is not null)
         {
             card.Cursor = new Cursor(StandardCursorType.Hand);
-            card.PointerEntered += (_, _) =>
-            {
-                card.Background = _theme.Selection;
-                card.BorderBrush = _theme.SelectionStroke;
-            };
-            card.PointerExited += (_, _) =>
-            {
-                card.Background = _theme.CardFill;
-                card.BorderBrush = _theme.CardStroke;
-            };
+            card.PointerEntered += (_, _) => card.Background = _theme.ControlSurface;
+            card.PointerExited += (_, _) => card.Background = _theme.EmojiCell;
             card.PointerPressed += (_, e) =>
             {
                 if (!e.GetCurrentPoint(card).Properties.IsLeftButtonPressed) return;
-                if (e.Source is Button) return;
+                if (IsInsideNestedButton(e.Source as Visual, card)) return;
                 e.Handled = true;
                 onClick();
             };
@@ -167,47 +159,63 @@ public sealed class WidgetRowView : Border
         return card;
     }
 
+    private static bool IsInsideNestedButton(Visual? source, Visual stopAt)
+    {
+        for (var cur = source; cur is not null && !ReferenceEquals(cur, stopAt); cur = cur.GetVisualParent())
+        {
+            if (cur is Button) return true;
+        }
+        return false;
+    }
+
     // ==================== Individual Widget Views ====================
 
     private Control BuildCpuBody(WidgetSlot slot, TelemetrySnapshot snap) =>
         BuildSparklineBody(
             WidgetKind.Cpu,
+            IconTint.Mint,
             slot.TitleOverride ?? "CPU",
             $"{Math.Round(snap.CpuPercent):0}%",
-            _theme.IsDark ? Color.FromArgb(255, 106, 211, 255) : Color.FromArgb(255, 2, 132, 199),
             snap.CpuNormalized);
 
     private Control BuildMemoryBody(WidgetSlot slot, TelemetrySnapshot snap) =>
         BuildSparklineBody(
             WidgetKind.Memory,
+            IconTint.Purple,
             slot.TitleOverride ?? L.T("Memory", "内存"),
             snap.MemoryTotalGb > 0
                 ? $"{snap.MemoryUsedGb:0.0}/{snap.MemoryTotalGb:0}G"
                 : $"{Math.Round(snap.MemoryPercent):0}%",
-            _theme.IsDark ? Color.FromArgb(255, 199, 125, 255) : Color.FromArgb(255, 147, 51, 234),
             snap.MemoryNormalized);
 
     private Control BuildNetworkBody(WidgetSlot slot, TelemetrySnapshot snap) =>
         BuildSparklineBody(
             WidgetKind.Network,
+            IconTint.Blue,
             slot.TitleOverride ?? L.T("Network", "网络"),
             $"↓{FormatRate(snap.NetworkDownKBps)} ↑{FormatRate(snap.NetworkUpKBps)}",
-            _theme.IsDark ? Color.FromArgb(255, 79, 227, 200) : Color.FromArgb(255, 13, 148, 136),
             snap.NetworkNormalized);
 
-    private Control BuildSparklineBody(WidgetKind kind, string title, string readout, Color accent, IReadOnlyList<double> samples)
+    private Control BuildSparklineBody(WidgetKind kind, IconTint tint, string title, string readout, IReadOnlyList<double> samples)
     {
+        var accent = ResolveTintBrush(tint);
         var header = BuildHeader(kind, title, readout, accent);
-        return StackHeaderAndFill(header, new SparklineControl(samples, accent, _theme.IsDark));
+        return StackHeaderAndFill(header, new SparklineControl(samples, accent, _theme.TintedSurface(tint), _theme.Separator));
     }
 
-    private Control BuildWorldClocksBody(WidgetSlot slot, int spanColumns)
+    private IBrush ResolveTintBrush(IconTint tint)
+    {
+        var (top, bottom) = PaletteTheme.TileFill(tint);
+        return new SolidColorBrush(_theme.IsDark ? top : bottom);
+    }
+
+    private Control BuildWorldClocksBody(WidgetSlot slot)
     {
         var title = slot.TitleOverride ?? L.T("World Clocks", "世界时钟");
         var zones = _core.Settings.Widgets.WorldClockZones;
         if (zones.Count == 0) zones = ["America/New_York", "Europe/London", "Asia/Tokyo"];
 
-        var maxZones = spanColumns >= 4 ? 3 : 2;
+        var maxZones = 2;
         var nowUtc = DateTimeOffset.UtcNow;
         var header = BuildHeader(WidgetKind.WorldClocks, title, nowUtc.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture));
 
@@ -223,7 +231,7 @@ public sealed class WidgetRowView : Border
             row.Children.Add(new TextBlock
             {
                 Text = formatted.Label,
-                FontSize = 11,
+                FontSize = 10.5,
                 Foreground = _theme.TextSecondary,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxLines = 1,
@@ -233,7 +241,7 @@ public sealed class WidgetRowView : Border
             {
                 Text = formatted.FormattedTime,
                 FontFamily = PaletteTheme.MonoFont,
-                FontSize = 11,
+                FontSize = 10.5,
                 FontWeight = FontWeight.SemiBold,
                 Foreground = _theme.TextPrimary,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -251,9 +259,8 @@ public sealed class WidgetRowView : Border
         var weather = snap.Weather;
         var city = weather?.CityName ?? snap.WeatherCity;
         var glyph = WeatherGlyph(weather?.SymbolCode);
-        var header = BuildHeader(glyph, IconTint.Orange, slot.TitleOverride ?? city, weather is not null ? $"{weather.RelativeHumidityPercent:0}% RH" : null);
+        var header = BuildHeader(glyph, slot.TitleOverride ?? city, weather is not null ? $"{weather.RelativeHumidityPercent:0}% RH" : null);
 
-        var body = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
         if (weather is not null)
         {
             var mainLine = new Grid
@@ -267,7 +274,7 @@ public sealed class WidgetRowView : Border
             var tempText = new TextBlock
             {
                 Text = $"{weather.TemperatureCelsius:0.0}°C",
-                FontSize = 20,
+                FontSize = 16.5,
                 FontWeight = FontWeight.Bold,
                 Foreground = _theme.TextPrimary,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -278,7 +285,7 @@ public sealed class WidgetRowView : Border
             var descText = new TextBlock
             {
                 Text = MetNorwayParser.DescribeSymbol(weather.SymbolCode),
-                FontSize = 11.5,
+                FontSize = 11,
                 Foreground = _theme.TextSecondary,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxLines = 1,
@@ -287,35 +294,13 @@ public sealed class WidgetRowView : Border
             Grid.SetColumn(descText, 1);
             mainLine.Children.Add(descText);
 
-            body.Children.Add(mainLine);
-            body.Children.Add(new TextBlock
-            {
-                Text = L.T($"Wind {weather.WindSpeedMetersPerSecond:0.0} m/s · MET Norway", $"风速 {weather.WindSpeedMetersPerSecond:0.0} m/s · MET Norway"),
-                FontSize = 10.5,
-                Foreground = _theme.TextTertiary,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            });
-        }
-        else
-        {
-            body.Children.Add(new TextBlock
-            {
-                Text = L.T("Weather Ready", "天气待同步"),
-                FontSize = 14,
-                FontWeight = FontWeight.SemiBold,
-                Foreground = _theme.TextPrimary,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            });
-            body.Children.Add(new TextBlock
-            {
-                Text = L.T($"{city} · Offline / waiting", $"{city} · 离线或加载中"),
-                FontSize = 11,
-                Foreground = _theme.TextSecondary,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            });
+            return StackHeaderAndFill(header, mainLine);
         }
 
-        return StackHeaderAndFill(header, body);
+        var emptyBody = BuildTwoLineBody(
+            L.T("Weather Ready", "天气待同步"),
+            L.T($"{city} · Offline / waiting", $"{city} · 离线或加载中"));
+        return StackHeaderAndFill(header, emptyBody);
     }
 
     private (Control Body, Action? OnClick) BuildAgendaBody(WidgetSlot slot)
@@ -335,9 +320,7 @@ public sealed class WidgetRowView : Border
         {
             var empty = BuildTwoLineBody(
                 L.T("All Clear", "暂无即将到来的日程"),
-                L.T("Click to open My Schedule", "点击查看或新建日程"),
-                titleFontSize: 13.5,
-                spacing: 2);
+                L.T("Click to open My Schedule", "点击查看或新建日程"));
             return (StackHeaderAndFill(header, empty), () => InvokeCommand(CommandId.MySchedule));
         }
 
@@ -357,14 +340,18 @@ public sealed class WidgetRowView : Border
                 Content = L.T("Join", "入会"),
                 FontSize = 11.5,
                 FontWeight = FontWeight.SemiBold,
-                Foreground = Brushes.White,
-                Background = new SolidColorBrush(Color.FromArgb(255, 34, 197, 94)),
-                BorderThickness = new Thickness(0),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(10, 4),
+                Foreground = _theme.Success,
+                Background = _theme.SuccessSurface,
+                BorderBrush = _theme.SuccessBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
+                Height = 24,
+                MinHeight = 24,
+                Padding = new Thickness(10, 0),
+                Focusable = false,
                 VerticalAlignment = VerticalAlignment.Center,
-                Cursor = new Cursor(StandardCursorType.Hand),
             };
+            joinBtn.Classes.Add("glass-pill");
             joinBtn.Click += (_, _) =>
             {
                 AppLauncher.Open(joinLink.NativeLaunchUri ?? joinLink.Url);
@@ -394,9 +381,8 @@ public sealed class WidgetRowView : Border
             np.HasSession && !string.IsNullOrWhiteSpace(np.Title) ? np.Title : L.T("No Media Active", "当前无媒体播放"),
             np.HasSession && !string.IsNullOrWhiteSpace(np.Artist) ? np.Artist : L.T("Windows Media Controls", "系统媒体控制")));
 
-        var toggleBtn = new Button
-        {
-            Content = new TextBlock
+        var toggleBtn = PreviewUi.CreateBarButton(
+            new TextBlock
             {
                 Text = np.IsPlaying ? "\uE769" : "\uE768",
                 FontFamily = PaletteTheme.GlyphFont,
@@ -405,22 +391,12 @@ public sealed class WidgetRowView : Border
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             },
-            Width = 30,
-            Height = 30,
-            Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(15),
-            Background = _theme.ControlSurface,
-            BorderBrush = _theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Cursor = new Cursor(StandardCursorType.Hand),
-        };
-        toggleBtn.Click += async (_, _) =>
-        {
-            await _telemetry.TogglePlayPauseAsync();
-        };
+            onClick: () => _ = _telemetry.TogglePlayPauseAsync(),
+            compact: true,
+            tooltip: np.IsPlaying ? L.T("Pause", "暂停") : L.T("Play", "播放"));
+        toggleBtn.Width = PaletteTheme.Size.BarButtonHeight;
+        toggleBtn.Padding = new Thickness(0);
+        toggleBtn.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(toggleBtn, 1);
         row.Children.Add(toggleBtn);
 
@@ -470,11 +446,11 @@ public sealed class WidgetRowView : Border
         var ratio = Math.Clamp((double)usage.TotalTokens / threshold, 0.0, 1.0);
 
         var header = BuildHeader(WidgetKind.AIUsage, slot.TitleOverride ?? L.T("AI Usage", "AI 用量"), $"${usage.TotalEstimatedCostUsd:0.00}");
-        var body = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        var body = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
         body.Children.Add(new TextBlock
         {
             Text = L.T($"{FormatCompactNumber(usage.TotalTokens)} tokens · {usage.TotalRequests} reqs", $"{FormatCompactNumber(usage.TotalTokens)} tokens · {usage.TotalRequests} 次"),
-            FontSize = 13,
+            FontSize = 11.5,
             FontWeight = FontWeight.SemiBold,
             Foreground = _theme.TextPrimary,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -489,9 +465,9 @@ public sealed class WidgetRowView : Border
         {
             var fillBar = new Border
             {
-                Height = 5,
-                CornerRadius = new CornerRadius(2.5),
-                Background = new SolidColorBrush(Color.FromArgb(255, 168, 85, 247)),
+                Height = 4,
+                CornerRadius = new CornerRadius(2),
+                Background = PaletteTheme.Brand,
             };
             Grid.SetColumn(fillBar, 0);
             trackGrid.Children.Add(fillBar);
@@ -499,8 +475,8 @@ public sealed class WidgetRowView : Border
 
         var barTrack = new Border
         {
-            Height = 5,
-            CornerRadius = new CornerRadius(2.5),
+            Height = 4,
+            CornerRadius = new CornerRadius(2),
             Background = _theme.ControlSurface,
             ClipToBounds = true,
             Child = trackGrid,
@@ -533,40 +509,37 @@ public sealed class WidgetRowView : Border
         Control body;
         if (hasFlight)
         {
-            var stack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-            var pillRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-            pillRow.Children.Add(new Border
+            var pillRow = new StackPanel
             {
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(7, 2),
-                Background = new SolidColorBrush(_theme.IsDark ? Color.FromArgb(46, 56, 189, 248) : Color.FromArgb(30, 2, 132, 199)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(120, 56, 189, 248)),
-                BorderThickness = new Thickness(1),
-                Child = new TextBlock
-                {
-                    Text = code,
-                    FontFamily = PaletteTheme.MonoFont,
-                    FontSize = 13,
-                    FontWeight = FontWeight.Bold,
-                    Foreground = _theme.TextPrimary,
-                },
-            });
-            stack.Children.Add(pillRow);
-            stack.Children.Add(new TextBlock
+                Orientation = Orientation.Horizontal,
+                Spacing = PaletteTheme.Spacing.Sm,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            var codePill = PreviewUi.MakePill(
+                code,
+                _theme,
+                fontSize: 12,
+                cornerRadius: PaletteTheme.Radius.KeyCap,
+                foreground: _theme.TextPrimary,
+                background: _theme.TintedSurface(IconTint.Cyan),
+                borderBrush: _theme.TintedBorder(IconTint.Cyan),
+                monospace: true);
+            pillRow.Children.Add(codePill);
+            pillRow.Children.Add(new TextBlock
             {
-                Text = L.T("Click to change flight number", "点击在设置中修改航班号"),
+                Text = L.T("Change in Settings", "在设置中修改"),
                 FontSize = 10.5,
                 Foreground = _theme.TextSecondary,
+                VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
             });
-            body = stack;
+            body = pillRow;
         }
         else
         {
             body = BuildTwoLineBody(
                 L.T("No Flight Set", "未设置航班"),
-                L.T("Set e.g. UA857 in Settings", "在设置中输入如 CA1234"),
-                spacing: 2);
+                L.T("Set e.g. UA857 in Settings", "在设置中输入如 CA1234"));
         }
 
         return StackHeaderAndFill(header, body);
@@ -590,11 +563,11 @@ public sealed class WidgetRowView : Border
 
     private Control BuildFallbackBody(WidgetSlot slot)
     {
-        var header = BuildHeader("\uE80A", IconTint.Gray, slot.TitleOverride ?? WidgetCatalog.GetDefaultTitle(slot.Kind), null);
+        var header = BuildHeader("\uE80A", slot.TitleOverride ?? WidgetCatalog.GetDefaultTitle(slot.Kind), null);
         return StackHeaderAndFill(header, new TextBlock
         {
             Text = slot.Kind.ToString(),
-            FontSize = 12,
+            FontSize = 11.5,
             Foreground = _theme.TextSecondary,
             VerticalAlignment = VerticalAlignment.Center,
         });
@@ -602,23 +575,30 @@ public sealed class WidgetRowView : Border
 
     // ==================== Layout & Formatting Helpers ====================
 
-    private Grid BuildHeader(WidgetKind kind, string title, string? trailing, Color? trailingColor = null) =>
-        BuildHeader(WidgetsFeature.KindGlyph(kind), WidgetsFeature.KindTint(kind), title, trailing, trailingColor);
+    private Grid BuildHeader(WidgetKind kind, string title, string? trailing, IBrush? trailingBrush = null) =>
+        BuildHeader(WidgetsFeature.KindGlyph(kind), title, trailing, trailingBrush);
 
-    private Grid BuildHeader(string glyph, IconTint tint, string title, string? trailing, Color? trailingColor = null)
+    private Grid BuildHeader(string glyph, string title, string? trailing, IBrush? trailingBrush = null)
     {
-        var grid = new Grid { ColumnSpacing = 6 };
+        var grid = new Grid { ColumnSpacing = 5 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        grid.Children.Add(SubWindowChrome.CreateMiniBadge(glyph, tint));
+        grid.Children.Add(new TextBlock
+        {
+            Text = glyph,
+            FontFamily = PaletteTheme.GlyphFont,
+            FontSize = 11.5,
+            Foreground = trailingBrush ?? _theme.TextSecondary,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
 
         var titleBlock = new TextBlock
         {
             Text = title,
-            FontSize = 11.5,
-            FontWeight = FontWeight.SemiBold,
+            FontSize = 11,
+            FontWeight = FontWeight.Medium,
             Foreground = _theme.TextSecondary,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -632,9 +612,9 @@ public sealed class WidgetRowView : Border
             {
                 Text = trailing,
                 FontFamily = PaletteTheme.MonoFont,
-                FontSize = 11.5,
-                FontWeight = FontWeight.Bold,
-                Foreground = trailingColor.HasValue ? new SolidColorBrush(trailingColor.Value) : _theme.TextPrimary,
+                FontSize = 11,
+                FontWeight = FontWeight.SemiBold,
+                Foreground = trailingBrush ?? _theme.TextPrimary,
                 VerticalAlignment = VerticalAlignment.Center,
             };
             Grid.SetColumn(rightBlock, 2);
@@ -644,7 +624,7 @@ public sealed class WidgetRowView : Border
         return grid;
     }
 
-    private StackPanel BuildTwoLineBody(string title, string subtitle, double titleFontSize = 13, double spacing = 1) => new()
+    private StackPanel BuildTwoLineBody(string title, string subtitle, double titleFontSize = 12, double spacing = 1) => new()
     {
         Spacing = spacing,
         VerticalAlignment = VerticalAlignment.Center,
@@ -654,23 +634,25 @@ public sealed class WidgetRowView : Border
             {
                 Text = title,
                 FontSize = titleFontSize,
-                FontWeight = FontWeight.SemiBold,
+                FontWeight = FontWeight.Medium,
                 Foreground = _theme.TextPrimary,
                 TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxLines = 1,
             },
             new TextBlock
             {
                 Text = subtitle,
-                FontSize = 11,
+                FontSize = 10.5,
                 Foreground = _theme.TextSecondary,
                 TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxLines = 1,
             },
         },
     };
 
     private static Grid StackHeaderAndFill(Control header, Control content)
     {
-        var grid = new Grid { RowSpacing = 5 };
+        var grid = new Grid { RowSpacing = 3 };
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         grid.Children.Add(header);
@@ -738,9 +720,13 @@ public sealed class WidgetRowView : Border
 
     /// <summary>
     /// Resolution-independent vector sparkline rendered via Avalonia <see cref="DrawingContext"/>
-    /// with crisp antialiased stroke, translucent vertical area fill, and live endpoint indicator.
+    /// with crisp antialiased stroke, theme-tinted translucent area fill, and live endpoint indicator.
     /// </summary>
-    private sealed class SparklineControl(IReadOnlyList<double> normalizedSamples, Color accent, bool isDark) : Control
+    private sealed class SparklineControl(
+        IReadOnlyList<double> normalizedSamples,
+        IBrush accentBrush,
+        IBrush areaBrush,
+        IBrush axisBrush) : Control
     {
         public override void Render(DrawingContext context)
         {
@@ -749,12 +735,12 @@ public sealed class WidgetRowView : Border
             var h = Bounds.Height;
             if (w <= 4 || h <= 4) return;
 
-            var padTop = 3.0;
-            var padBottom = 3.0;
+            var padTop = 2.0;
+            var padBottom = 2.0;
             var usableH = Math.Max(2.0, h - padTop - padBottom);
 
-            // Subtle baseline grid line.
-            var gridPen = new Pen(new SolidColorBrush(Color.FromArgb(isDark ? (byte)28 : (byte)22, accent.R, accent.G, accent.B)), 0.75);
+            // Subtle neutral baseline matching Tinycast WidgetGraph.
+            var gridPen = new Pen(axisBrush, 1.0);
             context.DrawLine(gridPen, new Point(0, h - padBottom), new Point(w, h - padBottom));
 
             if (normalizedSamples.Count == 0) return;
@@ -786,18 +772,7 @@ public sealed class WidgetRowView : Border
                 g.LineTo(new Point(points[^1].X, h - padBottom));
                 g.EndFigure(isClosed: true);
             }
-
-            var fillBrush = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
-                GradientStops =
-                {
-                    new GradientStop(Color.FromArgb(isDark ? (byte)78 : (byte)64, accent.R, accent.G, accent.B), 0),
-                    new GradientStop(Color.FromArgb(0, accent.R, accent.G, accent.B), 1),
-                },
-            };
-            context.DrawGeometry(fillBrush, null, area);
+            context.DrawGeometry(areaBrush, null, area);
 
             // Crisp top stroke.
             var line = new StreamGeometry();
@@ -808,12 +783,12 @@ public sealed class WidgetRowView : Border
                 g.EndFigure(isClosed: false);
             }
 
-            var strokePen = new Pen(new SolidColorBrush(accent), 1.65, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+            var strokePen = new Pen(accentBrush, 1.5, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
             context.DrawGeometry(null, strokePen, line);
 
-            // Luminous live sample dot on rightmost point.
+            // Live sample endpoint dot.
             var tip = points[^1];
-            context.DrawEllipse(new SolidColorBrush(accent), null, tip, 2.6, 2.6);
+            context.DrawEllipse(accentBrush, null, tip, 2.0, 2.0);
         }
     }
 }

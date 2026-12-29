@@ -16,47 +16,38 @@
     ShowInTaskbar="False">
 
     <Window.Styles>
-        <Style Selector="Button.palette-bar /template/ Border#PART_Hover">
+        <Style Selector="TextBlock#FilterChevron">
             <Setter Property="Transitions">
                 <Transitions>
-                    <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
+                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.34" Easing="0.16,1,0.3,1" />
                 </Transitions>
             </Setter>
-        </Style>
-        <Style Selector="Grid.light-chrome Button.palette-bar /template/ Border#PART_Hover">
-            <Setter Property="Background" Value="#FF000000" />
-        </Style>
-        <Style Selector="Grid.light-chrome Button.palette-bar:pointerover /template/ Border#PART_Hover">
-            <Setter Property="Opacity" Value="0.06" />
-        </Style>
-        <Style Selector="Grid.light-chrome Button.palette-bar:pressed /template/ Border#PART_Hover">
-            <Setter Property="Opacity" Value="0.11" />
         </Style>
     </Window.Styles>
 
     <!--
-        28 DIP transparent outer shadow gutter frames the 750×475 (or 750×56 compact) 26px G2
-        continuous squircle Liquid Glass panel so Skia renders silky multi-layered drop shadows
-        cleanly onto the desktop without HWND clipping.
+        28 DIP transparent outer shadow gutter frames the 750×475 (or 750×56 compact capsule)
+        Liquid Glass panel so Skia renders cleanly onto the desktop without HWND clipping.
     -->
     <Border x:Name="OuterGutter" Background="Transparent" Padding="28">
       <Grid>
         <!--
-            Layer 0: Multi-layered outer drop shadow + SkSL behind-window optical desktop refraction
-            with exact 26px G2-continuous squircle SDF and directional Fresnel specular rim.
+            Layer 0: SkSL behind-window optical desktop refraction with exact 26px G2-continuous
+            squircle (or 28px full capsule in compact mode), neutral Tinycast panelScrim, and Fresnel rim.
         -->
         <lg:LiquidGlassPanel
             x:Name="GlassPanel"
             Width="750"
             Height="475"
             PanelHeight="475"
+            CaptureHeight="475"
             CornerRadiusValue="26"
             HorizontalAlignment="Left"
             VerticalAlignment="Top"
             IsHitTestVisible="False" />
 
         <!--
-            Layer 1: Content & floating Liquid Glass overlays clipped inside the 26px glass card.
+            Layer 1: Content & floating Liquid Glass overlays clipped inside the glass card.
             Height stays anchored at top so compact↔expanded never drifts the top edge.
         -->
         <Border
@@ -108,12 +99,12 @@
                         FontSize="14"
                         IsVisible="False" />
 
-                    <!-- Search Files preview: file/code over Information block beside a 290px list. -->
+                    <!-- Search Files preview: 16:9 file/code stage over Information block beside a 290px list. -->
                     <Grid x:Name="PreviewPane" Margin="291,56,0,52" IsVisible="False">
                         <Rectangle x:Name="PreviewSeparator" Width="1" HorizontalAlignment="Left" Margin="-1,0,0,0" />
-                        <ScrollViewer x:Name="PreviewScroller" Focusable="False" Padding="16,4,16,8" VerticalScrollBarVisibility="Auto">
+                        <ScrollViewer x:Name="PreviewScroller" Focusable="False" Padding="12,4,12,8" VerticalScrollBarVisibility="Auto">
                             <StackPanel Spacing="12">
-                                <Border x:Name="PreviewStage" Height="214" CornerRadius="12" BorderThickness="1" ClipToBounds="True">
+                                <Border x:Name="PreviewStage" Height="225" CornerRadius="10" BorderThickness="1" ClipToBounds="True">
                                     <Grid>
                                         <Image
                                             x:Name="PreviewImage"
@@ -141,7 +132,7 @@
                                         </ScrollViewer>
                                     </Grid>
                                 </Border>
-                                <TextBlock x:Name="PreviewInfoTitle" FontSize="12" FontWeight="SemiBold" />
+                                <TextBlock x:Name="PreviewInfoTitle" FontSize="12" FontWeight="Medium" />
                                 <StackPanel x:Name="PreviewInfo" Spacing="0" />
                             </StackPanel>
                         </ScrollViewer>
@@ -155,7 +146,7 @@
                 </Grid>
 
                 <!-- Header: search icon aligns with 26px row icons (16 + 13 = 29); query aligns with row titles (52). -->
-                <Grid x:Name="Header" Height="56" VerticalAlignment="Top" Margin="16,0,14,0" ColumnSpacing="10">
+                <Grid x:Name="Header" Height="56" VerticalAlignment="Top" Margin="16,0,16,0" ColumnSpacing="10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="26" />
                         <ColumnDefinition Width="*" />
@@ -174,13 +165,12 @@
                             x:Name="BackButton"
                             Width="28" Height="28" Margin="-1"
                             Padding="0"
-                            CornerRadius="9"
-                            Classes="palette-bar"
+                            Classes="bar-button rounded"
                             IsVisible="False">
                             <TextBlock
                                 x:Name="BackGlyph"
                                 FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                FontSize="13"
+                                FontSize="14"
                                 Text="&#xE76B;"
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center" />
@@ -202,45 +192,50 @@
                     </Grid>
 
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Spacing="6">
+                        <!-- Tinycast HeaderMenuButton: bare at rest, RowHover on hover, TextSecondary, rotating chevron -->
                         <Button
                             x:Name="FilterButton"
-                            Height="28"
-                            Padding="10,0"
-                            CornerRadius="9"
-                            BorderThickness="1"
-                            Classes="palette-bar"
+                            Classes="bar-button rounded"
                             IsVisible="False">
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <TextBlock x:Name="FilterLabel" FontSize="13" VerticalAlignment="Center" />
+                                <TextBlock
+                                    x:Name="FilterGlyph"
+                                    FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                    FontSize="13"
+                                    VerticalAlignment="Center"
+                                    IsVisible="False" />
+                                <TextBlock
+                                    x:Name="FilterLabel"
+                                    FontSize="13"
+                                    FontWeight="Medium"
+                                    VerticalAlignment="Center" />
                                 <TextBlock
                                     x:Name="FilterChevron"
                                     FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                                     FontSize="10"
+                                    FontWeight="SemiBold"
                                     Text="&#xE70D;"
+                                    RenderTransformOrigin="50%,50%"
                                     VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                         <Button
                             x:Name="TabHint"
-                            Height="28"
-                            Padding="8,0,6,0"
-                            CornerRadius="9"
-                            Classes="palette-bar">
+                            Classes="bar-button rounded">
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <TextBlock x:Name="TabHintLabel" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                <Border x:Name="TabHintCap" Height="20" MinWidth="26" Padding="5,0" CornerRadius="6" BorderThickness="1">
-                                    <TextBlock x:Name="TabHintCapText" Text="Tab" FontSize="11" VerticalAlignment="Center" HorizontalAlignment="Center" />
-                                </Border>
+                                <TextBlock x:Name="TabHintLabel" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" />
+                                <StackPanel x:Name="TabHintCaps" Orientation="Horizontal" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                     </StackPanel>
                 </Grid>
 
-                <!-- Bottom bar: airy Apple Liquid Glass circular menu button, integrated status pill, and action capsule. -->
+                <!-- Bottom bar: airy Liquid Glass circular menu button, integrated status pill, and concentric action capsule. -->
                 <Grid x:Name="Footer" Height="52" VerticalAlignment="Bottom" Margin="8,0,8,0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
                     <lg:LiquidGlassSurface
                         x:Name="MenuCapsule"
                         Grid.Column="0"
+                        GlassVariant="Capsule"
                         Width="36" Height="36"
                         HorizontalAlignment="Left"
                         VerticalAlignment="Center"
@@ -261,6 +256,7 @@
                     <lg:LiquidGlassSurface
                         x:Name="NoticePill"
                         Grid.Column="1"
+                        GlassVariant="Hud"
                         Height="36"
                         HorizontalAlignment="Left"
                         VerticalAlignment="Center"
@@ -284,17 +280,17 @@
                             <Border
                                 x:Name="NoticeVolumeTrack"
                                 Grid.Column="2"
-                                Width="52"
-                                Height="4.5"
+                                Width="56"
+                                Height="6"
                                 Margin="8,0,0,0"
-                                CornerRadius="2.25"
+                                CornerRadius="3"
                                 ClipToBounds="True"
                                 VerticalAlignment="Center"
                                 IsVisible="False">
                                 <Border
                                     x:Name="NoticeVolumeFill"
-                                    Height="4.5"
-                                    CornerRadius="2.25"
+                                    Height="6"
+                                    CornerRadius="3"
                                     HorizontalAlignment="Left"
                                     VerticalAlignment="Center" />
                             </Border>
@@ -304,44 +300,34 @@
                                 FontSize="11.5"
                                 MaxWidth="200"
                                 Margin="7,0.5,0,0"
+                                TextAlignment="Right"
                                 VerticalAlignment="Center"
                                 TextTrimming="CharacterEllipsis"
                                 IsVisible="False" />
                         </Grid>
                     </lg:LiquidGlassSurface>
 
+                    <!-- Tinycast actionGroup: concentric 36px capsule with 4px inset holding 28px BarButtons (no divider) -->
                     <lg:LiquidGlassSurface
                         x:Name="ActionCapsule"
                         Grid.Column="2"
+                        GlassVariant="Capsule"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Center"
                         Height="36"
                         GlassCornerRadius="18">
-                        <StackPanel Orientation="Horizontal" Spacing="2" Margin="3,0" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="2" Margin="4,0" VerticalAlignment="Center">
                             <Button
                                 x:Name="PrimaryButton"
-                                Height="30"
-                                Padding="10,0,6,0"
-                                CornerRadius="15"
-                                Classes="palette-bar">
+                                Classes="bar-button">
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <TextBlock x:Name="PrimaryLabel" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" />
                                     <StackPanel x:Name="PrimaryCaps" Orientation="Horizontal" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
-                            <Rectangle
-                                x:Name="ActionCapsuleDivider"
-                                Width="1"
-                                Height="15"
-                                Margin="2,0"
-                                VerticalAlignment="Center"
-                                IsHitTestVisible="False" />
                             <Button
                                 x:Name="ActionsButton"
-                                Height="30"
-                                Padding="8,0,6,0"
-                                CornerRadius="15"
-                                Classes="palette-bar">
+                                Classes="bar-button">
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <TextBlock x:Name="ActionsLabel" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" />
                                     <StackPanel x:Name="ActionsCaps" Orientation="Horizontal" VerticalAlignment="Center" />
@@ -351,57 +337,53 @@
                     </lg:LiquidGlassSurface>
                 </Grid>
 
-                <!-- Floating Liquid Glass sheet for Actions / App / Filter menus (one menu at a time). -->
+                <!-- Floating translucent Liquid Glass PopoverMenu for Actions / App / Filter (one menu at a time). -->
                 <Grid x:Name="MenuLayer" IsVisible="False">
                     <Border x:Name="MenuCatcher" Background="Transparent" />
                     <lg:LiquidGlassSurface
                         x:Name="MenuPanel"
-                        Width="312"
-                        GlassCornerRadius="16"
-                        BlurSigma="22"
-                        Refraction="3.0"
-                        Dispersion="0.06"
-                        BevelWidth="10"
-                        TintAlpha="0.84"
-                        SharpMix="0.04"
-                        RimBoost="0.92"
-                        ShadowElevation="8">
-                        <Border CornerRadius="16" ClipToBounds="True">
+                        GlassVariant="PopoverMenu"
+                        Width="320">
+                        <Border x:Name="MenuPanelClip" CornerRadius="16" ClipToBounds="True">
                             <Grid RowSpacing="0">
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
-                                <TextBlock
-                                    x:Name="MenuHeader"
-                                    Grid.Row="0"
-                                    Margin="16,10,16,4"
-                                    FontSize="12"
-                                    FontWeight="SemiBold"
-                                    TextTrimming="CharacterEllipsis"
-                                    MaxLines="1"
-                                    IsVisible="False" />
+
                                 <ScrollViewer
                                     x:Name="MenuScroller"
-                                    Grid.Row="1"
-                                    Margin="6,2,6,6"
+                                    Grid.Row="2"
+                                    Classes="menu-list"
                                     Focusable="False"
-                                    MaxHeight="288"
+                                    MaxHeight="260"
                                     VerticalScrollBarVisibility="Auto">
-                                    <StackPanel x:Name="MenuRows" Spacing="1" />
+                                    <StackPanel Margin="8" Spacing="0">
+                                        <TextBlock
+                                            x:Name="MenuHeader"
+                                            Margin="10,4,10,4"
+                                            FontSize="12"
+                                            FontWeight="Medium"
+                                            TextTrimming="CharacterEllipsis"
+                                            MaxLines="1"
+                                            IsVisible="False" />
+                                        <StackPanel x:Name="MenuRows" Spacing="1" />
+                                    </StackPanel>
                                 </ScrollViewer>
+
                                 <Rectangle
                                     x:Name="MenuSearchSeparator"
-                                    Grid.Row="2"
+                                    Grid.Row="3"
                                     Height="1"
                                     Margin="0" />
                                 <Grid
                                     x:Name="MenuSearchHost"
-                                    Grid.Row="3"
+                                    Grid.Row="4"
                                     Height="36"
-                                    Margin="16,0,16,0">
+                                    Margin="18,0,18,0">
                                     <TextBlock
                                         x:Name="MenuSearchPrompt"
                                         FontSize="13.5"

@@ -196,7 +196,7 @@ public sealed class SnippetsScreen : IPaletteScreen
         var badges = new WrapPanel { Orientation = Orientation.Horizontal };
         if (!string.IsNullOrWhiteSpace(snippet.Keyword))
         {
-            badges.Children.Add(CreatePill(
+            badges.Children.Add(MakeStyledPill(
                 snippet.Keyword.Trim(),
                 theme,
                 monospace: true,
@@ -205,7 +205,7 @@ public sealed class SnippetsScreen : IPaletteScreen
 
         if (!snippet.Enabled)
         {
-            badges.Children.Add(CreatePill(L.T("Disabled", "已停用"), theme));
+            badges.Children.Add(MakeStyledPill(L.T("Disabled", "已停用"), theme));
         }
         else if (snippet.AutoExpand && !string.IsNullOrWhiteSpace(snippet.Keyword))
         {
@@ -213,16 +213,16 @@ public sealed class SnippetsScreen : IPaletteScreen
             var autoLabel = globalEnabled
                 ? L.T("⚡ Auto-Expand", "⚡ 自动展开")
                 : L.T("⚡ Auto-Expand (Paused in Settings)", "⚡ 自动展开（设置中未开启）");
-            badges.Children.Add(CreatePill(autoLabel, theme, accentTint: globalEnabled ? IconTint.Green : IconTint.Orange));
+            badges.Children.Add(MakeStyledPill(autoLabel, theme, accentTint: globalEnabled ? IconTint.Green : IconTint.Orange));
         }
         else
         {
-            badges.Children.Add(CreatePill(L.T("Manual", "手动插入"), theme));
+            badges.Children.Add(MakeStyledPill(L.T("Manual", "手动插入"), theme));
         }
 
         if (extractedArgs.Count > 0)
         {
-            badges.Children.Add(CreatePill(
+            badges.Children.Add(MakeStyledPill(
                 L.T($"{extractedArgs.Count} Argument(s)", $"{extractedArgs.Count} 个动态参数"),
                 theme,
                 accentTint: IconTint.Blue));
@@ -231,7 +231,7 @@ public sealed class SnippetsScreen : IPaletteScreen
         foreach (var tag in snippet.Tags)
         {
             if (string.IsNullOrWhiteSpace(tag)) continue;
-            badges.Children.Add(CreatePill("#" + tag.Trim(), theme));
+            badges.Children.Add(MakeStyledPill("#" + tag.Trim(), theme));
         }
 
         headerBlock.Children.Add(badges);
@@ -278,15 +278,9 @@ public sealed class SnippetsScreen : IPaletteScreen
             });
         }
 
-        previewSection.Children.Add(new Border
-        {
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 10),
-            Child = expandedCardBody,
-        });
+        previewSection.Children.Add(PreviewUi.CreateGlassCard(
+            expandedCardBody,
+            padding: new Thickness(12, 10)));
         stack.Children.Add(previewSection);
 
         // Raw Template Card
@@ -298,23 +292,18 @@ public sealed class SnippetsScreen : IPaletteScreen
             FontWeight = FontWeight.SemiBold,
             Foreground = theme.TextSecondary,
         });
-        rawSection.Children.Add(new Border
-        {
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-            Background = theme.ControlSurface,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 9),
-            Child = new SelectableTextBlock
+        rawSection.Children.Add(PreviewUi.CreateGlassCard(
+            new SelectableTextBlock
             {
                 Text = snippet.Content,
                 FontFamily = PaletteTheme.MonoFont,
                 FontSize = 11.5,
                 LineHeight = 17,
-                Foreground = theme.TextSecondary,
+                Foreground = theme.InlineCodeInk,
                 TextWrapping = TextWrapping.Wrap,
             },
-        });
+            padding: new Thickness(12, 9),
+            cornerRadius: PaletteTheme.Radius.CodeBlock));
         stack.Children.Add(rawSection);
 
         // Information block
@@ -348,7 +337,7 @@ public sealed class SnippetsScreen : IPaletteScreen
             theme));
         stack.Children.Add(infoSection);
 
-        return new ScrollViewer
+        var scroller = new ScrollViewer
         {
             Focusable = false,
             Padding = new Thickness(16, 10, 16, 14),
@@ -356,6 +345,8 @@ public sealed class SnippetsScreen : IPaletteScreen
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Content = stack,
         };
+        EdgeDissolve.AttachToScrollViewer(scroller, topBand: 32, bottomBand: 28);
+        return scroller;
     }
 
     public void Deactivate()
@@ -539,38 +530,18 @@ public sealed class SnippetsScreen : IPaletteScreen
         _host.Dismiss();
     }
 
-    private static Border CreatePill(string text, PaletteTheme theme, bool monospace = false, IconTint? accentTint = null)
+    private static Border MakeStyledPill(string text, PaletteTheme theme, bool monospace = false, IconTint? accentTint = null)
     {
-        IBrush background = theme.ControlSurface;
-        IBrush foreground = theme.TextSecondary;
-        IBrush border = theme.CardStroke;
-
-        if (accentTint is { } tint)
-        {
-            var (top, _) = PaletteTheme.TileFill(tint);
-            var alpha = theme.IsDark ? (byte)46 : (byte)36;
-            var strokeAlpha = theme.IsDark ? (byte)96 : (byte)80;
-            background = new SolidColorBrush(Color.FromArgb(alpha, top.R, top.G, top.B));
-            border = new SolidColorBrush(Color.FromArgb(strokeAlpha, top.R, top.G, top.B));
-            foreground = theme.TextPrimary;
-        }
-
-        return new Border
-        {
-            CornerRadius = new CornerRadius(7),
-            Background = background,
-            BorderBrush = border,
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(8, 3),
-            Margin = new Thickness(0, 0, 6, 4),
-            Child = new TextBlock
-            {
-                Text = text,
-                FontFamily = monospace ? PaletteTheme.MonoFont : FontFamily.Default,
-                FontSize = 11.5,
-                FontWeight = monospace ? FontWeight.Medium : FontWeight.Normal,
-                Foreground = foreground,
-            },
-        };
+        var pill = PreviewUi.MakePill(
+            text,
+            theme,
+            fontSize: 11.5,
+            cornerRadius: PaletteTheme.Radius.KeyCap,
+            foreground: accentTint.HasValue ? theme.TextPrimary : theme.TextSecondary,
+            background: accentTint is { } tint ? theme.TintedSurface(tint) : theme.ControlSurface,
+            borderBrush: accentTint is { } strokeTint ? theme.TintedBorder(strokeTint) : null,
+            monospace: monospace);
+        pill.Margin = new Thickness(0, 0, 6, 4);
+        return pill;
     }
 }

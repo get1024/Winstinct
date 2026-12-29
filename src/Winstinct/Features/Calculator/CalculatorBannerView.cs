@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -11,12 +12,22 @@ using Winstinct.UI;
 namespace Winstinct.Features.Calculator;
 
 /// <summary>
-/// Liquid Glass inline calculation card (~64 DIP height) hosted inside
-/// <see cref="PaletteWindow"/>'s TopBannerHost above launcher results.
+/// Liquid Glass two-column inline calculation card matching Tinycast <c>CalculatorCard</c>:
+/// centered expression (left) → muted arrow → bold result (right) with concise sub-label pills below.
+/// Enter or clicking the card copies directly without a redundant inline Copy chip.
 /// </summary>
 public sealed class CalculatorBannerView : Border
 {
-    public const double BannerHeight = 64;
+    public const double BannerHeight = 104;
+
+    protected override Type StyleKeyOverride => typeof(Border);
+
+    private static readonly HashSet<string> ConnectorTokens = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "to", "of", "off", "on", "as", "from", "ago", "at", "tip", "ratio", "average", "avg",
+        "mean", "sum", "total", "round", "nearest", "and", "is", "what", "the", "next", "last",
+        "+", "-", "*", "/", "×", "÷", "^", "→", "->", "mod", "=",
+    };
 
     private readonly AppCore _core;
     private readonly CalculatorResult _result;
@@ -30,153 +41,75 @@ public sealed class CalculatorBannerView : Border
         _theme = theme;
         _host = host;
 
-        Height = BannerHeight;
-        CornerRadius = new CornerRadius(14);
-        BorderThickness = new Thickness(1);
-        Background = theme.CardFill;
-        BorderBrush = theme.CardStroke;
-        Padding = new Thickness(14, 8, 12, 8);
+        Classes.Add("glass-card");
+        MinHeight = BannerHeight;
+        Padding = new Thickness(PaletteTheme.Spacing.Xl, 18);
         Cursor = new Cursor(StandardCursorType.Hand);
 
-        var grid = new Grid { ColumnSpacing = 14 };
+        var grid = new Grid { ColumnSpacing = 0 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        // Left column: formatted expression + subtle localized result type pill.
-        var left = new StackPanel
-        {
-            VerticalAlignment = VerticalAlignment.Center,
-            Spacing = 5,
-        };
-
-        var expressionText = new TextBlock
-        {
-            Text = result.Expression,
-            FontSize = 13.5,
-            FontWeight = FontWeight.Medium,
-            Foreground = theme.TextPrimary,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxLines = 1,
-        };
+        // Left column: centered expression + concise borderless sub-label pill.
+        var expressionText = BuildHighlightedExpression(result.Expression, theme);
         ToolTip.SetTip(expressionText, result.Expression);
-        left.Children.Add(expressionText);
 
-        var metaRow = new Grid
+        var leftColumn = BuildColumn(expressionText, ResolveSourceBadge(result), theme);
+        Grid.SetColumn(leftColumn, 0);
+        grid.Children.Add(leftColumn);
+
+        // Center divider: muted right arrow.
+        var arrow = new TextBlock
         {
-            ColumnSpacing = 6,
+            Text = "\uE72A",
+            FontFamily = PaletteTheme.GlyphFont,
+            FontSize = 16,
+            FontWeight = FontWeight.SemiBold,
+            Foreground = theme.TextTertiary,
+            HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(PaletteTheme.Spacing.Sm, 0),
         };
-        metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(arrow, 1);
+        grid.Children.Add(arrow);
 
-        var kindPill = new Border
-        {
-            CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(7, 1.5, 7, 1.5),
-            Background = theme.ControlSurface,
-            BorderBrush = theme.Border,
-            BorderThickness = new Thickness(1),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock
-            {
-                Text = FormatKindLabel(result.Kind),
-                FontSize = 11,
-                FontWeight = FontWeight.SemiBold,
-                Foreground = theme.TextSecondary,
-                VerticalAlignment = VerticalAlignment.Center,
-            },
-        };
-        Grid.SetColumn(kindPill, 0);
-        metaRow.Children.Add(kindPill);
-
-        if (FormatConversionHint(result) is { } hint)
-        {
-            var hintText = new TextBlock
-            {
-                Text = hint,
-                FontSize = 11.5,
-                Foreground = theme.TextTertiary,
-                VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxLines = 1,
-            };
-            Grid.SetColumn(hintText, 1);
-            metaRow.Children.Add(hintText);
-        }
-
-        left.Children.Add(metaRow);
-        Grid.SetColumn(left, 0);
-        grid.Children.Add(left);
-
-        // Right column: optional color swatch + bold crisp formatted answer + subtle "↵ Copy" chip.
-        var right = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            VerticalAlignment = VerticalAlignment.Center,
-            Spacing = 10,
-        };
-
-        if (result.Kind == CalculatorResultKind.Color && result.Color is { } rgba)
-        {
-            right.Children.Add(CreateColorSwatch(rgba, theme));
-        }
-
-        var answerFontSize = result.FormattedAnswer.Length switch
-        {
-            > 38 => 14.5,
-            > 26 => 17.5,
-            _ => 22.0,
-        };
-
+        // Right column: optional color swatch + centered bold result + concise sub-label pill.
         var answerText = new TextBlock
         {
             Text = result.FormattedAnswer,
-            FontSize = answerFontSize,
+            FontSize = ComputeValueFontSize(result.FormattedAnswer),
             FontWeight = FontWeight.Bold,
             Foreground = theme.TextPrimary,
+            HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 1,
-            MaxWidth = 370,
         };
         ToolTip.SetTip(answerText, result.FormattedAnswer);
-        right.Children.Add(answerText);
 
-        var copyChip = new Border
+        Control rightPrimary = answerText;
+        if (result.Kind == CalculatorResultKind.Color && result.Color is { } rgba)
         {
-            Height = 24,
-            Padding = new Thickness(8, 0, 8, 0),
-            CornerRadius = new CornerRadius(7),
-            Background = theme.KeyCapFill,
-            BorderBrush = theme.KeyCapStroke,
-            BorderThickness = new Thickness(1),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock
+            rightPrimary = new StackPanel
             {
-                Text = "↵ " + L.Copy,
-                FontSize = 11.5,
-                FontWeight = FontWeight.Medium,
-                Foreground = theme.TextSecondary,
+                Orientation = Orientation.Horizontal,
+                Spacing = PaletteTheme.Spacing.Md,
+                HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
-            },
-        };
-        right.Children.Add(copyChip);
+                Children = { CreateColorSwatch(rgba, theme), answerText },
+            };
+        }
 
-        Grid.SetColumn(right, 1);
-        grid.Children.Add(right);
+        var rightColumn = BuildColumn(rightPrimary, ResolveTargetBadge(result), theme);
+        Grid.SetColumn(rightColumn, 2);
+        grid.Children.Add(rightColumn);
 
         Child = grid;
 
-        PointerEntered += (_, _) =>
-        {
-            Background = _theme.Selection;
-            BorderBrush = _theme.SelectionStroke;
-        };
-        PointerExited += (_, _) =>
-        {
-            Background = _theme.CardFill;
-            BorderBrush = _theme.CardStroke;
-        };
+        PointerEntered += (_, _) => Background = _theme.RowHover;
+        PointerExited += (_, _) => ClearValue(BackgroundProperty);
         PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
@@ -184,6 +117,132 @@ public sealed class CalculatorBannerView : Border
             ActivateResult(_core, _result, _host);
         };
     }
+
+    private static StackPanel BuildColumn(Control primary, string? badge, PaletteTheme theme)
+    {
+        var column = new StackPanel
+        {
+            Spacing = PaletteTheme.Spacing.Md,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(PaletteTheme.Spacing.Md, 0),
+        };
+        column.Children.Add(primary);
+
+        if (!string.IsNullOrWhiteSpace(badge))
+        {
+            var pill = PreviewUi.MakePill(
+                badge,
+                theme,
+                fontSize: PaletteTheme.Typography.KeyCap,
+                cornerRadius: PaletteTheme.Radius.KeyCap);
+            pill.Padding = new Thickness(PaletteTheme.Spacing.Sm, PaletteTheme.Spacing.Xxs);
+            pill.HorizontalAlignment = HorizontalAlignment.Center;
+            column.Children.Add(pill);
+        }
+
+        return column;
+    }
+
+    private static TextBlock BuildHighlightedExpression(string expression, PaletteTheme theme)
+    {
+        var block = new TextBlock
+        {
+            FontSize = ComputeValueFontSize(expression),
+            FontWeight = FontWeight.Medium,
+            Foreground = theme.TextPrimary,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1,
+        };
+
+        if (string.IsNullOrEmpty(expression)) return block;
+
+        var inlines = block.Inlines;
+        if (inlines is null)
+        {
+            block.Text = expression;
+            return block;
+        }
+
+        var words = expression.Split(' ');
+        for (var i = 0; i < words.Length; i++)
+        {
+            if (i > 0) inlines.Add(new Run(" "));
+            var word = words[i];
+            if (word.Length == 0) continue;
+
+            if (IsConnector(word, i, words))
+            {
+                inlines.Add(new Run(word) { Foreground = theme.TextTertiary });
+            }
+            else if (word.IndexOfAny(['(', ')']) >= 0)
+            {
+                foreach (var ch in word)
+                {
+                    inlines.Add(new Run(ch.ToString())
+                    {
+                        Foreground = ch is '(' or ')' ? theme.TextTertiary : theme.TextPrimary,
+                    });
+                }
+            }
+            else
+            {
+                inlines.Add(new Run(word) { Foreground = theme.TextPrimary });
+            }
+        }
+
+        return block;
+    }
+
+    private static bool IsConnector(string word, int index, string[] words)
+    {
+        if (ConnectorTokens.Contains(word)) return true;
+        if (word.Equals("in", StringComparison.OrdinalIgnoreCase)
+            && index > 0
+            && index + 1 < words.Length)
+        {
+            return !words[index + 1].Equals("in", StringComparison.OrdinalIgnoreCase);
+        }
+        return false;
+    }
+
+    private static double ComputeValueFontSize(string text) => text.Length switch
+    {
+        <= 12 => 32.0,
+        <= 18 => 26.0,
+        <= 26 => 21.0,
+        <= 34 => 17.5,
+        _ => 15.0,
+    };
+
+    private static string ResolveSourceBadge(CalculatorResult result)
+    {
+        if (!string.IsNullOrWhiteSpace(result.SourceBadge))
+        {
+            return LocalizeStandardBadge(result.SourceBadge);
+        }
+        return FormatKindLabel(result.Kind);
+    }
+
+    private static string ResolveTargetBadge(CalculatorResult result)
+    {
+        if (!string.IsNullOrWhiteSpace(result.TargetBadge))
+        {
+            return LocalizeStandardBadge(result.TargetBadge);
+        }
+        return L.T("Result", "结果");
+    }
+
+    private static string LocalizeStandardBadge(string badge) => badge switch
+    {
+        "Expression" => L.T("Expression", "表达式"),
+        "Result" => L.T("Result", "结果"),
+        "Number" => L.T("Number", "数值"),
+        _ => badge,
+    };
 
     /// <summary>Evaluates <paramref name="query"/> and builds an inline banner card if actionable, or null otherwise.</summary>
     public static CalculatorBannerView? TryCreate(AppCore core, string query, PaletteTheme theme, IPaletteHost host)
@@ -232,32 +291,11 @@ public sealed class CalculatorBannerView : Border
         _ => L.T("Math", "数学"),
     };
 
-    private static string? FormatConversionHint(CalculatorResult result)
-    {
-        if (string.IsNullOrWhiteSpace(result.SourceBadge) || string.IsNullOrWhiteSpace(result.TargetBadge))
-        {
-            return null;
-        }
-
-        if (string.Equals(result.SourceBadge, "Expression", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(result.TargetBadge, "Result", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        if (string.Equals(result.SourceBadge, result.TargetBadge, StringComparison.OrdinalIgnoreCase))
-        {
-            return result.SourceBadge;
-        }
-
-        return $"{result.SourceBadge} → {result.TargetBadge}";
-    }
-
     private static Border CreateColorSwatch(RgbaColor rgba, PaletteTheme theme) => new()
     {
-        Width = 28,
-        Height = 28,
-        CornerRadius = new CornerRadius(8),
+        Width = 24,
+        Height = 24,
+        CornerRadius = new CornerRadius(PaletteTheme.Radius.Thumbnail),
         BorderThickness = new Thickness(1),
         BorderBrush = theme.CardStroke,
         VerticalAlignment = VerticalAlignment.Center,

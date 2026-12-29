@@ -37,6 +37,7 @@ public sealed class AutomationsScreen(AppCore core, IPaletteHost host) : IPalett
     public bool UsesSplitPane => true;
     public string? EmptyMessage => L.T("No automations found", "未找到自动化脚本或计划任务");
     public string? FilterButtonTitle => FilterLabel(_filter);
+    public string? FilterButtonGlyph => FilterGlyph(_filter);
     public int ActiveFilterIndex => (int)_filter;
     public IReadOnlyList<Row> Rows { get; private set; } = [];
     public event Action? RowsChanged;
@@ -161,22 +162,9 @@ public sealed class AutomationsScreen(AppCore core, IPaletteHost host) : IPalett
             Foreground = theme.TextPrimary,
             TextWrapping = TextWrapping.Wrap,
         });
-        titleStack.Children.Add(new Border
-        {
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Background = theme.ControlSurface,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(7),
-            Padding = new Thickness(7, 2),
-            Child = new TextBlock
-            {
-                Text = entry.KindLabel,
-                FontSize = 11,
-                FontWeight = FontWeight.Medium,
-                Foreground = theme.TextSecondary,
-            },
-        });
+        var kindPill = PreviewUi.MakePill(entry.KindLabel, theme, fontSize: 11);
+        kindPill.HorizontalAlignment = HorizontalAlignment.Left;
+        titleStack.Children.Add(kindPill);
         Grid.SetColumn(titleStack, 1);
         header.Children.Add(titleStack);
         stack.Children.Add(header);
@@ -206,23 +194,18 @@ public sealed class AutomationsScreen(AppCore core, IPaletteHost host) : IPalett
             ? TryReadScriptPreview(entry.Target) ?? entry.Target
             : entry.Target;
 
-        targetSection.Children.Add(new Border
-        {
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-            Padding = new Thickness(12, 10),
-            Child = new SelectableTextBlock
+        targetSection.Children.Add(PreviewUi.CreateGlassCard(
+            new SelectableTextBlock
             {
                 Text = previewContent,
                 FontFamily = PaletteTheme.MonoFont,
                 FontSize = 11.5,
                 LineHeight = 17,
-                Foreground = theme.TextPrimary,
+                Foreground = theme.InlineCodeInk,
                 TextWrapping = TextWrapping.Wrap,
             },
-        });
+            padding: new Thickness(12, 10),
+            cornerRadius: PaletteTheme.Radius.CodeBlock));
         stack.Children.Add(targetSection);
 
         var info = new StackPanel { Spacing = 0 };
@@ -246,7 +229,7 @@ public sealed class AutomationsScreen(AppCore core, IPaletteHost host) : IPalett
         }
         stack.Children.Add(info);
 
-        return new ScrollViewer
+        var scroller = new ScrollViewer
         {
             Focusable = false,
             Padding = new Thickness(16, 10, 16, 14),
@@ -254,6 +237,8 @@ public sealed class AutomationsScreen(AppCore core, IPaletteHost host) : IPalett
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             Content = stack,
         };
+        EdgeDissolve.AttachToScrollViewer(scroller, topBand: 32, bottomBand: 28);
+        return scroller;
     }
 
     public void Deactivate()
@@ -385,6 +370,13 @@ public sealed class AutomationsScreen(AppCore core, IPaletteHost host) : IPalett
         AutomationFilter.Scripts => L.T("Scripts", "脚本"),
         AutomationFilter.ScheduledTasks => L.T("Scheduled Tasks", "计划任务"),
         _ => L.FilterAll,
+    };
+
+    private static string FilterGlyph(AutomationFilter filter) => filter switch
+    {
+        AutomationFilter.Scripts => "\uE756",
+        AutomationFilter.ScheduledTasks => "\uE823",
+        _ => "\uE8FD",
     };
 
     private static string GlyphFor(AutomationKind kind) => kind switch

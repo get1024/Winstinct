@@ -21,26 +21,18 @@ namespace Winstinct.Features.SystemActions;
 /// </summary>
 public sealed class SystemActionConfirmScreen : IPaletteScreen
 {
-    private static readonly IBrush ConfirmCapFill = new SolidColorBrush(Color.FromArgb(52, 255, 255, 255));
-    private static readonly IBrush ConfirmCapBorder = new SolidColorBrush(Color.FromArgb(185, 255, 255, 255));
-
     private readonly IPaletteHost _host;
     private readonly SystemActionInfo _action;
     private readonly Action _onConfirm;
     private readonly bool _dismissOnCancel;
 
     private readonly Grid _root;
-    private readonly Border _card;
-    private readonly Border _iconRing;
+    private readonly Border _iconTile;
+    private readonly TextBlock _iconGlyph;
     private readonly TextBlock _titleText;
     private readonly TextBlock _descriptionText;
-    private readonly Border _hintPill;
-    private readonly TextBlock _hintText;
     private readonly Button _cancelButton;
-    private readonly TextBlock _cancelLabel;
-    private readonly KeyCaps _cancelCaps;
     private readonly Button _confirmButton;
-    private readonly KeyCaps _confirmCaps;
 
     private bool _initialized;
     private bool _completed;
@@ -69,126 +61,92 @@ public sealed class SystemActionConfirmScreen : IPaletteScreen
 
         var displayName = L.IsChinese ? action.ChineseName : action.Name;
 
-        // Warning tile framed inside a subtle red ring.
-        var iconTile = new Border
+        // Tinycast DialogSymbol: 52×52 rounded tile (r=16) with translucent tone fill + subject glyph (28pt).
+        _iconGlyph = new TextBlock
         {
-            Width = 50,
-            Height = 50,
-            CornerRadius = new CornerRadius(14),
-            Background = PaletteTheme.TileBrush(IconTint.Red),
-            Child = new TextBlock
-            {
-                Text = action.Glyph,
-                FontFamily = PaletteTheme.GlyphFont,
-                FontSize = 23,
-                Foreground = Brushes.White,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            },
-        };
-
-        _iconRing = new Border
-        {
-            Width = 64,
-            Height = 64,
-            CornerRadius = new CornerRadius(20),
-            BorderThickness = new Thickness(1),
+            Text = action.Glyph,
+            FontFamily = PaletteTheme.GlyphFont,
+            FontSize = PaletteTheme.Size.DialogSymbol,
             HorizontalAlignment = HorizontalAlignment.Center,
-            Child = iconTile,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        _iconTile = new Border
+        {
+            Width = PaletteTheme.Size.DialogSymbolContainer,
+            Height = PaletteTheme.Size.DialogSymbolContainer,
+            CornerRadius = new CornerRadius(PaletteTheme.Radius.DialogSymbol),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Child = _iconGlyph,
         };
 
         _titleText = new TextBlock
         {
             Text = L.T($"Confirm {displayName}?", $"确认执行“{displayName}”？"),
-            FontSize = 18,
+            FontSize = PaletteTheme.Typography.PanelTitle,
             FontWeight = FontWeight.SemiBold,
-            TextAlignment = TextAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
-            HorizontalAlignment = HorizontalAlignment.Center,
         };
 
         _descriptionText = new TextBlock
         {
             Text = DescribeImpact(action.Id),
-            FontSize = 13,
-            LineHeight = 19,
-            TextAlignment = TextAlignment.Center,
+            FontSize = PaletteTheme.Typography.RowTitle,
+            LineHeight = 20,
             TextWrapping = TextWrapping.Wrap,
-            MaxWidth = 390,
-            HorizontalAlignment = HorizontalAlignment.Center,
         };
 
-        _hintText = new TextBlock
+        var copyStack = new StackPanel
         {
-            Text = L.T("Press Enter to continue, or Esc to cancel.", "按 Enter 确认执行，按 Esc 取消。"),
-            FontSize = 11.5,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        _hintPill = new Border
-        {
-            CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(10, 4),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Child = _hintText,
+            Spacing = PaletteTheme.Spacing.Sm,
+            Children = { _titleText, _descriptionText },
         };
 
-        _cancelButton = CreateActionButton(
+        var contentStack = new StackPanel
+        {
+            Spacing = PaletteTheme.Spacing.Xxl,
+            Margin = new Thickness(PaletteTheme.Spacing.Xs, PaletteTheme.Spacing.Xs, PaletteTheme.Spacing.Xs, 0),
+            Children = { _iconTile, copyStack },
+        };
+
+        _cancelButton = PreviewUi.CreateModalButton(
             L.Cancel,
-            minWidth: 112,
-            leftPadding: 14,
-            labelForeground: null,
+            ModalButtonRole.Cancel,
             Cancel,
-            out _cancelLabel,
-            out _cancelCaps);
+            fillsWidth: true,
+            tooltip: "Esc");
 
-        _confirmButton = CreateActionButton(
+        _confirmButton = PreviewUi.CreateModalButton(
             displayName,
-            minWidth: 138,
-            leftPadding: 16,
-            labelForeground: Brushes.White,
+            ModalButtonRole.Destructive,
             Confirm,
-            out _,
-            out _confirmCaps);
-        _confirmButton.Background = PaletteTheme.TileBrush(IconTint.Red);
+            fillsWidth: true,
+            tooltip: "↵");
 
-        var actionsRow = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 10,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, 6, 0, 0),
-        };
+        var actionsRow = new Grid { ColumnSpacing = PaletteTheme.Spacing.Md };
+        actionsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        actionsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         actionsRow.Children.Add(_cancelButton);
+        Grid.SetColumn(_confirmButton, 1);
         actionsRow.Children.Add(_confirmButton);
 
         var cardStack = new StackPanel
         {
-            Spacing = 12,
-            HorizontalAlignment = HorizontalAlignment.Center,
+            Spacing = PaletteTheme.Spacing.Xxl,
+            Children = { contentStack, actionsRow },
         };
-        cardStack.Children.Add(_iconRing);
-        cardStack.Children.Add(_titleText);
-        cardStack.Children.Add(_descriptionText);
-        cardStack.Children.Add(_hintPill);
-        cardStack.Children.Add(actionsRow);
 
-        _card = new Border
-        {
-            MaxWidth = 480,
-            MinWidth = 380,
-            CornerRadius = new CornerRadius(18),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(28, 24),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = cardStack,
-        };
+        var card = PreviewUi.CreateGlassCard(
+            cardStack,
+            padding: new Thickness(PaletteTheme.Spacing.DialogInset),
+            cornerRadius: PaletteTheme.Radius.Dialog);
+        card.Width = PaletteTheme.Size.DialogWidth;
+        card.HorizontalAlignment = HorizontalAlignment.Center;
+        card.VerticalAlignment = VerticalAlignment.Center;
 
         _root = new Grid
         {
             Margin = new Thickness(24, 12, 24, 12),
-            Children = { _card },
+            Children = { card },
         };
 
         ApplyTheme(_host.CurrentTheme);
@@ -285,81 +243,10 @@ public sealed class SystemActionConfirmScreen : IPaletteScreen
 
     private void ApplyTheme(PaletteTheme theme)
     {
-        _card.Background = theme.CardFill;
-        _card.BorderBrush = theme.CardStroke;
-
-        _iconRing.Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)36 : (byte)26, 255, 69, 58));
-        _iconRing.BorderBrush = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)96 : (byte)76, 255, 69, 58));
-
+        _iconTile.Background = theme.DangerSurface;
+        _iconGlyph.Foreground = theme.Destructive;
         _titleText.Foreground = theme.TextPrimary;
         _descriptionText.Foreground = theme.TextSecondary;
-
-        _hintPill.Background = theme.ControlSurface;
-        _hintPill.BorderBrush = theme.CardStroke;
-        _hintText.Foreground = theme.TextTertiary;
-
-        _cancelLabel.Foreground = theme.TextPrimary;
-        _cancelButton.Background = theme.ControlSurface;
-        _cancelButton.BorderBrush = theme.CardStroke;
-        _cancelCaps.Bind(["Esc"], theme);
-
-        _confirmButton.BorderBrush = theme.SelectionStroke;
-        _confirmCaps.Bind(["↵"], PaletteTheme.Dark);
-        foreach (var child in _confirmCaps.Children)
-        {
-            if (child is Border capBorder)
-            {
-                capBorder.Background = ConfirmCapFill;
-                capBorder.BorderBrush = ConfirmCapBorder;
-                if (capBorder.Child is TextBlock capText)
-                {
-                    capText.Foreground = Brushes.White;
-                }
-            }
-        }
-    }
-
-    private static Button CreateActionButton(
-        string text,
-        double minWidth,
-        double leftPadding,
-        IBrush? labelForeground,
-        Action onClick,
-        out TextBlock label,
-        out KeyCaps caps)
-    {
-        label = new TextBlock
-        {
-            Text = text,
-            FontSize = 13,
-            FontWeight = FontWeight.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        if (labelForeground is not null) label.Foreground = labelForeground;
-
-        caps = new KeyCaps { Filled = false };
-        var row = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 7,
-            VerticalAlignment = VerticalAlignment.Center,
-            Children = { label, caps },
-        };
-
-        var button = new Button
-        {
-            Height = 36,
-            MinWidth = minWidth,
-            Padding = new Thickness(leftPadding, 0, 10, 0),
-            CornerRadius = new CornerRadius(10),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Content = row,
-        };
-        button.Click += (_, _) => onClick();
-        return button;
     }
 
     private static string DescribeImpact(SystemActionId id) => id switch

@@ -135,7 +135,9 @@ public sealed class QuickActionsScreen : IPaletteScreen
 
         if (selectedRow is not CustomRow { Tag: ActionRowTag tag })
         {
-            return null;
+            return PreviewUi.BuildEmptyPreview(
+                L.T("Select a Quick Action to preview its prompt and run it", "选择一个 AI 快捷操作查看提示词并运行"),
+                theme);
         }
 
         var entry = tag.Entry;
@@ -207,14 +209,8 @@ public sealed class QuickActionsScreen : IPaletteScreen
             FontWeight = FontWeight.SemiBold,
             Foreground = theme.TextTertiary,
         });
-        stack.Children.Add(new Border
-        {
-            CornerRadius = new CornerRadius(10),
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(11, 9),
-            Child = new SelectableTextBlock
+        stack.Children.Add(PreviewUi.CreateGlassCard(
+            new SelectableTextBlock
             {
                 Text = entry.PromptTemplate,
                 FontSize = 12.2,
@@ -222,7 +218,7 @@ public sealed class QuickActionsScreen : IPaletteScreen
                 Foreground = theme.TextPrimary,
                 TextWrapping = TextWrapping.Wrap,
             },
-        });
+            padding: new Thickness(11, 9)));
 
         // Clipboard / Source text preview
         var clip = WindowsTextInjector.TryGetClipboardText();
@@ -238,14 +234,8 @@ public sealed class QuickActionsScreen : IPaletteScreen
             ? L.T("Clipboard is empty — copy any text first to transform it with this action.", "剪贴板为空 — 请先复制或选中一段文本。")
             : clip.Length > 260 ? clip[..260].TrimEnd() + "…" : clip;
 
-        stack.Children.Add(new Border
-        {
-            CornerRadius = new CornerRadius(10),
-            Background = theme.CardFill,
-            BorderBrush = theme.CardStroke,
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(11, 9),
-            Child = new TextBlock
+        stack.Children.Add(PreviewUi.CreateGlassCard(
+            new TextBlock
             {
                 Text = clipDisplay,
                 FontFamily = string.IsNullOrWhiteSpace(clip) ? FontFamily.Default : PaletteTheme.MonoFont,
@@ -254,18 +244,32 @@ public sealed class QuickActionsScreen : IPaletteScreen
                 Foreground = string.IsNullOrWhiteSpace(clip) ? theme.TextTertiary : theme.TextSecondary,
                 TextWrapping = TextWrapping.Wrap,
             },
-        });
+            padding: new Thickness(11, 9)));
 
         // Action buttons
         var btns = new WrapPanel { Orientation = Orientation.Horizontal };
-        btns.Children.Add(MakePreviewButton("\uE768", L.T("Run Action", "立即运行"), theme, tint, accent: true, () =>
-            QuickActionsFeature.RunQuickAction(_core, entry.Id, _host)));
-        btns.Children.Add(MakePreviewButton("\uE8A1", L.T("Preview Diff", "对比面板"), theme, tint, accent: false, () =>
-            QuickActionsFeature.RunQuickAction(_core, entry.Id, _host, forcePreviewDiff: true)));
-        btns.Children.Add(MakePreviewButton("\uE70F", L.Edit, theme, tint, accent: false, () => OpenEditor(entry)));
+        var runBtn = PreviewUi.CreateModalButton(
+            L.T("Run Action", "立即运行"),
+            ModalButtonRole.Primary,
+            onClick: () => QuickActionsFeature.RunQuickAction(_core, entry.Id, _host));
+        runBtn.Margin = new Thickness(0, 0, 6, 4);
+        var diffBtn = PreviewUi.CreateModalButton(
+            L.T("Preview Diff", "对比面板"),
+            ModalButtonRole.Secondary,
+            onClick: () => QuickActionsFeature.RunQuickAction(_core, entry.Id, _host, forcePreviewDiff: true));
+        diffBtn.Margin = new Thickness(0, 0, 6, 4);
+        var editBtn = PreviewUi.CreateModalButton(
+            L.Edit,
+            ModalButtonRole.Secondary,
+            onClick: () => OpenEditor(entry));
+        editBtn.Margin = new Thickness(0, 0, 6, 4);
+
+        btns.Children.Add(runBtn);
+        btns.Children.Add(diffBtn);
+        btns.Children.Add(editBtn);
         stack.Children.Add(btns);
 
-        return new ScrollViewer
+        var scroller = new ScrollViewer
         {
             Focusable = false,
             Padding = new Thickness(14, 10, 14, 14),
@@ -273,6 +277,8 @@ public sealed class QuickActionsScreen : IPaletteScreen
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             Content = stack,
         };
+        EdgeDissolve.AttachToScrollViewer(scroller, topBand: 32, bottomBand: 28);
+        return scroller;
     }
 
     public void Deactivate() { }
@@ -436,58 +442,16 @@ public sealed class QuickActionsScreen : IPaletteScreen
     private static Border MakePill(string text, IconTint tint, PaletteTheme theme)
     {
         var (top, bottom) = PaletteTheme.TileFill(tint);
-        return new Border
-        {
-            CornerRadius = new CornerRadius(7),
-            Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)38 : (byte)24, top.R, top.G, top.B)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)102 : (byte)80, top.R, top.G, top.B)),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(7, 2),
-            Margin = new Thickness(0, 0, 5, 4),
-            Child = new TextBlock
-            {
-                Text = text,
-                FontSize = 10.8,
-                FontWeight = FontWeight.SemiBold,
-                Foreground = new SolidColorBrush(theme.IsDark ? top : bottom),
-            },
-        };
-    }
-
-    private static Button MakePreviewButton(
-        string glyph,
-        string label,
-        PaletteTheme theme,
-        IconTint tint,
-        bool accent,
-        Action onClick)
-    {
-        var fg = accent ? Brushes.White : theme.TextPrimary;
-        var btn = new Button
-        {
-            Height = 28,
-            Padding = new Thickness(10, 0),
-            Margin = new Thickness(0, 0, 6, 4),
-            CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1),
-            Background = accent ? PaletteTheme.TileBrush(tint) : theme.ControlSurface,
-            BorderBrush = accent ? PaletteTheme.Transparent : theme.CardStroke,
-            Focusable = false,
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 5,
-                VerticalAlignment = VerticalAlignment.Center,
-                Children =
-                {
-                    new TextBlock { Text = glyph, FontFamily = PaletteTheme.GlyphFont, FontSize = 11, Foreground = fg, VerticalAlignment = VerticalAlignment.Center },
-                    new TextBlock { Text = label, FontSize = 11.5, FontWeight = FontWeight.Medium, Foreground = fg, VerticalAlignment = VerticalAlignment.Center },
-                },
-            },
-        };
-        btn.Click += (_, _) => onClick();
-        return btn;
+        var pill = PreviewUi.MakePill(
+            text,
+            theme,
+            fontSize: 11,
+            cornerRadius: PaletteTheme.Radius.KeyCap,
+            foreground: new SolidColorBrush(theme.IsDark ? top : bottom),
+            background: theme.TintedSurface(tint),
+            borderBrush: theme.TintedBorder(tint));
+        pill.Margin = new Thickness(0, 0, 5, 4);
+        return pill;
     }
 }
 
@@ -515,9 +479,12 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
     private readonly TextBlock _promptLabel;
     private readonly TextBox _promptBox;
     private readonly Button _langChip;
-    private readonly TextBlock _errorText;
+    private readonly ContentControl _errorHost;
     private readonly Button _cancelButton;
     private readonly Button _saveButton;
+
+    private string? _errorMessage;
+    private PaletteTheme _theme;
 
     public string Placeholder => string.Empty;
     public bool ShowSearchBox => false;
@@ -540,6 +507,7 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
         _host = host;
         _existing = existing;
         _onSaved = onSaved;
+        _theme = host.CurrentTheme;
 
         var root = new StackPanel
         {
@@ -570,19 +538,28 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
         header.Children.Add(_headerHint);
         root.Children.Add(header);
 
+        _errorHost = new ContentControl { IsVisible = false };
+        root.Children.Add(_errorHost);
+
         // Name + Alias
         var topFields = new Grid { ColumnSpacing = 12 };
         topFields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
         topFields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
 
         _nameLabel = MakeLabel(L.Name);
-        _nameBox = MakeInput(existing?.Name ?? string.Empty, L.T("e.g. Make Concise", "例如：精简措辞"));
+        _nameBox = PreviewUi.CreateFormTextBox(
+            watermark: L.T("e.g. Make Concise", "例如：精简措辞"),
+            text: existing?.Name);
         _nameBox.TextChanged += (_, _) => ClearError();
-        topFields.Children.Add(new StackPanel { Spacing = 4, Children = { _nameLabel, _nameBox } });
+        topFields.Children.Add(new StackPanel { Spacing = 4, Children = { _nameLabel, PreviewUi.CreateFormField(_nameBox) } });
 
         _aliasLabel = MakeLabel(L.T("Alias (optional)", "快捷别名（可选）"));
-        _aliasBox = MakeInput(existing?.Alias ?? string.Empty, L.T("e.g. short", "例如：short"), monospace: true);
-        var aliasStack = new StackPanel { Spacing = 4, Children = { _aliasLabel, _aliasBox } };
+        _aliasBox = PreviewUi.CreateFormTextBox(
+            watermark: L.T("e.g. short", "例如：short"),
+            text: existing?.Alias,
+            monospace: true,
+            fontSize: 12.5);
+        var aliasStack = new StackPanel { Spacing = 4, Children = { _aliasLabel, PreviewUi.CreateFormField(_aliasBox) } };
         Grid.SetColumn(aliasStack, 1);
         topFields.Children.Add(aliasStack);
         root.Children.Add(topFields);
@@ -598,7 +575,6 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Height = 32,
             FontSize = 12.5,
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
             ItemsSource = new List<string>
             {
                 L.T("Preview Diff Panel (Recommended)", "对比预览面板（推荐）"),
@@ -609,8 +585,12 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
         secondRow.Children.Add(new StackPanel { Spacing = 4, Children = { _modeLabel, _modeCombo } });
 
         _modelLabel = MakeLabel(L.T("Model Override (optional)", "指定模型（可选）"));
-        _modelBox = MakeInput(existing?.ModelOverride ?? string.Empty, L.T("Leave empty to use default model", "留空则使用默认模型"), monospace: true);
-        var modelStack = new StackPanel { Spacing = 4, Children = { _modelLabel, _modelBox } };
+        _modelBox = PreviewUi.CreateFormTextBox(
+            watermark: L.T("Leave empty to use default model", "留空则使用默认模型"),
+            text: existing?.ModelOverride,
+            monospace: true,
+            fontSize: 12.5);
+        var modelStack = new StackPanel { Spacing = 4, Children = { _modelLabel, PreviewUi.CreateFormField(_modelBox) } };
         Grid.SetColumn(modelStack, 1);
         secondRow.Children.Add(modelStack);
         root.Children.Add(secondRow);
@@ -621,79 +601,46 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
         promptHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         _promptLabel = MakeLabel(L.T("Prompt Template", "提示词模板"));
-        _langChip = new Button
-        {
-            Content = new TextBlock { Text = "+ {language}", FontFamily = PaletteTheme.MonoFont, FontSize = 11 },
-            Padding = new Thickness(7, 2),
-            CornerRadius = new CornerRadius(6),
-            BorderThickness = new Thickness(1),
-            Focusable = false,
-            Cursor = new Cursor(StandardCursorType.Hand),
-        };
-        _langChip.Click += (_, _) => InsertLanguagePlaceholder();
+        _promptLabel.VerticalAlignment = VerticalAlignment.Center;
+        _langChip = PreviewUi.CreateBarButton(
+            new TextBlock
+            {
+                Text = "+ {language}",
+                FontFamily = PaletteTheme.MonoFont,
+                FontSize = 11,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+            onClick: InsertLanguagePlaceholder,
+            rounded: true,
+            compact: true);
         Grid.SetColumn(_langChip, 1);
         promptHeader.Children.Add(_promptLabel);
         promptHeader.Children.Add(_langChip);
 
-        _promptBox = new TextBox
-        {
-            Text = existing?.PromptTemplate ?? string.Empty,
-            PlaceholderText = L.T(
+        _promptBox = PreviewUi.CreateFormTextBox(
+            watermark: L.T(
                 "Describe how Winstinct AI should transform the selected text. Return only the transformed output.",
                 "描述 Winstinct AI 应如何变换选中文本（支持 {language} 占位符）。"),
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
-            FontSize = 12.8,
-            MinHeight = 96,
-            MaxHeight = 124,
-            Padding = new Thickness(10, 8),
-            VerticalContentAlignment = VerticalAlignment.Top,
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-            BorderThickness = new Thickness(1),
-        };
+            text: existing?.PromptTemplate,
+            multiline: true,
+            fontSize: 12.8);
+        _promptBox.MinHeight = 96;
+        _promptBox.MaxHeight = 124;
         _promptBox.TextChanged += (_, _) => ClearError();
-        root.Children.Add(new StackPanel { Spacing = 4, Children = { promptHeader, _promptBox } });
+        root.Children.Add(new StackPanel { Spacing = 4, Children = { promptHeader, PreviewUi.CreateFormField(_promptBox, padding: new Thickness(10, 8)) } });
 
         // Footer
-        var footer = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 2, 0, 0) };
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        _errorText = new TextBlock
+        var footer = new StackPanel
         {
-            FontSize = 12,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextWrapping = TextWrapping.Wrap,
-            IsVisible = false,
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 2, 0, 0),
         };
-        footer.Children.Add(_errorText);
 
-        _cancelButton = new Button
-        {
-            Content = L.Cancel,
-            Padding = new Thickness(14, 6),
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-        };
-        _cancelButton.Click += (_, _) => Cancel();
-        Grid.SetColumn(_cancelButton, 1);
+        _cancelButton = PreviewUi.CreateModalButton(L.Cancel, ModalButtonRole.Cancel, Cancel);
+        _saveButton = PreviewUi.CreateModalButton(L.Save, ModalButtonRole.Primary, Save);
         footer.Children.Add(_cancelButton);
-
-        _saveButton = new Button
-        {
-            Content = L.Save,
-            Padding = new Thickness(18, 6),
-            FontWeight = FontWeight.SemiBold,
-            Foreground = Brushes.White,
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-            BorderThickness = new Thickness(1),
-            BorderBrush = PaletteTheme.Transparent,
-            Cursor = new Cursor(StandardCursorType.Hand),
-        };
-        _saveButton.Click += (_, _) => Save();
-        Grid.SetColumn(_saveButton, 2);
         footer.Children.Add(_saveButton);
         root.Children.Add(footer);
 
@@ -703,8 +650,9 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             Content = root,
         };
+        EdgeDissolve.AttachToScrollViewer(_body, topBand: 32, bottomBand: 28);
 
-        ApplyTheme(host.CurrentTheme);
+        ApplyTheme(_theme);
     }
 
     public void Update(string query)
@@ -818,21 +766,24 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
 
     private void ShowError(string msg)
     {
-        _errorText.Text = msg;
-        _errorText.IsVisible = true;
+        _errorMessage = msg;
+        _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", msg, NoticeBannerTone.Danger, _theme);
+        _errorHost.IsVisible = true;
     }
 
     private void ClearError()
     {
-        if (_errorText.IsVisible)
+        if (_errorHost.IsVisible)
         {
-            _errorText.IsVisible = false;
-            _errorText.Text = string.Empty;
+            _errorHost.IsVisible = false;
+            _errorHost.Content = null;
+            _errorMessage = null;
         }
     }
 
     private void ApplyTheme(PaletteTheme theme)
     {
+        _theme = theme;
         _headerTitle.Foreground = theme.TextPrimary;
         _headerHint.Foreground = theme.TextTertiary;
         _nameLabel.Foreground = theme.TextSecondary;
@@ -840,26 +791,13 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
         _modeLabel.Foreground = theme.TextSecondary;
         _modelLabel.Foreground = theme.TextSecondary;
         _promptLabel.Foreground = theme.TextSecondary;
-        _errorText.Foreground = theme.Destructive;
 
-        StyleBox(_nameBox, theme);
-        StyleBox(_aliasBox, theme);
-        StyleBox(_modelBox, theme);
-        StyleBox(_promptBox, theme);
+        if (_langChip.Content is TextBlock chipText) chipText.Foreground = theme.TextSecondary;
 
-        _modeCombo.Background = theme.ControlSurface;
-        _modeCombo.BorderBrush = theme.CardStroke;
-        _modeCombo.Foreground = theme.TextPrimary;
-
-        _langChip.Background = theme.KeyCapFill;
-        _langChip.BorderBrush = theme.KeyCapStroke;
-        if (_langChip.Content is TextBlock chipText) chipText.Foreground = theme.TextPrimary;
-
-        _cancelButton.Background = theme.ControlSurface;
-        _cancelButton.BorderBrush = theme.CardStroke;
-        _cancelButton.Foreground = theme.TextPrimary;
-
-        _saveButton.Background = PaletteTheme.TileBrush(IconTint.Pink);
+        if (_errorHost.IsVisible && !string.IsNullOrEmpty(_errorMessage))
+        {
+            _errorHost.Content = PreviewUi.CreateNoticeBanner("\uEA39", _errorMessage, NoticeBannerTone.Danger, theme);
+        }
     }
 
     private static TextBlock MakeLabel(string text) => new()
@@ -868,24 +806,4 @@ public sealed class QuickActionEditorScreen : IPaletteScreen
         FontSize = 12,
         FontWeight = FontWeight.SemiBold,
     };
-
-    private static TextBox MakeInput(string initial, string placeholder, bool monospace = false) => new()
-    {
-        Text = initial,
-        PlaceholderText = placeholder,
-        FontFamily = monospace ? PaletteTheme.MonoFont : FontFamily.Default,
-        FontSize = monospace ? 12.5 : 13.5,
-        Padding = new Thickness(10, 6),
-        CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl),
-        BorderThickness = new Thickness(1),
-    };
-
-    private static void StyleBox(TextBox box, PaletteTheme theme)
-    {
-        box.Background = theme.ControlSurface;
-        box.BorderBrush = theme.CardStroke;
-        box.Foreground = theme.TextPrimary;
-        box.CaretBrush = theme.TextPrimary;
-        box.PlaceholderForeground = theme.TextTertiary;
-    }
 }

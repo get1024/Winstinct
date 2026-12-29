@@ -66,50 +66,36 @@ internal static class BackupUiHelpers
         FontWeight = FontWeight.SemiBold,
     };
 
-    public static TextBox MakeTextBox(bool mono, bool isPassword = false) => new()
+    public static TextBox MakeTextBox(bool mono, bool isPassword = false)
     {
-        FontSize = mono ? 12.5 : 13.5,
-        FontFamily = mono ? PaletteTheme.MonoFont : FontFamily.Default,
-        PasswordChar = isPassword ? '•' : default,
-        Background = Brushes.Transparent,
-        BorderThickness = new Thickness(0),
-        Padding = new Thickness(0),
-        MinHeight = 20,
-        VerticalContentAlignment = VerticalAlignment.Center,
-        Classes = { "palette-search" },
-    };
-
-    public static Border MakeInputFrame(TextBox box) => new()
-    {
-        CornerRadius = new CornerRadius(10),
-        BorderThickness = new Thickness(1),
-        Padding = new Thickness(10, 6),
-        Child = box,
-    };
-
-    public static void StyleInput(TextBlock label, Border frame, TextBox box, PaletteTheme theme)
-    {
-        label.Foreground = theme.TextSecondary;
-        frame.Background = theme.ControlSurface;
-        frame.BorderBrush = theme.CardStroke;
-        box.Foreground = theme.TextPrimary;
-        box.CaretBrush = theme.TextPrimary;
+        var box = PreviewUi.CreateFormTextBox(
+            monospace: mono,
+            fontSize: mono ? 12.5 : 13.5);
+        if (isPassword) box.PasswordChar = '•';
+        return box;
     }
 
-    public static ScrollViewer WrapScrollRoot(Control content) => new()
+    public static Border MakeInputFrame(TextBox box) =>
+        PreviewUi.CreateFormField(box);
+
+    public static ScrollViewer WrapScrollRoot(Control content)
     {
-        Focusable = false,
-        Padding = new Thickness(22, 8, 22, 16),
-        HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
-        VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
-        Content = content,
-    };
+        var scroller = new ScrollViewer
+        {
+            Focusable = false,
+            Padding = new Thickness(22, 8, 22, 16),
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+            Content = content,
+        };
+        EdgeDissolve.AttachToScrollViewer(scroller, topBand: 32, bottomBand: 28);
+        return scroller;
+    }
 
     public static void PopulateCategoryGrid(
         Grid grid,
         Dictionary<BackupCategory, CheckBox> checks,
-        IReadOnlyList<(BackupCategory Category, string En, string Zh)> categories,
-        IBrush? foreground = null)
+        IReadOnlyList<(BackupCategory Category, string En, string Zh)> categories)
     {
         grid.Children.Clear();
         grid.RowDefinitions.Clear();
@@ -127,7 +113,6 @@ internal static class BackupUiHelpers
                 IsChecked = true,
                 FontSize = 12.5,
             };
-            if (foreground is not null) cb.Foreground = foreground;
             Grid.SetRow(cb, i / 2);
             Grid.SetColumn(cb, i % 2);
             grid.Children.Add(cb);
@@ -147,14 +132,12 @@ internal static class BackupUiHelpers
 
     public static string ReadPathText(TextBox box) => (box.Text ?? "").Trim().Trim('"');
 
-    public static bool TryPastePath(TextBox pathBox, Border banner, TextBlock statusText, PaletteTheme theme)
+    public static bool TryPastePath(TextBox pathBox, Action<string, bool> setBanner)
     {
         var raw = WindowsTextInjector.TryGetClipboardText()?.Trim().Trim('"');
         if (string.IsNullOrWhiteSpace(raw))
         {
-            SetBanner(banner, statusText,
-                L.T("Clipboard does not contain text.", "剪贴板中没有文本路径。"),
-                isError: true, theme);
+            setBanner(L.T("Clipboard does not contain text.", "剪贴板中没有文本路径。"), true);
             return false;
         }
         pathBox.Text = raw;
@@ -186,94 +169,28 @@ internal static class BackupUiHelpers
         return string.IsNullOrWhiteSpace(local) ? null : local;
     }
 
-    public static void SetPrimaryEnabled(Button button, bool enabled)
+    public static void SetBanner(ContentControl host, string message, bool isError, PaletteTheme theme)
     {
-        button.IsEnabled = enabled;
-        button.Opacity = enabled ? 1.0 : 0.5;
+        host.Content = PreviewUi.CreateNoticeBanner(
+            isError ? "\uEA39" : "\uE73E",
+            message,
+            isError ? NoticeBannerTone.Danger : NoticeBannerTone.Success,
+            theme);
+        host.IsVisible = true;
     }
 
-    public static Border MakeBanner(out TextBlock text)
-    {
-        text = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap };
-        return new Border
-        {
-            CornerRadius = new CornerRadius(10),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(11, 8),
-            IsVisible = false,
-            Child = text,
-        };
-    }
+    public static Button MakeSecondaryButton(string label, Action onClick) =>
+        PreviewUi.CreateModalButton(label, ModalButtonRole.Secondary, onClick);
 
-    public static void SetBanner(Border banner, TextBlock text, string message, bool isError, PaletteTheme theme)
-    {
-        text.Text = message;
-        var accent = isError
-            ? Color.FromRgb(255, 69, 58)
-            : theme.IsDark ? Color.FromRgb(74, 222, 128) : Color.FromRgb(22, 163, 74);
-        text.Foreground = isError ? theme.Destructive : theme.Success;
-        banner.Background = new SolidColorBrush(Color.FromArgb(theme.IsDark ? (byte)36 : (byte)24, accent.R, accent.G, accent.B));
-        banner.BorderBrush = new SolidColorBrush(Color.FromArgb(115, accent.R, accent.G, accent.B));
-        banner.IsVisible = true;
-    }
+    public static Button MakePrimaryButton(string label, Action onClick) =>
+        PreviewUi.CreateModalButton(label, ModalButtonRole.Primary, onClick);
 
-    public static Button MakeSecondaryButton(string label, Action onClick)
-    {
-        var textBlock = new TextBlock
-        {
-            Text = label,
-            FontSize = 12.5,
-            FontWeight = FontWeight.Medium,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        var btn = new Button
-        {
-            Height = 30,
-            Padding = new Thickness(11, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = textBlock,
-        };
-        btn.Click += (_, _) => onClick();
-        return btn;
-    }
-
-    public static Button MakePrimaryButton(string label, Action onClick)
-    {
-        var textBlock = new TextBlock
-        {
-            Text = label,
-            FontSize = 13,
-            FontWeight = FontWeight.SemiBold,
-            Foreground = Brushes.White,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        var btn = new Button
-        {
-            Height = 32,
-            Padding = new Thickness(15, 0),
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Content = textBlock,
-        };
-        btn.Click += (_, _) => onClick();
-        return btn;
-    }
-
-    public static void StylePrimaryButton(Button button, IconTint tint, PaletteTheme theme)
-    {
-        button.Background = PaletteTheme.TileBrush(tint);
-        button.BorderBrush = theme.SelectionStroke;
-    }
-
-    public static void StyleSecondaryButton(Button button, PaletteTheme theme)
-    {
-        button.Background = theme.ControlSurface;
-        button.BorderBrush = theme.CardStroke;
-        if (button.Content is TextBlock label) label.Foreground = theme.TextPrimary;
-    }
+    public static Button MakeCompactActionButton(string label, Action onClick) =>
+        PreviewUi.CreateBarButton(
+            new TextBlock { Text = label, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center },
+            onClick: onClick,
+            rounded: true,
+            compact: true);
 }
 
 /// <summary>
@@ -288,16 +205,12 @@ public sealed class BackupExportScreen : IPaletteScreen
     private readonly ScrollViewer _root;
     private readonly TextBlock _headingText;
     private readonly TextBlock _subtitleText;
-    private readonly Border _statusBanner;
-    private readonly TextBlock _statusText;
+    private readonly ContentControl _statusBannerHost;
     private readonly TextBlock _categoriesLabel;
-    private readonly Border _categoriesCard;
-    private readonly Border _disclosureCard;
     private readonly TextBlock _disclosureIcon;
     private readonly TextBlock _disclosureTitle;
     private readonly List<TextBlock> _disclosureItems = [];
     private readonly TextBlock _pathLabel;
-    private readonly Border _pathFrame;
     private readonly TextBox _pathBox;
     private readonly Button _browseButton;
     private readonly Button _selectAllButton;
@@ -305,6 +218,7 @@ public sealed class BackupExportScreen : IPaletteScreen
     private readonly Button _revealButton;
     private readonly Button _exportButton;
 
+    private (string Message, bool IsError)? _bannerState;
     private string? _lastExportedPath;
     private bool _busy;
 
@@ -331,8 +245,8 @@ public sealed class BackupExportScreen : IPaletteScreen
             out _headingText,
             out _subtitleText));
 
-        _statusBanner = BackupUiHelpers.MakeBanner(out _statusText);
-        form.Children.Add(_statusBanner);
+        _statusBannerHost = new ContentControl { IsVisible = false };
+        form.Children.Add(_statusBannerHost);
 
         // Category selection
         var catHeader = new Grid();
@@ -343,13 +257,9 @@ public sealed class BackupExportScreen : IPaletteScreen
         _categoriesLabel.VerticalAlignment = VerticalAlignment.Center;
         catHeader.Children.Add(_categoriesLabel);
 
-        var catBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        _selectAllButton = BackupUiHelpers.MakeSecondaryButton(L.T("All", "全选"), () => SetAllCategories(true));
-        _selectAllButton.Height = 24;
-        _selectAllButton.Padding = new Thickness(9, 0);
-        _clearButton = BackupUiHelpers.MakeSecondaryButton(L.T("None", "全不选"), () => SetAllCategories(false));
-        _clearButton.Height = 24;
-        _clearButton.Padding = new Thickness(9, 0);
+        var catBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        _selectAllButton = BackupUiHelpers.MakeCompactActionButton(L.T("All", "全选"), () => SetAllCategories(true));
+        _clearButton = BackupUiHelpers.MakeCompactActionButton(L.T("None", "全不选"), () => SetAllCategories(false));
         catBtns.Children.Add(_selectAllButton);
         catBtns.Children.Add(_clearButton);
         Grid.SetColumn(catBtns, 1);
@@ -360,17 +270,9 @@ public sealed class BackupExportScreen : IPaletteScreen
         catGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         BackupUiHelpers.PopulateCategoryGrid(catGrid, _categoryChecks, BackupUiHelpers.AllCategories);
 
-        _categoriesCard = new Border
-        {
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 10),
-            Child = catGrid,
-        };
-
         var catSection = new StackPanel { Spacing = 6 };
         catSection.Children.Add(catHeader);
-        catSection.Children.Add(_categoriesCard);
+        catSection.Children.Add(PreviewUi.CreateGlassCard(catGrid, padding: new Thickness(12, 10)));
         form.Children.Add(catSection);
 
         // Security disclosures
@@ -402,14 +304,7 @@ public sealed class BackupExportScreen : IPaletteScreen
             discStack.Children.Add(item);
         }
 
-        _disclosureCard = new Border
-        {
-            CornerRadius = new CornerRadius(PaletteTheme.Radius.Card),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 9),
-            Child = discStack,
-        };
-        form.Children.Add(_disclosureCard);
+        form.Children.Add(PreviewUi.CreateGlassCard(discStack, padding: new Thickness(12, 9)));
 
         // Output path
         _pathLabel = BackupUiHelpers.MakeFieldLabel(L.T("Output File Path", "备份保存路径"));
@@ -420,14 +315,14 @@ public sealed class BackupExportScreen : IPaletteScreen
 
         _pathBox = BackupUiHelpers.MakeTextBox(mono: true);
         _pathBox.Text = defaultPath;
-        _pathFrame = BackupUiHelpers.MakeInputFrame(_pathBox);
+        var pathFrame = BackupUiHelpers.MakeInputFrame(_pathBox);
 
         _browseButton = BackupUiHelpers.MakeSecondaryButton(L.T("Browse…", "浏览…"), BrowseOutputPath);
 
         var pathRow = new Grid { ColumnSpacing = 8 };
         pathRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         pathRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        pathRow.Children.Add(_pathFrame);
+        pathRow.Children.Add(pathFrame);
         Grid.SetColumn(_browseButton, 1);
         pathRow.Children.Add(_browseButton);
 
@@ -513,7 +408,7 @@ public sealed class BackupExportScreen : IPaletteScreen
         }
         catch (Exception ex)
         {
-            BackupUiHelpers.SetBanner(_statusBanner, _statusText, ex.Message, isError: true, _host.CurrentTheme);
+            ShowBanner(ex.Message, isError: true);
         }
     }
 
@@ -524,18 +419,14 @@ public sealed class BackupExportScreen : IPaletteScreen
         var selected = BackupUiHelpers.GetSelectedCategories(_categoryChecks);
         if (selected == BackupCategory.None)
         {
-            BackupUiHelpers.SetBanner(_statusBanner, _statusText,
-                L.T("Select at least one category to export.", "请至少选择一个要导出的类别。"),
-                isError: true, _host.CurrentTheme);
+            ShowBanner(L.T("Select at least one category to export.", "请至少选择一个要导出的类别。"), isError: true);
             return;
         }
 
         var path = BackupUiHelpers.ReadPathText(_pathBox);
         if (path.Length == 0)
         {
-            BackupUiHelpers.SetBanner(_statusBanner, _statusText,
-                L.T("Please enter an output file path.", "请输入导出文件路径。"),
-                isError: true, _host.CurrentTheme);
+            ShowBanner(L.T("Please enter an output file path.", "请输入导出文件路径。"), isError: true);
             return;
         }
 
@@ -553,18 +444,24 @@ public sealed class BackupExportScreen : IPaletteScreen
             var msg = L.T(
                 $"Backup saved ({manifest.IncludedCategories}) to {Path.GetFileName(path)}",
                 $"备份已导出至 {Path.GetFileName(path)}");
-            BackupUiHelpers.SetBanner(_statusBanner, _statusText, msg, isError: false, _host.CurrentTheme);
+            ShowBanner(msg, isError: false);
             _host.ShowNotice(L.T("Backup exported successfully", "配置备份导出成功"));
         }
         catch (Exception ex)
         {
-            BackupUiHelpers.SetBanner(_statusBanner, _statusText, ex.Message, isError: true, _host.CurrentTheme);
+            ShowBanner(ex.Message, isError: true);
         }
         finally
         {
             _busy = false;
             _exportButton.IsEnabled = true;
         }
+    }
+
+    private void ShowBanner(string message, bool isError)
+    {
+        _bannerState = (message, isError);
+        BackupUiHelpers.SetBanner(_statusBannerHost, message, isError, _host.CurrentTheme);
     }
 
     private void RevealExportedFile()
@@ -586,23 +483,19 @@ public sealed class BackupExportScreen : IPaletteScreen
         _headingText.Foreground = theme.TextPrimary;
         _subtitleText.Foreground = theme.TextSecondary;
         _categoriesLabel.Foreground = theme.TextSecondary;
-        _categoriesCard.Background = theme.CardFill;
-        _categoriesCard.BorderBrush = theme.CardStroke;
-        foreach (var cb in _categoryChecks.Values) cb.Foreground = theme.TextPrimary;
+        _pathLabel.Foreground = theme.TextSecondary;
 
-        _disclosureCard.Background = theme.CardFill;
-        _disclosureCard.BorderBrush = theme.CardStroke;
         _disclosureIcon.Foreground = theme.Accent;
         _disclosureTitle.Foreground = theme.TextPrimary;
         foreach (var item in _disclosureItems) item.Foreground = theme.TextSecondary;
 
-        BackupUiHelpers.StyleInput(_pathLabel, _pathFrame, _pathBox, theme);
+        if (_selectAllButton.Content is TextBlock sa) sa.Foreground = theme.TextSecondary;
+        if (_clearButton.Content is TextBlock cl) cl.Foreground = theme.TextSecondary;
 
-        BackupUiHelpers.StyleSecondaryButton(_browseButton, theme);
-        BackupUiHelpers.StyleSecondaryButton(_selectAllButton, theme);
-        BackupUiHelpers.StyleSecondaryButton(_clearButton, theme);
-        BackupUiHelpers.StyleSecondaryButton(_revealButton, theme);
-        BackupUiHelpers.StylePrimaryButton(_exportButton, IconTint.Teal, theme);
+        if (_bannerState is { } banner && _statusBannerHost.IsVisible)
+        {
+            BackupUiHelpers.SetBanner(_statusBannerHost, banner.Message, banner.IsError, theme);
+        }
     }
 }
 
@@ -618,19 +511,17 @@ public sealed class BackupImportScreen : IPaletteScreen
     private readonly ScrollViewer _root;
     private readonly TextBlock _headingText;
     private readonly TextBlock _subtitleText;
-    private readonly Border _statusBanner;
-    private readonly TextBlock _statusText;
+    private readonly ContentControl _statusBannerHost;
     private readonly TextBlock _pathLabel;
-    private readonly Border _pathFrame;
     private readonly TextBox _pathBox;
     private readonly Button _pasteButton;
     private readonly Button _browseButton;
     private readonly Button _inspectButton;
-    private readonly Border _manifestCard;
     private readonly TextBlock _manifestMetaText;
     private readonly Grid _categoriesGrid;
     private readonly Button _restoreButton;
 
+    private (string Message, bool IsError)? _bannerState;
     private BackupManifest? _inspected;
     private bool _busy;
 
@@ -657,13 +548,13 @@ public sealed class BackupImportScreen : IPaletteScreen
             out _headingText,
             out _subtitleText));
 
-        _statusBanner = BackupUiHelpers.MakeBanner(out _statusText);
-        form.Children.Add(_statusBanner);
+        _statusBannerHost = new ContentControl { IsVisible = false };
+        form.Children.Add(_statusBannerHost);
 
         // Path input + Paste / Browse / Inspect buttons
         _pathLabel = BackupUiHelpers.MakeFieldLabel(L.T("Backup Archive (.winstinct)", "备份文件路径（.winstinct）"));
         _pathBox = BackupUiHelpers.MakeTextBox(mono: true);
-        _pathFrame = BackupUiHelpers.MakeInputFrame(_pathBox);
+        var pathFrame = BackupUiHelpers.MakeInputFrame(_pathBox);
 
         _pasteButton = BackupUiHelpers.MakeSecondaryButton(L.T("Paste Path", "粘贴路径"), PastePathFromClipboard);
         _browseButton = BackupUiHelpers.MakeSecondaryButton(L.T("Browse File…", "浏览文件…"), BrowseArchiveFile);
@@ -676,7 +567,7 @@ public sealed class BackupImportScreen : IPaletteScreen
 
         var pathSection = new StackPanel { Spacing = 6 };
         pathSection.Children.Add(_pathLabel);
-        pathSection.Children.Add(_pathFrame);
+        pathSection.Children.Add(pathFrame);
         pathSection.Children.Add(btnRow);
         form.Children.Add(pathSection);
 
@@ -697,19 +588,12 @@ public sealed class BackupImportScreen : IPaletteScreen
         manifestStack.Children.Add(_manifestMetaText);
         manifestStack.Children.Add(_categoriesGrid);
 
-        _manifestCard = new Border
-        {
-            CornerRadius = new CornerRadius(12),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 10),
-            Child = manifestStack,
-        };
-        form.Children.Add(_manifestCard);
+        form.Children.Add(PreviewUi.CreateGlassCard(manifestStack, padding: new Thickness(12, 10)));
 
         // Restore button
         _restoreButton = BackupUiHelpers.MakePrimaryButton(L.T("Restore Selected Categories", "恢复选中的类别"), RestoreNow);
         _restoreButton.HorizontalAlignment = HorizontalAlignment.Right;
-        BackupUiHelpers.SetPrimaryEnabled(_restoreButton, false);
+        _restoreButton.IsEnabled = false;
         form.Children.Add(_restoreButton);
 
         _root = BackupUiHelpers.WrapScrollRoot(form);
@@ -745,7 +629,7 @@ public sealed class BackupImportScreen : IPaletteScreen
 
     private void PastePathFromClipboard()
     {
-        if (BackupUiHelpers.TryPastePath(_pathBox, _statusBanner, _statusText, _host.CurrentTheme))
+        if (BackupUiHelpers.TryPastePath(_pathBox, ShowBanner))
         {
             InspectArchiveNow();
         }
@@ -765,7 +649,7 @@ public sealed class BackupImportScreen : IPaletteScreen
         }
         catch (Exception ex)
         {
-            BackupUiHelpers.SetBanner(_statusBanner, _statusText, ex.Message, isError: true, _host.CurrentTheme);
+            ShowBanner(ex.Message, isError: true);
         }
     }
 
@@ -775,14 +659,12 @@ public sealed class BackupImportScreen : IPaletteScreen
         var path = BackupUiHelpers.ReadPathText(_pathBox);
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
-            BackupUiHelpers.SetBanner(_statusBanner, _statusText,
-                L.T("Archive file does not exist.", "指定的备份文件不存在。"),
-                isError: true, _host.CurrentTheme);
+            ShowBanner(L.T("Archive file does not exist.", "指定的备份文件不存在。"), isError: true);
             return;
         }
 
         _busy = true;
-        _statusBanner.IsVisible = false;
+        _statusBannerHost.IsVisible = false;
         try
         {
             var manifest = await Task.Run(() => BackupArchiveCodec.InspectArchive(path));
@@ -793,8 +675,8 @@ public sealed class BackupImportScreen : IPaletteScreen
         {
             _inspected = null;
             _categoriesGrid.IsVisible = false;
-            BackupUiHelpers.SetPrimaryEnabled(_restoreButton, false);
-            BackupUiHelpers.SetBanner(_statusBanner, _statusText, ex.Message, isError: true, _host.CurrentTheme);
+            _restoreButton.IsEnabled = false;
+            ShowBanner(ex.Message, isError: true);
         }
         finally
         {
@@ -804,7 +686,6 @@ public sealed class BackupImportScreen : IPaletteScreen
 
     private void PopulateManifest(BackupManifest manifest)
     {
-        var theme = _host.CurrentTheme;
         _manifestMetaText.Text = L.T(
             $"Winstinct v{manifest.AppVersion} · Format v{manifest.FormatVersion} · Created {manifest.CreatedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm} on {manifest.MachineName}",
             $"Winstinct v{manifest.AppVersion} · 格式 v{manifest.FormatVersion} · 创建于 {manifest.CreatedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm}（{manifest.MachineName}）");
@@ -813,10 +694,10 @@ public sealed class BackupImportScreen : IPaletteScreen
             .Where(c => (manifest.IncludedCategories & c.Category) != 0)
             .ToList();
 
-        BackupUiHelpers.PopulateCategoryGrid(_categoriesGrid, _categoryChecks, available, theme.TextPrimary);
+        BackupUiHelpers.PopulateCategoryGrid(_categoriesGrid, _categoryChecks, available);
 
         _categoriesGrid.IsVisible = available.Count > 0;
-        BackupUiHelpers.SetPrimaryEnabled(_restoreButton, available.Count > 0);
+        _restoreButton.IsEnabled = available.Count > 0;
     }
 
     private async void RestoreNow()
@@ -827,9 +708,7 @@ public sealed class BackupImportScreen : IPaletteScreen
 
         if (mask == BackupCategory.None)
         {
-            BackupUiHelpers.SetBanner(_statusBanner, _statusText,
-                L.T("Select at least one category to restore.", "请至少选择一个要恢复的类别。"),
-                isError: true, _host.CurrentTheme);
+            ShowBanner(L.T("Select at least one category to restore.", "请至少选择一个要恢复的类别。"), isError: true);
             return;
         }
 
@@ -853,12 +732,12 @@ public sealed class BackupImportScreen : IPaletteScreen
             var msg = L.T(
                 $"Restored {summary.FilesRestored} file{(summary.FilesRestored == 1 ? "" : "s")} ({summary.FilesSkipped} skipped). Settings reloaded live.",
                 $"已恢复 {summary.FilesRestored} 个文件（跳过 {summary.FilesSkipped} 个），设置已实时生效。");
-            BackupUiHelpers.SetBanner(_statusBanner, _statusText, msg, isError: false, _host.CurrentTheme);
+            ShowBanner(msg, isError: false);
             _host.ShowNotice(L.T($"Restored {summary.FilesRestored} files", $"已恢复 {summary.FilesRestored} 个备份文件"));
         }
         catch (Exception ex)
         {
-            BackupUiHelpers.SetBanner(_statusBanner, _statusText, ex.Message, isError: true, _host.CurrentTheme);
+            ShowBanner(ex.Message, isError: true);
         }
         finally
         {
@@ -867,21 +746,23 @@ public sealed class BackupImportScreen : IPaletteScreen
         }
     }
 
+    private void ShowBanner(string message, bool isError)
+    {
+        _bannerState = (message, isError);
+        BackupUiHelpers.SetBanner(_statusBannerHost, message, isError, _host.CurrentTheme);
+    }
+
     private void ApplyTheme(PaletteTheme theme)
     {
         _headingText.Foreground = theme.TextPrimary;
         _subtitleText.Foreground = theme.TextSecondary;
-        BackupUiHelpers.StyleInput(_pathLabel, _pathFrame, _pathBox, theme);
-
-        _manifestCard.Background = theme.CardFill;
-        _manifestCard.BorderBrush = theme.CardStroke;
+        _pathLabel.Foreground = theme.TextSecondary;
         _manifestMetaText.Foreground = theme.TextSecondary;
-        foreach (var cb in _categoryChecks.Values) cb.Foreground = theme.TextPrimary;
 
-        BackupUiHelpers.StyleSecondaryButton(_pasteButton, theme);
-        BackupUiHelpers.StyleSecondaryButton(_browseButton, theme);
-        BackupUiHelpers.StyleSecondaryButton(_inspectButton, theme);
-        BackupUiHelpers.StylePrimaryButton(_restoreButton, IconTint.Teal, theme);
+        if (_bannerState is { } banner && _statusBannerHost.IsVisible)
+        {
+            BackupUiHelpers.SetBanner(_statusBannerHost, banner.Message, banner.IsError, theme);
+        }
     }
 }
 
@@ -897,24 +778,21 @@ public sealed class RaycastImportScreen : IPaletteScreen
     private readonly ScrollViewer _root;
     private readonly TextBlock _headingText;
     private readonly TextBlock _subtitleText;
-    private readonly Border _statusBanner;
-    private readonly TextBlock _statusText;
+    private readonly ContentControl _statusBannerHost;
     private readonly TextBlock _pathLabel;
-    private readonly Border _pathFrame;
     private readonly TextBox _pathBox;
     private readonly TextBlock _passwordLabel;
-    private readonly Border _passwordFrame;
     private readonly TextBox _passwordBox;
     private readonly Button _browseButton;
     private readonly Button _pasteButton;
     private readonly Button _previewButton;
-    private readonly Border _previewCard;
     private readonly TextBlock _previewSummary;
     private readonly CheckBox _importQuicklinksCheck;
     private readonly CheckBox _importSnippetsCheck;
     private readonly TextBlock _previewDetails;
     private readonly Button _commitButton;
 
+    private (string Message, bool IsError)? _bannerState;
     private RaycastImportResult? _preview;
     private bool _busy;
 
@@ -941,27 +819,25 @@ public sealed class RaycastImportScreen : IPaletteScreen
             out _headingText,
             out _subtitleText));
 
-        _statusBanner = BackupUiHelpers.MakeBanner(out _statusText);
-        form.Children.Add(_statusBanner);
+        _statusBannerHost = new ContentControl { IsVisible = false };
+        form.Children.Add(_statusBannerHost);
 
         // File path
         _pathLabel = BackupUiHelpers.MakeFieldLabel(L.T("Archive or JSON File (.rayconfig, .json)", "配置文件路径（.rayconfig / .json）"));
         _pathBox = BackupUiHelpers.MakeTextBox(mono: true);
-        _pathFrame = BackupUiHelpers.MakeInputFrame(_pathBox);
 
         var pathSection = new StackPanel { Spacing = 5 };
         pathSection.Children.Add(_pathLabel);
-        pathSection.Children.Add(_pathFrame);
+        pathSection.Children.Add(BackupUiHelpers.MakeInputFrame(_pathBox));
         form.Children.Add(pathSection);
 
         // Optional password
         _passwordLabel = BackupUiHelpers.MakeFieldLabel(L.T("Password (optional — required for encrypted .rayconfig)", "密码（可选，加密的 .rayconfig 文件需要）"));
         _passwordBox = BackupUiHelpers.MakeTextBox(mono: false, isPassword: true);
-        _passwordFrame = BackupUiHelpers.MakeInputFrame(_passwordBox);
 
         var passwordSection = new StackPanel { Spacing = 5 };
         passwordSection.Children.Add(_passwordLabel);
-        passwordSection.Children.Add(_passwordFrame);
+        passwordSection.Children.Add(BackupUiHelpers.MakeInputFrame(_passwordBox));
         form.Children.Add(passwordSection);
 
         _browseButton = BackupUiHelpers.MakeSecondaryButton(L.T("Browse File…", "浏览文件…"), BrowseFile);
@@ -1016,18 +892,11 @@ public sealed class RaycastImportScreen : IPaletteScreen
         previewStack.Children.Add(checkRow);
         previewStack.Children.Add(_previewDetails);
 
-        _previewCard = new Border
-        {
-            CornerRadius = new CornerRadius(12),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 10),
-            Child = previewStack,
-        };
-        form.Children.Add(_previewCard);
+        form.Children.Add(PreviewUi.CreateGlassCard(previewStack, padding: new Thickness(12, 10)));
 
         _commitButton = BackupUiHelpers.MakePrimaryButton(L.T("Import into Winstinct", "导入到 Winstinct"), CommitImport);
         _commitButton.HorizontalAlignment = HorizontalAlignment.Right;
-        BackupUiHelpers.SetPrimaryEnabled(_commitButton, false);
+        _commitButton.IsEnabled = false;
         form.Children.Add(_commitButton);
 
         _root = BackupUiHelpers.WrapScrollRoot(form);
@@ -1061,7 +930,7 @@ public sealed class RaycastImportScreen : IPaletteScreen
     public void Deactivate() { }
 
     private void PastePath() =>
-        BackupUiHelpers.TryPastePath(_pathBox, _statusBanner, _statusText, _host.CurrentTheme);
+        BackupUiHelpers.TryPastePath(_pathBox, ShowBanner);
 
     private async void BrowseFile()
     {
@@ -1080,7 +949,7 @@ public sealed class RaycastImportScreen : IPaletteScreen
         }
         catch (Exception ex)
         {
-            BackupUiHelpers.SetBanner(_statusBanner, _statusText, ex.Message, isError: true, _host.CurrentTheme);
+            ShowBanner(ex.Message, isError: true);
         }
     }
 
@@ -1090,15 +959,13 @@ public sealed class RaycastImportScreen : IPaletteScreen
         var path = BackupUiHelpers.ReadPathText(_pathBox);
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
-            BackupUiHelpers.SetBanner(_statusBanner, _statusText,
-                L.T("Specified file does not exist.", "指定的文件不存在。"),
-                isError: true, _host.CurrentTheme);
+            ShowBanner(L.T("Specified file does not exist.", "指定的文件不存在。"), isError: true);
             return;
         }
 
         _busy = true;
         _previewButton.IsEnabled = false;
-        _statusBanner.IsVisible = false;
+        _statusBannerHost.IsVisible = false;
         _previewSummary.Text = L.T("Decrypting and inspecting archive…", "正在解密并解析文件…");
 
         var password = string.IsNullOrEmpty(_passwordBox.Text) ? null : _passwordBox.Text;
@@ -1142,7 +1009,7 @@ public sealed class RaycastImportScreen : IPaletteScreen
             _previewDetails.Text = string.Join('\n', lines);
             _previewDetails.IsVisible = lines.Count > 0;
 
-            BackupUiHelpers.SetPrimaryEnabled(_commitButton, qlCount > 0 || snCount > 0);
+            _commitButton.IsEnabled = qlCount > 0 || snCount > 0;
         }
         catch (Exception ex)
         {
@@ -1150,9 +1017,9 @@ public sealed class RaycastImportScreen : IPaletteScreen
             _importQuicklinksCheck.IsVisible = false;
             _importSnippetsCheck.IsVisible = false;
             _previewDetails.IsVisible = false;
-            BackupUiHelpers.SetPrimaryEnabled(_commitButton, false);
+            _commitButton.IsEnabled = false;
             _previewSummary.Text = L.T("Preview failed.", "解析失败。");
-            BackupUiHelpers.SetBanner(_statusBanner, _statusText, ex.Message, isError: true, _host.CurrentTheme);
+            ShowBanner(ex.Message, isError: true);
         }
         finally
         {
@@ -1236,33 +1103,34 @@ public sealed class RaycastImportScreen : IPaletteScreen
             var summary = L.T(
                 $"Imported {addedQuicklinks} quicklinks & {addedSnippets} snippets ({skippedQuicklinks + skippedSnippets} duplicates skipped).",
                 $"已导入 {addedQuicklinks} 条快捷链接、{addedSnippets} 条文本片段（跳过 {skippedQuicklinks + skippedSnippets} 条重复）。");
-            BackupUiHelpers.SetBanner(_statusBanner, _statusText, summary, isError: false, _host.CurrentTheme);
+            ShowBanner(summary, isError: false);
             _host.ShowNotice(L.T($"Imported {addedQuicklinks + addedSnippets} items", $"已导入 {addedQuicklinks + addedSnippets} 项配置"));
         }
         catch (Exception ex)
         {
-            BackupUiHelpers.SetBanner(_statusBanner, _statusText, ex.Message, isError: true, _host.CurrentTheme);
+            ShowBanner(ex.Message, isError: true);
         }
+    }
+
+    private void ShowBanner(string message, bool isError)
+    {
+        _bannerState = (message, isError);
+        BackupUiHelpers.SetBanner(_statusBannerHost, message, isError, _host.CurrentTheme);
     }
 
     private void ApplyTheme(PaletteTheme theme)
     {
         _headingText.Foreground = theme.TextPrimary;
         _subtitleText.Foreground = theme.TextSecondary;
+        _pathLabel.Foreground = theme.TextSecondary;
+        _passwordLabel.Foreground = theme.TextSecondary;
 
-        BackupUiHelpers.StyleInput(_pathLabel, _pathFrame, _pathBox, theme);
-        BackupUiHelpers.StyleInput(_passwordLabel, _passwordFrame, _passwordBox, theme);
-
-        _previewCard.Background = theme.CardFill;
-        _previewCard.BorderBrush = theme.CardStroke;
         _previewSummary.Foreground = theme.TextPrimary;
         _previewDetails.Foreground = theme.TextSecondary;
-        _importQuicklinksCheck.Foreground = theme.TextPrimary;
-        _importSnippetsCheck.Foreground = theme.TextPrimary;
 
-        BackupUiHelpers.StyleSecondaryButton(_browseButton, theme);
-        BackupUiHelpers.StyleSecondaryButton(_pasteButton, theme);
-        BackupUiHelpers.StyleSecondaryButton(_previewButton, theme);
-        BackupUiHelpers.StylePrimaryButton(_commitButton, IconTint.Pink, theme);
+        if (_bannerState is { } banner && _statusBannerHost.IsVisible)
+        {
+            BackupUiHelpers.SetBanner(_statusBannerHost, banner.Message, banner.IsError, theme);
+        }
     }
 }

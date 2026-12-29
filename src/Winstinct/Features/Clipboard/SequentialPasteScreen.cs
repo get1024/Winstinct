@@ -46,6 +46,8 @@ public sealed class SequentialPasteScreen : IPaletteScreen
         ? L.T("FIFO (First In)", "先进先出 (FIFO)")
         : L.T("LIFO (Last In)", "后进先出 (LIFO)");
 
+    public string? FilterButtonGlyph => _core.SequentialPaste.Order == SequentialPasteOrder.Fifo ? "\uE74B" : "\uE74A";
+    public double? FilterMenuWidth => PaletteTheme.Size.ClipboardFilterMenuWidth;
     public int ActiveFilterIndex => _core.SequentialPaste.Order == SequentialPasteOrder.Fifo ? 0 : 1;
 
     public IReadOnlyList<Row> Rows { get; private set; } = [];

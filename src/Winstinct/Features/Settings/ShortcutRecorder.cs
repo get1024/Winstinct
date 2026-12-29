@@ -14,11 +14,8 @@ namespace Winstinct.Features.Settings;
 /// </summary>
 public sealed class ShortcutRecorder : Border
 {
-    private static readonly IBrush AccentBgDark = new SolidColorBrush(Color.FromArgb(46, 77, 163, 255));
-    private static readonly IBrush AccentBgLight = new SolidColorBrush(Color.FromArgb(34, 26, 111, 235));
-    private static readonly IBrush WarnBorderBrush = new SolidColorBrush(Color.FromArgb(255, 255, 92, 82));
-    private static readonly IBrush WarnBgDark = new SolidColorBrush(Color.FromArgb(44, 255, 69, 58));
-    private static readonly IBrush WarnBgLight = new SolidColorBrush(Color.FromArgb(28, 255, 69, 58));
+    private static readonly IBrush AccentBgDark = new SolidColorBrush(Color.FromArgb(51, 77, 163, 255));
+    private static readonly IBrush AccentBgLight = new SolidColorBrush(Color.FromArgb(42, 0, 122, 255));
 
     private readonly StackPanel _content = new()
     {
@@ -41,13 +38,11 @@ public sealed class ShortcutRecorder : Border
         FontSize = 12,
         Width = 18,
         Height = 18,
+        MinHeight = 18,
         Padding = new Thickness(0),
         Margin = new Thickness(4, 0, 0, 0),
         CornerRadius = new CornerRadius(9),
-        HorizontalContentAlignment = HorizontalAlignment.Center,
-        VerticalContentAlignment = VerticalAlignment.Center,
         Focusable = false,
-        Cursor = new Cursor(StandardCursorType.Hand),
     };
 
     private readonly PaletteTheme _theme;
@@ -69,9 +64,10 @@ public sealed class ShortcutRecorder : Border
         MinWidth = 122;
         Height = 30;
         Padding = new Thickness(10, 0, 8, 0);
-        CornerRadius = new CornerRadius(8);
+        CornerRadius = new CornerRadius(PaletteTheme.Radius.BarControl);
         BorderThickness = new Thickness(1);
         Cursor = new Cursor(StandardCursorType.Hand);
+        _clearButton.Classes.Add("bar-button");
 
         var row = new Grid();
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -94,6 +90,14 @@ public sealed class ShortcutRecorder : Border
 
         Child = row;
 
+        PointerEntered += (_, _) =>
+        {
+            if (!_recording && _conflictMessage is null) Background = _theme.ControlHover;
+        };
+        PointerExited += (_, _) =>
+        {
+            if (!_recording && _conflictMessage is null) Background = _theme.ControlSurface;
+        };
         PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
@@ -199,8 +203,8 @@ public sealed class ShortcutRecorder : Border
     {
         if (_conflictMessage is not null)
         {
-            Background = _theme.IsDark ? WarnBgDark : WarnBgLight;
-            BorderBrush = WarnBorderBrush;
+            Background = _theme.DangerSurface;
+            BorderBrush = _theme.DangerBorder;
             ToolTip.SetTip(this, _conflictMessage);
         }
         else if (_recording)
@@ -211,14 +215,13 @@ public sealed class ShortcutRecorder : Border
         }
         else
         {
-            Background = _theme.ControlSurface;
+            Background = IsPointerOver ? _theme.ControlHover : _theme.ControlSurface;
             BorderBrush = _theme.CardStroke;
             ToolTip.SetTip(this, _shortcut is null
                 ? L.T("Click to record shortcut", "点击录制快捷键")
                 : L.T($"Click to change ({_shortcut})", $"点击修改（{_shortcut}）"));
         }
 
-        _clearButton.Background = PaletteTheme.Transparent;
         _clearButton.Foreground = _theme.TextSecondary;
         _clearButton.IsVisible = AllowClear && !_recording && _shortcut is not null;
 
