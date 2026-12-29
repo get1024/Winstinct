@@ -12,18 +12,49 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
+  actions: read
 
 jobs:
   test:
-    name: Core and desktop tests & signing preflight
+    name: Signing preflight and tests
     runs-on: windows-latest
     outputs:
-      signpath_enabled: ${{ steps.signpath-check.outputs.enabled }}
-      signpath_policy: ${{ steps.signpath-check.outputs.policy }}
+      tag: ${{ steps.version.outputs.tag }}
+      semver: ${{ steps.version.outputs.semver }}
+      numeric: ${{ steps.version.outputs.numeric }}
+      commit: ${{ steps.checkout.outputs.commit }}
     steps:
-      - name: Checkout
+      - name: Require SignPath credentials
+        shell: pwsh
+        env:
+          SP_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SP_ORG: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+        run: |
+          $missing = @(
+            if ([string]::IsNullOrWhiteSpace($env:SP_TOKEN)) { 'secret SIGNPATH_API_TOKEN' }
+            if ([string]::IsNullOrWhiteSpace($env:SP_ORG)) { 'variable SIGNPATH_ORGANIZATION_ID' }
+          )
+          if ($missing.Count) { throw "Signing required. Missing Actions $($missing -join ' and ')." }
+
+      - name: Resolve release version
+        id: version
+        shell: pwsh
+        env:
+          REQUESTED_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if ($env:REQUESTED_TAG -cnotmatch '\Av?(([0-9]+\.[0-9]+\.[0-9]+)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)\z') {
+            throw "Expected a version tag such as v1.2.4 or v1.2.4-beta.1"
+          }
+          "tag=v$($Matches[1])" >> $env:GITHUB_OUTPUT
+          "semver=$($Matches[1])" >> $env:GITHUB_OUTPUT
+          "numeric=$($Matches[2])" >> $env:GITHUB_OUTPUT
+
+      - name: Checkout release tag
+        id: checkout
         uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ steps.version.outputs.tag }}
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
@@ -35,20 +66,6 @@ jobs:
 
       - name: Run desktop service and headless optical tests
         run: dotnet test --project tests/Winstinct.Desktop.Tests -c Debug -p:Platform=x64
-
-      - name: Check SignPath configuration
-        id: signpath-check
-        shell: pwsh
-        env:
-          SP_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
-          SP_ORG: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          SP_POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY }}
-        run: |
-          $enabled = (-not [string]::IsNullOrWhiteSpace($env:SP_TOKEN)) -and (-not [string]::IsNullOrWhiteSpace($env:SP_ORG))
-          $policy = if ([string]::IsNullOrWhiteSpace($env:SP_POLICY)) { "release-signing" } else { $env:SP_POLICY }
-          "enabled=$($enabled.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "policy=$policy" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          Write-Host "SignPath signing enabled: $enabled (policy: $policy)"
 
   build:
     name: Build (${{ matrix.rid }})
@@ -63,25 +80,15 @@ jobs:
           - rid: win-arm64
             platform: ARM64
     steps:
-      - name: Checkout
+      - name: Checkout tested commit
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.test.outputs.commit }}
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-
-      - name: Resolve release version
-        id: version
-        shell: pwsh
-        run: |
-          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
-          if (-not $tag.StartsWith("v")) { $tag = "v$tag" }
-          $semver = $tag.TrimStart("v")
-          $numeric = ($semver -split '-')[0]
-          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "semver=$semver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "numeric=$numeric" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Publish Winstinct (${{ matrix.rid }})
         shell: pwsh
@@ -92,9 +99,9 @@ jobs:
             -r ${{ matrix.rid }} `
             -p:Platform=${{ matrix.platform }} `
             --self-contained true `
-            -p:Version=${{ steps.version.outputs.semver }} `
-            -p:AssemblyVersion=${{ steps.version.outputs.numeric }}.0 `
-            -p:FileVersion=${{ steps.version.outputs.numeric }}.0 `
+            -p:Version=${{ needs.test.outputs.semver }} `
+            -p:AssemblyVersion=${{ needs.test.outputs.numeric }}.0 `
+            -p:FileVersion=${{ needs.test.outputs.numeric }}.0 `
             -p:DebugType=None `
             -p:DebugSymbols=false `
             -o $outDir
@@ -110,7 +117,6 @@ jobs:
 
       # Stage ONLY Winstinct's first-party binaries (excludes voidtools Everything*.dll & Microsoft runtime DLLs)
       - name: Stage first-party binaries for SignPath
-        if: needs.test.outputs.signpath_enabled == 'true'
         shell: pwsh
         run: |
           $stage = "sign-stage/${{ matrix.rid }}"
@@ -118,7 +124,6 @@ jobs:
           Copy-Item "dist/Winstinct/Winstinct.exe", "dist/Winstinct/Winstinct.dll", "dist/Winstinct/Winstinct.Core.dll" -Destination $stage
 
       - name: Upload staged binaries (${{ matrix.rid }})
-        if: needs.test.outputs.signpath_enabled == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: unsigned-binaries-${{ matrix.rid }}
@@ -129,7 +134,6 @@ jobs:
   sign-binaries:
     name: Sign App Binaries (SignPath)
     needs: [test, build]
-    if: needs.test.outputs.signpath_enabled == 'true'
     runs-on: windows-latest
     steps:
       - name: Download x64 & ARM64 first-party binaries
@@ -155,30 +159,17 @@ jobs:
           if-no-files-found: error
 
       - name: Submit SignPath signing request (App Binaries)
-        uses: signpath/github-action-submit-signing-request@v3
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
           project-slug: winstinct
-          signing-policy-slug: ${{ needs.test.outputs.signpath_policy }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY || 'release-signing' }}
           artifact-configuration-slug: winstinct-binaries
           github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
           wait-for-completion: true
           wait-for-completion-timeout-in-seconds: 3600
           output-artifact-directory: signed-binaries
-
-      - name: Verify Authenticode signatures on app binaries
-        shell: pwsh
-        run: |
-          $files = Get-ChildItem -Path signed-binaries -Recurse -File -Include *.exe,*.dll
-          if ($files.Count -ne 6) { throw "Expected 6 signed binaries, found $($files.Count)" }
-          foreach ($f in $files) {
-            $sig = Get-AuthenticodeSignature $f.FullName
-            Write-Host "$($f.FullName) => $($sig.Status) ($($sig.SignerCertificate.Subject))"
-            if ("${{ needs.test.outputs.signpath_policy }}" -eq "release-signing" -and $sig.Status -ne "Valid") {
-              throw "Invalid signature on $($f.FullName): $($sig.Status)"
-            }
-          }
 
       - name: Upload signed app binaries
         uses: actions/upload-artifact@v4
@@ -191,7 +182,6 @@ jobs:
   package:
     name: Package (${{ matrix.rid }})
     needs: [test, build, sign-binaries]
-    if: ${{ always() && needs.test.result == 'success' && needs.build.result == 'success' && (needs.sign-binaries.result == 'success' || needs.sign-binaries.result == 'skipped') }}
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -204,20 +194,10 @@ jobs:
             arch_allowed: arm64
             arch_64mode: arm64
     steps:
-      - name: Checkout
+      - name: Checkout tested commit
         uses: actions/checkout@v4
-
-      - name: Resolve release version
-        id: version
-        shell: pwsh
-        run: |
-          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
-          if (-not $tag.StartsWith("v")) { $tag = "v$tag" }
-          $semver = $tag.TrimStart("v")
-          $numeric = ($semver -split '-')[0]
-          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "semver=$semver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "numeric=$numeric" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+        with:
+          ref: ${{ needs.test.outputs.commit }}
 
       - name: Download published files
         uses: actions/download-artifact@v4
@@ -226,17 +206,22 @@ jobs:
           path: dist/Winstinct
 
       - name: Download & overlay signed binaries
-        if: needs.sign-binaries.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: winstinct-signed-binaries
           path: signed-binaries
 
-      - name: Replace unsigned app binaries with signed binaries
-        if: needs.sign-binaries.result == 'success'
+      - name: Install and verify signed app binaries before packaging
         shell: pwsh
         run: |
-          Copy-Item "signed-binaries/${{ matrix.rid }}/*" -Destination "dist/Winstinct/" -Force
+          foreach ($name in 'Winstinct.exe', 'Winstinct.dll', 'Winstinct.Core.dll') {
+            $path = "dist/Winstinct/$name"
+            Copy-Item -LiteralPath "signed-binaries/${{ matrix.rid }}/$name" -Destination $path -Force -ErrorAction Stop
+            $sig = Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'SignPath Foundation') {
+              throw "Untrusted binary $path ($($sig.Status), $($sig.SignerCertificate.Subject))"
+            }
+          }
 
       - name: Build Windows Installer (Inno Setup)
         shell: pwsh
@@ -266,10 +251,10 @@ jobs:
             if ($archAllowed -eq "x64compatible") { $archAllowed = "x64"; $arch64Mode = "x64" }
           }
 
-          $setupBase = "Winstinct-${{ steps.version.outputs.tag }}-${{ matrix.rid }}-Setup"
+          $setupBase = "Winstinct-${{ needs.test.outputs.tag }}-${{ matrix.rid }}-Setup"
           & $iscc `
-            "/DAppVersion=${{ steps.version.outputs.semver }}" `
-            "/DAppNumericVersion=${{ steps.version.outputs.numeric }}.0" `
+            "/DAppVersion=${{ needs.test.outputs.semver }}" `
+            "/DAppNumericVersion=${{ needs.test.outputs.numeric }}.0" `
             "/DSourceDir=$(Resolve-Path dist/Winstinct)" `
             "/DOutputDir=$(Resolve-Path artifacts/installers)" `
             "/DOutputBaseFilename=$setupBase" `
@@ -281,7 +266,7 @@ jobs:
       - name: Archive portable package
         shell: pwsh
         run: |
-          $zipName = "Winstinct-${{ steps.version.outputs.tag }}-${{ matrix.rid }}.zip"
+          $zipName = "Winstinct-${{ needs.test.outputs.tag }}-${{ matrix.rid }}.zip"
           $zipPath = Join-Path (Resolve-Path artifacts/portable) $zipName
           if (Get-Command 7z -ErrorAction SilentlyContinue) {
             7z a -tzip -mx=9 $zipPath ".\dist\Winstinct\*"
@@ -307,7 +292,6 @@ jobs:
   sign-installers:
     name: Sign Windows Installers (SignPath)
     needs: [test, package]
-    if: needs.test.outputs.signpath_enabled == 'true'
     runs-on: windows-latest
     steps:
       - name: Download unsigned installers (x64 & ARM64)
@@ -327,28 +311,26 @@ jobs:
           if-no-files-found: error
 
       - name: Submit SignPath signing request (Installers)
-        uses: signpath/github-action-submit-signing-request@v3
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
           project-slug: winstinct
-          signing-policy-slug: ${{ needs.test.outputs.signpath_policy }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY || 'release-signing' }}
           artifact-configuration-slug: winstinct-installers
           github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
           wait-for-completion: true
           wait-for-completion-timeout-in-seconds: 3600
           output-artifact-directory: signed-installers
 
-      - name: Verify Authenticode signatures on installers
+      - name: Verify both signed installers
         shell: pwsh
         run: |
-          $files = Get-ChildItem -Path signed-installers -Filter "Winstinct-*-Setup.exe"
-          if ($files.Count -ne 2) { throw "Expected 2 signed installers, found $($files.Count)" }
-          foreach ($f in $files) {
-            $sig = Get-AuthenticodeSignature $f.FullName
-            Write-Host "$($f.FullName) => $($sig.Status) ($($sig.SignerCertificate.Subject))"
-            if ("${{ needs.test.outputs.signpath_policy }}" -eq "release-signing" -and $sig.Status -ne "Valid") {
-              throw "Invalid signature on $($f.FullName): $($sig.Status)"
+          foreach ($rid in 'win-x64', 'win-arm64') {
+            $path = "signed-installers/Winstinct-${{ needs.test.outputs.tag }}-$rid-Setup.exe"
+            $sig = Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'SignPath Foundation') {
+              throw "Untrusted installer $path ($($sig.Status), $($sig.SignerCertificate.Subject))"
             }
           }
 
@@ -356,26 +338,28 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: winstinct-signed-installers
-          path: signed-installers/Winstinct-*-Setup.exe
+          path: |
+            signed-installers/Winstinct-${{ needs.test.outputs.tag }}-win-x64-Setup.exe
+            signed-installers/Winstinct-${{ needs.test.outputs.tag }}-win-arm64-Setup.exe
           if-no-files-found: error
 
   release:
     name: Create GitHub Release
     needs: [test, package, sign-installers]
-    if: ${{ always() && needs.package.result == 'success' && (needs.sign-installers.result == 'success' || needs.sign-installers.result == 'skipped') }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      TAG: ${{ needs.test.outputs.tag }}
     steps:
-      - name: Resolve tag
-        id: meta
+      - name: Check tag still points to the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ needs.test.outputs.commit }}
         run: |
-          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
-          if [[ "$TAG" != v* ]]; then TAG="v$TAG"; fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          if [[ "$TAG" == *-* ]]; then
-            echo "prerelease=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "prerelease=false" >> "$GITHUB_OUTPUT"
-          fi
+          actual=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)
+          [[ -n "$EXPECTED_SHA" && "$actual" == "$EXPECTED_SHA" ]] || { echo "Release tag changed"; exit 1; }
 
       - name: Download portable archives
         uses: actions/download-artifact@v4
@@ -385,44 +369,38 @@ jobs:
           merge-multiple: true
 
       - name: Download signed installers
-        if: needs.sign-installers.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: winstinct-signed-installers
           path: release-assets
 
-      - name: Download unsigned installers (fallback when SignPath not configured)
-        if: needs.sign-installers.result != 'success'
-        uses: actions/download-artifact@v4
-        with:
-          pattern: winstinct-unsigned-installer-*
-          path: release-assets
-          merge-multiple: true
-
       - name: Generate SHA256 checksums
         working-directory: release-assets
         run: |
-          sha256sum Winstinct-*-Setup.exe Winstinct-*.zip > SHA256SUMS.txt
+          sha256sum "Winstinct-$TAG"-win-{x64,arm64}{-Setup.exe,.zip} > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: Winstinct ${{ steps.meta.outputs.tag }}
-          prerelease: ${{ steps.meta.outputs.prerelease }}
+          tag_name: ${{ needs.test.outputs.tag }}
+          name: Winstinct ${{ needs.test.outputs.tag }}
+          prerelease: ${{ contains(needs.test.outputs.tag, '-') }}
           generate_release_notes: true
           body: |
-            ## Winstinct ${{ steps.meta.outputs.tag }}
+            ## Winstinct ${{ needs.test.outputs.tag }}
 
             Self-contained Windows installers and portable builds for Windows 10 (1903+) and Windows 11 — no separate .NET runtime installation required.
 
             ### Installation
-            - **Installer (Recommended)**: Download `Winstinct-${{ steps.meta.outputs.tag }}-win-x64-Setup.exe` (or `win-arm64-Setup.exe` for ARM64 PCs) and run the setup wizard. Installs per-user without requiring administrator privileges, or optionally for all users.
+            - **Installer (Recommended)**: Download `Winstinct-${{ needs.test.outputs.tag }}-win-x64-Setup.exe` (or `win-arm64-Setup.exe` for ARM64 PCs) and run the setup wizard. Installs per-user without requiring administrator privileges, or optionally for all users.
             - **Portable**: Download the `.zip` archive for your architecture, extract it anywhere, and run `Winstinct.exe`.
 
             Press `Alt+Space` to summon the palette. *(Optional)* Run [voidtools Everything](https://www.voidtools.com/) 1.4+ for instant file search.
+          fail_on_unmatched_files: true
           files: |
-            release-assets/Winstinct-*-Setup.exe
-            release-assets/Winstinct-*.zip
+            release-assets/Winstinct-${{ needs.test.outputs.tag }}-win-x64-Setup.exe
+            release-assets/Winstinct-${{ needs.test.outputs.tag }}-win-arm64-Setup.exe
+            release-assets/Winstinct-${{ needs.test.outputs.tag }}-win-x64.zip
+            release-assets/Winstinct-${{ needs.test.outputs.tag }}-win-arm64.zip
             release-assets/SHA256SUMS.txt
