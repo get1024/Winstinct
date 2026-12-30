@@ -135,7 +135,11 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         {
             _noticeTimer.Stop();
             NoticePill.IsVisible = false;
+            SyncUpdatePillPlacement();
         };
+
+        FooterUpdatePill.Bind(core.Updates);
+        HeaderUpdatePill.Bind(core.Updates);
 
         WireEvents();
 
@@ -241,6 +245,8 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
     {
         MenuCapsule.InvalidateVisual();
         ActionCapsule.InvalidateVisual();
+        FooterUpdatePill.InvalidateGlass();
+        HeaderUpdatePill.InvalidateGlass();
         if (NoticePill.IsVisible) NoticePill.InvalidateVisual();
         if (MenuLayer.IsVisible) MenuPanel.InvalidateVisual();
     }
@@ -308,6 +314,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         CustomBodyHost.IsVisible = expanded && hasCustomBody;
         TopBannerHost.IsVisible = expanded && !hasCustomBody && _screen.TopBanner is not null;
         Footer.IsVisible = expanded;
+        SyncUpdatePillPlacement();
         GlassPanel.InvalidateVisual();
         InvalidateGlassOverlays();
     }
@@ -333,6 +340,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
             {
                 _liveGlass = new LiveGlassBackdrop(this, GlassPanel, PaletteTheme.Size.ShadowGutter);
                 MenuCapsule.UseLiveOverlay = ActionCapsule.UseLiveOverlay = NoticePill.UseLiveOverlay = true;
+                FooterUpdatePill.UseLiveOverlay = HeaderUpdatePill.UseLiveOverlay = true;
             }
         }
         if ((SearchBox.Text?.Length ?? 0) == 0) _forceExpanded = false;
@@ -407,6 +415,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         _isVisible = false;
         _noticeTimer.Stop();
         NoticePill.IsVisible = false;
+        SyncUpdatePillPlacement();
         CloseMenu(restoreFocus: false);
         Hide();
         _dismissCount++;
@@ -438,6 +447,8 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
     public void Shutdown()
     {
         _isShuttingDown = true;
+        FooterUpdatePill.Unbind();
+        HeaderUpdatePill.Unbind();
         _preview.Dispose();
         _hotKeys?.Unregister();
         _tray?.Dispose();
@@ -490,10 +501,13 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
     private void ShowTrayMenu()
     {
         if (_tray is null) return;
-        var pendingUpdate = Features.Updates.UpdateService.LatestAvailable;
-        var updateLabel = pendingUpdate is not null
-            ? L.T($"Update to Winstinct v{pendingUpdate.Version}…", $"立即更新至 Winstinct v{pendingUpdate.Version}…")
-            : L.CheckForUpdates + "…";
+        var stagedUpdate = _core.Updates.StagedPackage;
+        var pendingUpdate = _core.Updates.AvailableRelease;
+        var updateLabel = stagedUpdate is not null
+            ? L.T($"Restart to Update to v{stagedUpdate.Manifest.Version}", $"重启以更新至 v{stagedUpdate.Manifest.Version}")
+            : pendingUpdate is not null
+                ? L.T($"Update to Winstinct v{pendingUpdate.Version}…", $"立即更新至 Winstinct v{pendingUpdate.Version}…")
+                : L.CheckForUpdates + "…";
 
         var choice = _tray.ShowMenu(
         [
@@ -527,14 +541,18 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
                 _core.CommandHandler?.Invoke(Winstinct.Launcher.CommandId.SearchEmoji, this, "");
                 break;
             case 8:
-                if (pendingUpdate is not null)
+                if (stagedUpdate is not null)
+                {
+                    _core.Updates.RestartToApplyUpdate();
+                }
+                else if (pendingUpdate is not null)
                 {
                     Features.Updates.UpdateWindow.ShowOrFocus(_core, pendingUpdate, Features.Updates.UpdateService.GetCurrentVersion());
                 }
                 else
                 {
                     Present();
-                    _ = _core.CheckForUpdatesHandler?.Invoke(true);
+                    _ = _core.Updates.CheckForUpdatesAsync(manual: true, showPaletteOnUpdate: true);
                 }
                 break;
         }
@@ -589,13 +607,17 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         ActionCapsule.RefractionScale = refractionScale;
         MenuPanel.RefractionScale = refractionScale;
         NoticePill.RefractionScale = refractionScale;
+        FooterUpdatePill.RefractionScale = refractionScale;
+        HeaderUpdatePill.RefractionScale = refractionScale;
+        FooterUpdatePill.SetAnimationsEnabled(_core.Settings.AnimationsEnabled);
+        HeaderUpdatePill.SetAnimationsEnabled(_core.Settings.AnimationsEnabled);
     }
 
     private static bool IsInteractiveControl(Control control)
     {
         for (Visual? cur = control; cur is not null; cur = cur.GetVisualParent())
         {
-            if (cur is TextBox or Button) return true;
+            if (cur is TextBox or Button or Features.Updates.UpdatePillControl) return true;
         }
         return false;
     }
@@ -1214,6 +1236,7 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
     private void PresentNoticePill(double durationSeconds)
     {
         NoticePill.IsVisible = true;
+        SyncUpdatePillPlacement();
         _noticeTimer.Stop();
         _noticeTimer.Interval = TimeSpan.FromSeconds(durationSeconds);
         _noticeTimer.Start();
@@ -1227,6 +1250,15 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         {
             if (NoticePill.IsVisible) NoticePill.InvalidateVisual();
         }, DispatcherPriority.Render);
+    }
+
+    private void SyncUpdatePillPlacement()
+    {
+        var expanded = IsExpanded;
+        FooterUpdatePill.SetSuppressed(!expanded || NoticePill.IsVisible, instant: true);
+        HeaderUpdatePill.SetSuppressed(expanded, instant: true);
+        FooterUpdatePill.InvalidateGlass();
+        HeaderUpdatePill.InvalidateGlass();
     }
 
     // MARK: - Preview
@@ -1260,12 +1292,11 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         if (!_preview.TryStart(file, previewPixels, out var token)) return;
         PreviewScroller.IsVisible = true;
         PreviewInfoTitle.Text = L.Information;
-        PreviewInfo.Children.Clear();
-        AddInfo(L.Name, file.Name);
-        AddInfo(L.Where, file.ParentPath);
-        AddInfo(L.Type, FileTypeNames.Describe(file.Path, file.IsFolder));
-        if (!file.IsFolder && file.Size is { } size) AddInfo(L.Size, Core.CoreFormatting.FormatBytes(size));
-        if (file.Modified is { } modified) AddInfo(L.Modified, modified.LocalDateTime.ToString("g"));
+        PopulatePreviewInfo(file);
+        if ((!file.IsFolder && file.Size is null) || file.Modified is null)
+        {
+            _ = PopulateLazyMetadataAsync(file, token);
+        }
         PreviewImage.IsVisible = true;
         PreviewTextScroller.IsVisible = false;
         PreviewImage.Source = _core.Icons.Cached(file.Path, previewPixels, thumbnail: isThumbnail);
@@ -1282,6 +1313,30 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
             }
             var image = await _core.Icons.GetAsync(file.Path, previewPixels, transient: true, thumbnail: isThumbnail);
             if (!token.IsCancellationRequested) PreviewImage.Source = image;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    private void PopulatePreviewInfo(Core.Files.FileSearchResult file)
+    {
+        PreviewInfo.Children.Clear();
+        AddInfo(L.Name, file.Name);
+        AddInfo(L.Where, file.ParentPath);
+        AddInfo(L.Type, FileTypeNames.Describe(file.Path, file.IsFolder));
+        if (!file.IsFolder && file.Size is { } size) AddInfo(L.Size, Core.CoreFormatting.FormatBytes(size));
+        if (file.Modified is { } modified) AddInfo(L.Modified, modified.LocalDateTime.ToString("g"));
+    }
+
+    private async Task PopulateLazyMetadataAsync(Core.Files.FileSearchResult file, CancellationToken token)
+    {
+        try
+        {
+            var enriched = await Services.FileIndexing.LazyFileMetadata.PopulateAsync(file, token);
+            if (token.IsCancellationRequested) return;
+            if (enriched.Size != file.Size || enriched.Modified != file.Modified)
+            {
+                PopulatePreviewInfo(enriched);
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
@@ -1433,17 +1488,25 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         if (restoreFocus) FocusSearch();
     }
 
-    private IReadOnlyList<MenuItem> AppMenu() =>
-    [
-        new(L.WinstinctSettings, "\uE713", () => OpenSettings()),
-        new(L.ReloadApplications, "\uE72C", () => { _ = _core.Index.RefreshAsync(); ShowNotice(L.ReloadApplications); }),
-        new(L.SearchFiles, "\uE721", () => OpenFileSearch(SearchBox.Text ?? "")) { StartsSection = true },
-        new(L.ClipboardHistory, "\uE77F", () => _core.CommandHandler?.Invoke(Winstinct.Launcher.CommandId.ClipboardHistory, this, "")),
-        new(L.SearchSnippets, "\uE8C1", () => _core.CommandHandler?.Invoke(Winstinct.Launcher.CommandId.SearchSnippets, this, "")),
-        new(L.SearchQuicklinks, "\uE71B", () => _core.CommandHandler?.Invoke(Winstinct.Launcher.CommandId.SearchQuicklinks, this, "")),
-        new(L.SearchEmoji, "\uE76E", () => _core.CommandHandler?.Invoke(Winstinct.Launcher.CommandId.SearchEmoji, this, "")),
-        new(L.QuitWinstinct, "\uE7E8", _core.Quit) { StartsSection = true, IsDestructive = true },
-    ];
+    private IReadOnlyList<MenuItem> AppMenu()
+    {
+        var updateItem = _core.Updates.StagedPackage is not null
+            ? new MenuItem(L.RestartToUpdate, "\uE896", () => _core.Updates.RestartToApplyUpdate())
+            : new MenuItem(L.CheckForUpdates, "\uE896", () => _ = _core.Updates.CheckForUpdatesAsync(manual: true, showPaletteOnUpdate: true));
+
+        return
+        [
+            updateItem,
+            new(L.WinstinctSettings, "\uE713", () => OpenSettings()) { StartsSection = true },
+            new(L.ReloadApplications, "\uE72C", () => { _ = _core.Index.RefreshAsync(); ShowNotice(L.ReloadApplications); }),
+            new(L.SearchFiles, "\uE721", () => OpenFileSearch(SearchBox.Text ?? "")) { StartsSection = true },
+            new(L.ClipboardHistory, "\uE77F", () => _core.CommandHandler?.Invoke(Winstinct.Launcher.CommandId.ClipboardHistory, this, "")),
+            new(L.SearchSnippets, "\uE8C1", () => _core.CommandHandler?.Invoke(Winstinct.Launcher.CommandId.SearchSnippets, this, "")),
+            new(L.SearchQuicklinks, "\uE71B", () => _core.CommandHandler?.Invoke(Winstinct.Launcher.CommandId.SearchQuicklinks, this, "")),
+            new(L.SearchEmoji, "\uE76E", () => _core.CommandHandler?.Invoke(Winstinct.Launcher.CommandId.SearchEmoji, this, "")),
+            new(L.QuitWinstinct, "\uE7E8", _core.Quit) { StartsSection = true, IsDestructive = true },
+        ];
+    }
 
     private void ApplyMenuFilter()
     {
@@ -1641,6 +1704,8 @@ public sealed partial class PaletteWindow : Window, IPaletteHost
         ActionCapsule.IsDark = dark;
         NoticePill.IsDark = dark;
         MenuPanel.IsDark = dark;
+        FooterUpdatePill.ApplyTheme(_theme);
+        HeaderUpdatePill.ApplyTheme(_theme);
 
         SearchBox.Foreground = _theme.TextPrimary;
         SearchBox.CaretBrush = _theme.TextPrimary;

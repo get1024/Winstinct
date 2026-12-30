@@ -62,7 +62,9 @@ public sealed class UpdateWindow : Window
         UpdateReleaseManifest manifest,
         AppVersion currentVersion,
         PaletteTheme? forcedTheme = null,
-        UpdateInstallMode? forcedInstallMode = null)
+        UpdateInstallMode? forcedInstallMode = null,
+        string? initialError = null,
+        VerifiedUpdatePackage? preverifiedPackage = null)
     {
         _core = core ?? throw new ArgumentNullException(nameof(core));
         _manifest = manifest ?? throw new ArgumentNullException(nameof(manifest));
@@ -313,6 +315,7 @@ public sealed class UpdateWindow : Window
         _skipButton.Click += (_, _) =>
         {
             _core.Onboarding.DismissUpdateVersion(_manifest.Version.ToString());
+            _core.Updates.NotifyVersionSkipped(_manifest.Version);
             Close();
         };
         _browserButton.Click += (_, _) => OpenReleasePage();
@@ -354,17 +357,49 @@ public sealed class UpdateWindow : Window
             if (ReferenceEquals(_active, this)) _active = null;
         };
 
+        if (preverifiedPackage is not null
+            && preverifiedPackage.Manifest.Version.Equals(_manifest.Version)
+            && File.Exists(preverifiedPackage.InstallerPath))
+        {
+            _verifiedPackage = preverifiedPackage;
+            _statusText.Text = L.T(
+                "Update verified and ready to install.",
+                "更新包已校验就绪，点击即可静默安装并重启。");
+            _primaryLabel.Text = L.T("Restart & Install", "立即重启并安装");
+        }
+
+        if (!string.IsNullOrWhiteSpace(initialError))
+        {
+            _errorText.Text = initialError.Trim();
+            _errorCard.IsVisible = true;
+            _statusText.Text = L.T(
+                "You can retry or download the release manually from GitHub.",
+                "您可以点击重试，或通过「浏览器打开」前往 GitHub 手动下载。");
+            if (canSilentInstall) _primaryLabel.Text = L.T("Retry Update", "重试更新");
+        }
+
         SyncRequestedTheme();
         _theme = _forcedTheme ?? SubWindowChrome.ResolveWindowTheme(this);
         ApplyTheme();
     }
 
-    public static void ShowOrFocus(AppCore core, UpdateReleaseManifest manifest, AppVersion currentVersion)
+    public static void ShowOrFocus(
+        AppCore core,
+        UpdateReleaseManifest manifest,
+        AppVersion currentVersion,
+        string? initialError = null,
+        VerifiedUpdatePackage? preverifiedPackage = null)
     {
         if (_active is { } existing)
         {
             if (existing._manifest.Version == manifest.Version)
             {
+                if (!string.IsNullOrWhiteSpace(initialError))
+                {
+                    existing._errorText.Text = initialError.Trim();
+                    existing._errorCard.IsVisible = true;
+                    existing._primaryLabel.Text = L.T("Retry Update", "重试更新");
+                }
                 if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
                 existing.Activate();
                 return;
@@ -372,7 +407,12 @@ public sealed class UpdateWindow : Window
             existing.Close();
         }
 
-        var win = new UpdateWindow(core, manifest, currentVersion);
+        var win = new UpdateWindow(
+            core,
+            manifest,
+            currentVersion,
+            initialError: initialError,
+            preverifiedPackage: preverifiedPackage);
         _active = win;
         win.Show();
         win.Activate();

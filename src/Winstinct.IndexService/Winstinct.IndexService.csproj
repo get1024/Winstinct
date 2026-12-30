@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <RootNamespace>Winstinct.IndexService</RootNamespace>
+    <AssemblyName>Winstinct.IndexService</AssemblyName>
+    <Product>Winstinct File Index Service</Product>
+    <Version>1.3.0</Version>
+    <Platforms>x64;ARM64</Platforms>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\Winstinct\Assets\Winstinct.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Winstinct.Core\Winstinct.Core.csproj" />
+    <InternalsVisibleTo Include="Winstinct.IndexService.Tests" />
+  </ItemGroup>
+</Project>

@@ -11,11 +11,16 @@
       <Platform Solution="*|ARM64" Project="ARM64" />
       <Platform Solution="*|x64" Project="x64" />
     </Project>
+    <Project Path="src/Winstinct.IndexService/Winstinct.IndexService.csproj">
+      <Platform Solution="*|ARM64" Project="ARM64" />
+      <Platform Solution="*|x64" Project="x64" />
+    </Project>
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Winstinct.Desktop.Tests/Winstinct.Desktop.Tests.csproj" />
     <Project Path="tests/Winstinct.Core.Tests/Winstinct.Core.Tests.csproj">
       <Platform Project="AnyCPU" />
     </Project>
+    <Project Path="tests/Winstinct.IndexService.Tests/Winstinct.IndexService.Tests.csproj" />
   </Folder>
 </Solution>

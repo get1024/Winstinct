@@ -72,6 +72,35 @@ public static class L
     public static string StartEverything => T("Start Everything", "启动 Everything");
     public static string DownloadEverything => T("Download Everything", "下载 Everything");
 
+    // Native File Search & NTFS Service
+    public static string EngineNtfsService => T("Native NTFS MFT/USN Service", "原生 NTFS MFT/USN 全盘服务");
+    public static string EngineUserSpace => T("Built-in Fast User-Space Index", "内置免提权快速文件索引");
+    public static string EngineEverything => T("voidtools Everything IPC", "voidtools Everything IPC");
+    public static string EngineNone => T("Inactive", "未激活");
+    public static string FileSearchDisabled => T("File search is disabled in Settings", "文件搜索已在设置中关闭");
+    public static string FileSearchUnavailable => T("File search index is currently unavailable", "文件搜索索引当前不可用");
+    public static string FileIndexingRefreshing => T("Refreshing file index…", "正在刷新文件索引…");
+    public static string FileIndexingInProgress(long count) => count > 0
+        ? T($"Indexing files… ({count:N0} items)", $"正在索引文件…（已索引 {count:N0} 项）")
+        : T("Building built-in file index…", "正在构建内置文件索引…");
+    public static string FileIndexingCount(long count) =>
+        T($"{count:N0} items indexed", $"已索引 {count:N0} 项");
+    public static string RebuildIndex => T("Rebuild Index", "重建索引");
+    public static string EnableFullDiskSearch => T("Enable Full-Disk NTFS", "开启全盘 NTFS 索引");
+    public static string DisableFullDiskSearch => T("Disable Full-Disk NTFS", "停用全盘 NTFS 索引");
+    public static string KeepZeroUacIndex => T("Zero-UAC Fast Index Active", "免提权快速索引已激活");
+    public static string UpgradeNtfsBannerTitle => T("Fast User Index", "快速用户索引");
+    public static string UpgradeNtfsBannerSubtitle => T("Upgrade to Full-Disk NTFS for whole-PC search", "升级至全盘 NTFS 服务以极速检索全盘");
+    public static string UpgradeNtfsAction => T("Enable", "开启");
+    public static string OpenFileSearchSettings => T("Open File Search Settings", "打开文件搜索设置");
+    public static string NtfsServiceStopped => T("Full-Disk NTFS service is stopped", "全盘 NTFS 索引服务未运行");
+    public static string NtfsServiceNotInstalled => T("Full-Disk NTFS service is not installed", "尚未安装全盘 NTFS 索引服务");
+    public static string NtfsServiceBinaryNotFound => T("Winstinct.IndexService.exe was not found next to the app", "未找到 Winstinct.IndexService.exe 服务组件");
+    public static string NtfsServiceEnabledNotice => T("Full-Disk NTFS Service enabled", "已启用全盘 NTFS 索引服务");
+    public static string NtfsServiceDisabledNotice => T("Full-Disk NTFS Service removed — using Zero-UAC index", "已移除全盘 NTFS 服务，已回退至免提权快速索引");
+    public static string NtfsServiceUacCancelled => T("Administrator confirmation cancelled", "已取消管理员授权确认");
+    public static string NtfsServiceInstallFailed => T("Could not configure Full-Disk NTFS Service", "配置全盘 NTFS 索引服务失败");
+
     // Commands
     public static string SearchFiles => T("Search Files", "搜索文件");
     public static string OpenInEverything => T("Open in Everything", "在 Everything 中打开");
@@ -108,6 +137,16 @@ public static class L
     public static string ImportRaycast => T("Import from Raycast (.rayconfig)", "导入 Raycast 配置");
     public static string WelcomeGuide => T("Welcome Guide", "新手引导");
     public static string CheckForUpdates => T("Check for Updates", "检查更新");
+    public static string UpdateAction => T("Update", "更新");
+    public static string UpdateDownloading => T("Downloading…", "正在下载…");
+    public static string UpdateVerifying => T("Verifying…", "正在校验…");
+    public static string UpdateReady => T("Update ready", "更新就绪");
+    public static string UpdateRestart => T("Restart", "重启");
+    public static string UpdateFailed => T("Update failed", "更新失败");
+    public static string UpdateDetails => T("Details", "详情");
+    public static string UpdateLater => T("Later", "稍后");
+    public static string UpdateClose => T("Close", "关闭");
+    public static string RestartToUpdate => T("Restart to Update", "重启以更新");
     public static string CopyDeeplink => T("Copy Deeplink", "复制深层链接");
     public static string QuickAI => T("Quick AI", "快捷 AI");
     public static string AIChat => T("AI Chat", "AI 对话");

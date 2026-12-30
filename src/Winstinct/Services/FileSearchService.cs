@@ -1,9 +1,15 @@
 using Winstinct.Core.Files;
+using Winstinct.Core.Settings;
+using Winstinct.Services.FileIndexing;
 
 namespace Winstinct.Services;
 
 /// <summary>What one finished search published.</summary>
-public sealed record FileSearchOutcome(string Query, FileSearchFilter Filter, EverythingStatus Status, IReadOnlyList<FileSearchResult> Results);
+public sealed record FileSearchOutcome(
+    string Query,
+    FileSearchFilter Filter,
+    FileIndexStatus Status,
+    IReadOnlyList<FileSearchResult> Results);
 
 /// <summary>
 /// The one file search session the launcher and Search Files share. One search at a time; a newer
@@ -11,25 +17,37 @@ public sealed record FileSearchOutcome(string Query, FileSearchFilter Filter, Ev
 /// </summary>
 public sealed class FileSearchService
 {
-    internal delegate Task<EverythingAnswer> SearchIndex(string query, int max, bool newestFirst, CancellationToken token);
-
-    public FileSearchService(EverythingClient client) : this(client.SearchAsync) { }
-    internal FileSearchService(SearchIndex search) => _search = search;
-
-    private readonly SearchIndex _search;
+    private readonly IFileSearchProvider _provider;
+    private readonly Func<FileSearchSettings> _settingsAccessor;
+    private readonly FileSearchEnvironment _environment;
     private readonly Lock _gate = new();
     private CancellationTokenSource? _inFlight;
 
-    private readonly FileSearchEnvironment _environment = new(
-        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-        [
-            Environment.GetFolderPath(Environment.SpecialFolder.Windows),
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-        ],
-        [
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-        ]);
+    public FileSearchService(
+        IFileSearchProvider provider,
+        Func<FileSearchSettings> settingsAccessor,
+        FileSearchEnvironment? environment = null)
+    {
+        _provider = provider ?? throw new ArgumentNullException(nameof(provider));
+        _settingsAccessor = settingsAccessor ?? throw new ArgumentNullException(nameof(settingsAccessor));
+        _environment = environment ?? FileSearchEnvironmentFactory.CreateDefault();
+    }
+
+    internal FileSearchService(
+        IFileSearchProvider provider,
+        FileSearchSettings? settings = null,
+        FileSearchEnvironment? environment = null)
+        : this(provider, () => settings ?? new FileSearchSettings(), environment)
+    {
+    }
+
+    public FileIndexStatus CurrentStatus => _provider.Status;
+
+    public event Action<FileIndexStatus>? StatusChanged
+    {
+        add => _provider.StatusChanged += value;
+        remove => _provider.StatusChanged -= value;
+    }
 
     /// <summary>Null when a newer request superseded this one.</summary>
     public async Task<FileSearchOutcome?> SearchAsync(string query, FileSearchFilter filter, int limit)
@@ -51,6 +69,11 @@ public sealed class FileSearchService
         }
     }
 
+    public void RecordRun(string path) => _provider.RecordRun(path);
+
+    public Task RebuildAsync(CancellationToken cancellationToken = default) =>
+        _provider.RebuildAsync(cancellationToken);
+
     public void Cancel() => ReplaceRequest(null);
 
     // One identity orders replacement, cancellation and publication. Detach before
@@ -67,76 +90,86 @@ public sealed class FileSearchService
 
     private async Task<FileSearchOutcome> SearchCoreAsync(string query, FileSearchFilter filter, int limit, CancellationToken token)
     {
+        var effectiveLimit = Math.Max(1, limit);
         var direct = FileSearchQuery.ExpandLocalPath(query, _environment.Home) is { } path
             ? await Task.Run(() => TryResolveOnDisk(path, filter), token).ConfigureAwait(false)
             : null;
+
+        var settings = _settingsAccessor();
         var terms = FileSearchQuery.Terms(query);
+
         if (terms.Count == 0)
         {
-            if (direct is not null) return new(query, filter, EverythingStatus.Ready, [direct]);
-            var recent = await _search(FileSearchQuery.EverythingRecentSearch(_environment, filter),
-                FileSearchQuery.RecentLimit * 4, newestFirst: true, token).ConfigureAwait(false);
-            var results = recent.Results.Where(r => FileSearchQuery.Prior(r.Path, _environment) == 2)
-                .Take(FileSearchQuery.RecentLimit).ToList();
-            return new(query, filter, recent.Status, results);
-        }
-
-        var clean = _search(FileSearchQuery.EverythingSearch(query, filter, excludeNoise: true), 300, false, token);
-        var prefixed = _search(PrefixSearch(terms, filter), 200, false, token);
-        var answers = await Task.WhenAll(clean, prefixed).ConfigureAwait(false);
-        token.ThrowIfCancellationRequested();
-        var status = answers.Select(a => a.Status).FirstOrDefault(s => s != EverythingStatus.Ready, EverythingStatus.Ready);
-        var merged = answers.SelectMany(a => a.Results).DistinctBy(r => r.Path, StringComparer.OrdinalIgnoreCase).ToList();
-        if (merged.Count == 0 && status == EverythingStatus.Ready)
-        {
-            // Explicit AppData, node_modules or .git queries need the unfiltered index.
-            var broad = await _search(FileSearchQuery.EverythingSearch(query, filter), 200, false, token).ConfigureAwait(false);
-            status = broad.Status;
-            merged.AddRange(broad.Results);
-        }
-
-        var ranked = FileSearchQuery.Ranked(merged, query, _environment, limit);
-        if (ranked.Count < limit && status == EverythingStatus.Ready
-            && FileSearchQuery.EverythingThroughFoldersSearch(terms, filter) is { } throughQuery)
-        {
-            // Multi-term matches through parent folders follow pure filename hits.
-            var through = await _search(throughQuery, 150, false, token).ConfigureAwait(false);
-            if (through.Status == EverythingStatus.Ready && through.Results.Count > 0)
+            if (direct is not null)
             {
-                var seen = ranked.Select(r => r.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                ranked.AddRange(FileSearchQuery.Ranked(through.Results.Where(r => !seen.Contains(r.Path)),
-                    terms[^1], _environment, limit - ranked.Count));
+                var current = _provider.Status;
+                var directStatus = current.CanServeResults
+                    ? current
+                    : new FileIndexStatus(FileIndexState.Ready, current.Engine, current.IndexedCount, current.LastUpdatedUtc, IsServiceInstalled: current.IsServiceInstalled);
+                return new FileSearchOutcome(query, filter, directStatus, [direct]);
             }
+
+            var recentRequest = new FileSearchRequest(
+                Query: string.Empty,
+                Filter: filter,
+                Limit: Math.Min(effectiveLimit, FileSearchQuery.RecentLimit),
+                IncludeHidden: settings.IncludeHidden,
+                IgnorePatterns: settings.IgnorePatterns,
+                RecentOnly: true);
+
+            var recentOutcome = await _provider.SearchAsync(recentRequest, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            return new FileSearchOutcome(query, filter, recentOutcome.Status, recentOutcome.Results);
         }
+
+        var searchRequest = new FileSearchRequest(
+            Query: query,
+            Filter: filter,
+            Limit: effectiveLimit,
+            IncludeHidden: settings.IncludeHidden,
+            IgnorePatterns: settings.IgnorePatterns,
+            RecentOnly: false);
+
+        var providerOutcome = await _provider.SearchAsync(searchRequest, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+
+        var status = providerOutcome.Status;
+        var results = providerOutcome.Results;
 
         if (direct is not null)
         {
-            ranked.RemoveAll(r => string.Equals(r.Path, direct.Path, StringComparison.OrdinalIgnoreCase));
-            ranked.Insert(0, direct);
-            if (ranked.Count > limit) ranked.RemoveAt(ranked.Count - 1);
-            status = EverythingStatus.Ready;
+            var list = new List<FileSearchResult>(Math.Min(results.Count + 1, effectiveLimit)) { direct };
+            foreach (var item in results)
+            {
+                if (list.Count >= effectiveLimit) break;
+                if (string.Equals(item.Path, direct.Path, StringComparison.OrdinalIgnoreCase)) continue;
+                list.Add(item);
+            }
+            results = list;
+            if (!status.CanServeResults)
+            {
+                status = status with { State = FileIndexState.Ready };
+            }
         }
-        return new(query, filter, status, ranked);
+
+        return new FileSearchOutcome(query, filter, status, results);
     }
 
     private static FileSearchResult? TryResolveOnDisk(string path, FileSearchFilter filter)
     {
         try
         {
-            var folder = Directory.Exists(path);
-            FileSystemInfo info = folder ? new DirectoryInfo(path) : new FileInfo(path);
-            if (!info.Exists || !FileSearchQuery.FilterAdmits(filter, info.FullName, folder)) return null;
-            return new(info.FullName, folder, (info as FileInfo)?.Length, new DateTimeOffset(info.LastWriteTimeUtc));
+            if (!LazyFileMetadata.TryGetMetadata(path, out var size, out var modified, out var isFolder))
+            {
+                return null;
+            }
+            var fullPath = Path.GetFullPath(path);
+            if (!FileSearchQuery.FilterAdmits(filter, fullPath, isFolder)) return null;
+            return new FileSearchResult(fullPath, isFolder, isFolder ? null : size, modified);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
         {
             return null;
         }
-    }
-
-    private static string PrefixSearch(IReadOnlyList<string> terms, FileSearchFilter filter)
-    {
-        var rest = FileSearchQuery.EverythingSearch(string.Join(' ', terms.Skip(1)), filter);
-        return $"startwith:\"{terms[0].Replace("\"", "")}\" {rest}".Trim();
     }
 }

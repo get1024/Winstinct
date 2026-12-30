@@ -4,6 +4,7 @@ using Winstinct.Core.CloudSync;
 using Winstinct.Core.Dictation;
 using Winstinct.Core.Dictionary;
 using Winstinct.Core.Emoji;
+using Winstinct.Core.Files;
 using Winstinct.Core.MCP;
 using Winstinct.Core.Search;
 using Winstinct.Core.WindowManagement;
@@ -170,14 +171,20 @@ public sealed class EmojiSettings
 public sealed class FileSearchSettings
 {
     public bool Enabled { get; set; } = true;
+    public FileSearchBackend Backend { get; set; } = FileSearchBackend.Auto;
     public bool IncludeHidden { get; set; }
     public List<string> IgnorePatterns { get; set; } = ["node_modules", ".git", "bin", "obj", ".vs", "__pycache__"];
+    public List<string> IndexedFolders { get; set; } = [];
+    public bool EnableNtfsService { get; set; }
 
     public FileSearchSettings Clone() => new()
     {
         Enabled = Enabled,
+        Backend = Backend,
         IncludeHidden = IncludeHidden,
         IgnorePatterns = [.. IgnorePatterns],
+        IndexedFolders = [.. IndexedFolders],
+        EnableNtfsService = EnableNtfsService,
     };
 }
 
@@ -453,6 +460,7 @@ public sealed class WinstinctSettings
 
         FileSearch ??= new FileSearchSettings();
         FileSearch.IgnorePatterns = NormalizeStringList(FileSearch.IgnorePatterns);
+        FileSearch.IndexedFolders = NormalizeStringList(FileSearch.IndexedFolders);
 
         WindowManagement ??= new WindowManagementSettings();
         WindowManagement.GapPx = Math.Clamp(WindowManagement.GapPx, 0, 64);

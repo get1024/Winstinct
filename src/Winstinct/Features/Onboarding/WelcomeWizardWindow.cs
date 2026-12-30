@@ -8,10 +8,12 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Winstinct.Core.Files;
 using Winstinct.Core.Settings;
 using Winstinct.Features.Updates;
 using Winstinct.Launcher;
 using Winstinct.Services;
+using Winstinct.Services.FileIndexing;
 using Winstinct.UI;
 
 namespace Winstinct.Features.Onboarding;
@@ -44,7 +46,9 @@ public sealed class WelcomeWizardWindow : Window
     private PaletteTheme _theme = PaletteTheme.Dark;
     private int _stepIndex;
     private bool _syncingTheme;
-    private EverythingStatus? _everythingStatus;
+    private FileIndexStatus _fileIndexStatus;
+    private bool _installingNtfsService;
+    private string? _serviceActionFeedback;
 
     public bool IsOpen { get; private set; } = true;
 
@@ -216,10 +220,11 @@ public sealed class WelcomeWizardWindow : Window
         _windowRoot.Children.Add(_glassOverlay);
         Content = _windowRoot;
 
+        _fileIndexStatus = _core.FileIndexStatus;
         WireEvents();
         SyncRequestedThemeFromSettings();
         _theme = ResolveTheme();
-        ProbeEverythingStatusAsync();
+        ProbeFileIndexStatusAsync();
         RenderCurrentStep();
         ApplyChromeTheme();
     }
@@ -282,6 +287,7 @@ public sealed class WelcomeWizardWindow : Window
         };
 
         _core.SettingsChanged += OnCoreSettingsChanged;
+        _core.FileIndexStatusChanged += OnCoreFileIndexStatusChanged;
 
         AddHandler(InputElement.KeyDownEvent, (_, e) =>
         {
@@ -307,6 +313,7 @@ public sealed class WelcomeWizardWindow : Window
         {
             IsOpen = false;
             _core.SettingsChanged -= OnCoreSettingsChanged;
+            _core.FileIndexStatusChanged -= OnCoreFileIndexStatusChanged;
         };
     }
 
@@ -323,24 +330,34 @@ public sealed class WelcomeWizardWindow : Window
         });
     }
 
-    private void ProbeEverythingStatusAsync()
+    private void OnCoreFileIndexStatusChanged(FileIndexStatus status)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!IsOpen) return;
+            _fileIndexStatus = status;
+            if (_stepIndex == 3) RenderCurrentStep();
+        });
+    }
+
+    private void ProbeFileIndexStatusAsync()
     {
         _ = Task.Run(async () =>
         {
             try
             {
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                var answer = await _core.Everything.SearchAsync("", 1, newestFirst: true, cts.Token).ConfigureAwait(false);
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                var status = await _core.RefreshFileIndexStatusAsync(cts.Token).ConfigureAwait(false);
                 Dispatcher.UIThread.Post(() =>
                 {
                     if (!IsOpen) return;
-                    _everythingStatus = answer.Status;
+                    _fileIndexStatus = status;
                     if (_stepIndex == 3) RenderCurrentStep();
                 });
             }
             catch
             {
-                // Keep installation fallback state.
+                // Keep current status snapshot.
             }
         });
     }
@@ -547,91 +564,70 @@ public sealed class WelcomeWizardWindow : Window
         var heading = new StackPanel { Spacing = 4 };
         heading.Children.Add(new TextBlock
         {
-            Text = L.T("Instant File Search & Ready to Go", "极速文件搜索与就绪检查"),
+            Text = L.T("Instant File Search — Ready Out of the Box", "极速文件搜索 — 开箱即用"),
             FontSize = 20,
             FontWeight = FontWeight.Bold,
             Foreground = theme.TextPrimary,
         });
         heading.Children.Add(new TextBlock
         {
-            Text = L.T("Winstinct pairs with voidtools Everything for sub-millisecond NTFS file search.",
-                "Winstinct 集成 voidtools Everything，提供毫秒级全盘文件索引与预览。"),
+            Text = L.T("Winstinct includes native built-in file indexing with zero extra downloads required.",
+                "Winstinct 内置本地文件搜索引擎，无需安装第三方软件即可即刻检索和预览文件。"),
             FontSize = 13,
             Foreground = theme.TextSecondary,
             TextWrapping = TextWrapping.Wrap,
         });
         root.Children.Add(heading);
 
-        // Live Everything status card
-        var installedPath = _core.EverythingInstallation;
-        var isReady = _everythingStatus == EverythingStatus.Ready;
-        var isIndexing = _everythingStatus == EverythingStatus.Indexing;
+        var status = _fileIndexStatus;
+        var isNtfs = status.Engine == FileIndexEngineKind.NtfsService && status.CanServeResults;
+        var isEverything = status.Engine == FileIndexEngineKind.Everything && status.CanServeResults;
+        var isReady = status.State == FileIndexState.Ready;
 
         IBrush badgeBrush;
         string statusTitle;
         string statusDesc;
-        string? actionText = null;
-        Action? actionCallback = null;
+        var showNtfsUpgradeButton = false;
 
-        if (isReady)
+        if (isNtfs)
+        {
+            badgeBrush = theme.Success;
+            statusTitle = L.T("Full-Disk Native NTFS Service Active", "全盘原生 NTFS 索引服务已激活");
+            statusDesc = status.IndexedCount > 0
+                ? L.T($"Real-time MFT/USN indexing is active ({status.IndexedCount:N0} items indexed across your NTFS drives).",
+                      $"已通过 MFT/USN 日志实时索引全盘 NTFS 文件（当前 {status.IndexedCount:N0} 项）。")
+                : L.T("Real-time MFT/USN indexing covers all NTFS drives with zero background polling.",
+                      "通过 MFT/USN 日志实时追踪所有 NTFS 磁盘，毫秒级响应文件变动。");
+        }
+        else if (isEverything)
         {
             badgeBrush = theme.Success;
             statusTitle = L.T("Everything Connected & Ready", "Everything 已连接并就绪");
-            statusDesc = L.T("Instant file search and code/image previews are active inside Winstinct.",
-                "即时文件搜索以及代码、图片预览已在 Winstinct 中激活。");
-        }
-        else if (isIndexing)
-        {
-            badgeBrush = theme.Accent;
-            statusTitle = L.T("Everything is Indexing…", "Everything 正在建立索引…");
-            statusDesc = L.T("File results will appear automatically as soon as indexing completes.",
-                "索引完成后文件搜索结果将自动出现。");
-        }
-        else if (!string.IsNullOrWhiteSpace(installedPath))
-        {
-            badgeBrush = theme.Warning;
-            statusTitle = L.T("Everything Installed (Not Running)", "已安装 Everything（未启动）");
-            statusDesc = L.T("Start Everything in the background to enable instant file search.",
-                "在后台启动 Everything 即可开启毫秒级文件搜索。");
-            actionText = L.StartEverything;
-            actionCallback = () =>
-            {
-                try
-                {
-                    _core.StartEverything(installedPath);
-                    _everythingStatus = EverythingStatus.Indexing;
-                    RenderCurrentStep();
-                }
-                catch (Exception ex)
-                {
-                    Log.Write($"Start Everything from onboarding failed: {ex.Message}");
-                }
-            };
+            statusDesc = L.T("Your running voidtools Everything index is active. You can switch to Winstinct's native engines anytime in Settings.",
+                "已自动接管正在运行的 Everything 引擎；您也可以随时在设置中切换为 Winstinct 原生索引。");
         }
         else
         {
-            badgeBrush = theme.IsDark ? NeutralBadgeDark : NeutralBadgeLight;
-            statusTitle = L.T("Everything Not Detected (Optional)", "未检测到 Everything（可选）");
-            statusDesc = L.T("Winstinct works great right away. Install voidtools Everything anytime for instant file search.",
-                "Winstinct 现已可直接使用；如需极速文件搜索，可随时下载安装 voidtools Everything。");
-            actionText = L.DownloadEverything;
-            actionCallback = () =>
-            {
-                try { AppLauncher.Open("https://www.voidtools.com/downloads/"); }
-                catch (Exception ex) { Log.Write($"Open Everything downloads failed: {ex.Message}"); }
-            };
+            badgeBrush = isReady ? theme.Success : theme.Accent;
+            statusTitle = isReady
+                ? L.T("Built-in Fast Index Ready (Zero-UAC)", "内置快速索引已就绪（免提权）")
+                : L.FileIndexingInProgress(status.IndexedCount);
+            statusDesc = _serviceActionFeedback ?? L.T(
+                "Your profile and extra folders work immediately with zero admin prompts. Optionally enable Full-Disk NTFS Service (one-time UAC) for whole-PC coverage.",
+                "无需管理员权限即可立刻搜索用户目录与常用文件夹；您也可以按需一键开启全盘 NTFS 索引服务（仅需一次 UAC 确认）。");
+            showNtfsUpgradeButton = !status.IsServiceInstalled;
         }
 
-        var evGrid = new Grid { ColumnSpacing = 12 };
-        evGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        evGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        evGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var engineGrid = new Grid { ColumnSpacing = 12 };
+        engineGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        engineGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        engineGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var evTile = new IconTile { Width = 38, Height = 38, CornerRadius = new CornerRadius(10) };
-        evTile.Bind("\uE721", isReady ? IconTint.Green : IconTint.Blue);
-        evGrid.Children.Add(evTile);
+        var engineTile = new IconTile { Width = 38, Height = 38, CornerRadius = new CornerRadius(10) };
+        engineTile.Bind("\uE721", isReady || isNtfs || isEverything ? IconTint.Green : IconTint.Blue);
+        engineGrid.Children.Add(engineTile);
 
-        var evInfo = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+        var engineInfo = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
         var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         titleRow.Children.Add(new TextBlock
         {
@@ -647,39 +643,77 @@ public sealed class WelcomeWizardWindow : Window
             Fill = badgeBrush,
             VerticalAlignment = VerticalAlignment.Center,
         });
-        evInfo.Children.Add(titleRow);
-        evInfo.Children.Add(new TextBlock
+        engineInfo.Children.Add(titleRow);
+        engineInfo.Children.Add(new TextBlock
         {
             Text = statusDesc,
             FontSize = 12,
             Foreground = theme.TextSecondary,
             TextWrapping = TextWrapping.Wrap,
         });
-        Grid.SetColumn(evInfo, 1);
-        evGrid.Children.Add(evInfo);
+        Grid.SetColumn(engineInfo, 1);
+        engineGrid.Children.Add(engineInfo);
 
-        if (actionText is not null && actionCallback is not null)
+        if (showNtfsUpgradeButton)
         {
-            var actBtn = new Button
+            var upgradeBtn = new Button
             {
                 Height = 30,
                 VerticalAlignment = VerticalAlignment.Center,
+                IsEnabled = !_installingNtfsService,
                 Content = new TextBlock
                 {
-                    Text = actionText,
+                    Text = _installingNtfsService ? L.T("Enabling…", "正在开启…") : L.EnableFullDiskSearch,
                     FontSize = 12,
-                    FontWeight = FontWeight.Medium,
+                    FontWeight = FontWeight.SemiBold,
                     VerticalAlignment = VerticalAlignment.Center,
                 },
             };
-            actBtn.Classes.Add("glass-pill");
-            actBtn.Click += (_, _) => actionCallback();
-            Grid.SetColumn(actBtn, 2);
-            evGrid.Children.Add(actBtn);
+            upgradeBtn.Classes.Add("glass-accent");
+            upgradeBtn.Click += async (_, _) =>
+            {
+                if (_installingNtfsService) return;
+                _installingNtfsService = true;
+                _serviceActionFeedback = null;
+                RenderCurrentStep();
+                try
+                {
+                    var result = await _core.EnableNtfsServiceAsync();
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (!IsOpen) return;
+                        _installingNtfsService = false;
+                        _fileIndexStatus = _core.FileIndexStatus;
+                        _serviceActionFeedback = result.Outcome == ServiceOperationOutcome.Succeeded
+                            ? null
+                            : result.Message;
+                        RenderCurrentStep();
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (!IsOpen) return;
+                        _installingNtfsService = false;
+                        _serviceActionFeedback = ex.Message;
+                        RenderCurrentStep();
+                    });
+                }
+            };
+            Grid.SetColumn(upgradeBtn, 2);
+            engineGrid.Children.Add(upgradeBtn);
+        }
+        else if (!isNtfs && !isEverything)
+        {
+            var zeroUacBadge = SubWindowChrome.StatusPill(L.KeepZeroUacIndex, theme.IsDark ? NeutralBadgeDark : NeutralBadgeLight, theme);
+            zeroUacBadge.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(zeroUacBadge, 2);
+            engineGrid.Children.Add(zeroUacBadge);
         }
 
         root.Children.Add(SubWindowChrome.CreateGlassCard(
-            evGrid,
+            engineGrid,
             padding: new Thickness(16, 14),
             cornerRadius: 14));
 

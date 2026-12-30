@@ -6,6 +6,7 @@ using Winstinct.Core.CloudSync;
 using Winstinct.Core.Dictation;
 using Winstinct.Core.Dictionary;
 using Winstinct.Core.Emoji;
+using Winstinct.Core.Files;
 using Winstinct.Core.MCP;
 using Winstinct.Core.Search;
 using Winstinct.Core.WindowManagement;
@@ -131,8 +132,11 @@ public sealed record SettingsDiff(IReadOnlyList<SettingsChange> Changes, Setting
 
         // FileSearch
         Compare("fileSearch.enabled", SettingsSection.FileSearch, previous.FileSearch.Enabled, current.FileSearch.Enabled);
+        Compare("fileSearch.backend", SettingsSection.FileSearch, previous.FileSearch.Backend, current.FileSearch.Backend);
         Compare("fileSearch.includeHidden", SettingsSection.FileSearch, previous.FileSearch.IncludeHidden, current.FileSearch.IncludeHidden);
         CompareList("fileSearch.ignorePatterns", SettingsSection.FileSearch, previous.FileSearch.IgnorePatterns, current.FileSearch.IgnorePatterns);
+        CompareList("fileSearch.indexedFolders", SettingsSection.FileSearch, previous.FileSearch.IndexedFolders, current.FileSearch.IndexedFolders);
+        Compare("fileSearch.enableNtfsService", SettingsSection.FileSearch, previous.FileSearch.EnableNtfsService, current.FileSearch.EnableNtfsService);
 
         // WindowManagement
         Compare("windowManagement.enabled", SettingsSection.WindowManagement, previous.WindowManagement.Enabled, current.WindowManagement.Enabled);
@@ -503,8 +507,11 @@ public static class SettingsSerializer
     private static void ApplyFileSearch(JsonObject obj, FileSearchSettings fs, List<SettingsIssue> issues)
     {
         if (TryReadBool(obj, "enabled", "fileSearch.", issues, out var enabled)) fs.Enabled = enabled;
+        if (TryReadEnum<FileSearchBackend>(obj, "backend", "fileSearch.", issues, out var backend)) fs.Backend = backend;
         if (TryReadBool(obj, "includeHidden", "fileSearch.", issues, out var hidden)) fs.IncludeHidden = hidden;
         if (TryReadStringList(obj, "ignorePatterns", "fileSearch.", issues, out var patterns)) fs.IgnorePatterns = patterns;
+        if (TryReadStringList(obj, "indexedFolders", "fileSearch.", issues, out var folders)) fs.IndexedFolders = folders;
+        if (TryReadBool(obj, "enableNtfsService", "fileSearch.", issues, out var ntfsSvc)) fs.EnableNtfsService = ntfsSvc;
     }
 
     private static void ApplyWindowManagement(JsonObject obj, WindowManagementSettings wm, List<SettingsIssue> issues)

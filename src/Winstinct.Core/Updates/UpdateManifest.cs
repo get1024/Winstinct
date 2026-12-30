@@ -326,33 +326,67 @@ public static class Sha256SumsParser
     }
 }
 
-/// <summary>Clock-injected cadence evaluator for automatic background update checks (default: 12 hours).</summary>
+/// <summary>Clock-injected cadence evaluator for automatic background update checks (default: 12h normal, 2h retry on failure).</summary>
 public sealed record UpdateSchedule
 {
     public static readonly TimeSpan DefaultCadence = TimeSpan.FromHours(12);
+    public static readonly TimeSpan DefaultRetryCadence = TimeSpan.FromHours(2);
 
     public TimeSpan Cadence { get; }
+    public TimeSpan RetryCadence { get; }
 
-    public UpdateSchedule() : this(DefaultCadence)
+    public UpdateSchedule() : this(DefaultCadence, DefaultRetryCadence)
     {
     }
 
-    public UpdateSchedule(TimeSpan cadence)
+    public UpdateSchedule(TimeSpan cadence) : this(cadence, DefaultRetryCadence)
+    {
+    }
+
+    public UpdateSchedule(TimeSpan cadence, TimeSpan retryCadence)
     {
         if (cadence <= TimeSpan.Zero)
         {
             throw new ArgumentOutOfRangeException(nameof(cadence), "Update check cadence must be positive.");
         }
+        if (retryCadence <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(retryCadence), "Update retry cadence must be positive.");
+        }
         Cadence = cadence;
+        RetryCadence = retryCadence;
     }
 
     /// <summary>Returns true when no check has occurred yet or at least <see cref="Cadence"/> has elapsed since <paramref name="lastChecked"/>.</summary>
-    public bool IsCheckDue(DateTimeOffset? lastChecked, DateTimeOffset now)
+    public bool IsCheckDue(DateTimeOffset? lastChecked, DateTimeOffset now) =>
+        IsCheckDue(lastChecked, lastCheckSucceeded: true, now);
+
+    /// <summary>
+    /// Returns true when no check has occurred yet or the effective cadence (<see cref="Cadence"/> on success,
+    /// <see cref="RetryCadence"/> after a failed/offline check) has elapsed since <paramref name="lastChecked"/>.
+    /// </summary>
+    public bool IsCheckDue(DateTimeOffset? lastChecked, bool lastCheckSucceeded, DateTimeOffset now)
     {
         if (lastChecked is null) return true;
-        return now - lastChecked.Value >= Cadence;
+        var effectiveCadence = lastCheckSucceeded ? Cadence : RetryCadence;
+        return now - lastChecked.Value >= effectiveCadence;
+    }
+
+    /// <summary>
+    /// Computes how long to wait before the next automatic check. Clamps future clock skew to one
+    /// effective interval so a forward-shifted timestamp never parks the background loop indefinitely.
+    /// </summary>
+    public TimeSpan TimeUntilNextCheck(DateTimeOffset? lastChecked, bool lastCheckSucceeded, DateTimeOffset now)
+    {
+        var effectiveCadence = lastCheckSucceeded ? Cadence : RetryCadence;
+        if (lastChecked is null) return TimeSpan.Zero;
+        var age = now - lastChecked.Value;
+        if (age < TimeSpan.Zero) return effectiveCadence;
+        var remaining = effectiveCadence - age;
+        return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
     }
 
     /// <summary>Returns the next scheduled check timestamp after <paramref name="lastChecked"/>, or null if due immediately.</summary>
-    public DateTimeOffset? NextCheckAt(DateTimeOffset? lastChecked) => lastChecked?.Add(Cadence);
+    public DateTimeOffset? NextCheckAt(DateTimeOffset? lastChecked, bool lastCheckSucceeded = true) =>
+        lastChecked?.Add(lastCheckSucceeded ? Cadence : RetryCadence);
 }

@@ -68,6 +68,11 @@ public sealed partial class PaletteWindow
     public async Task RunVerificationAsync(string outputDir)
     {
         Directory.CreateDirectory(outputDir);
+        if (VerificationSuite == "update-pill")
+        {
+            await VerifyUpdatePillAsync(outputDir);
+            return;
+        }
         if (VerificationSuite == "ai-glass")
         {
             await VerifyAiGlassAsync(outputDir);
@@ -1420,6 +1425,96 @@ public sealed partial class PaletteWindow
         rows.Add(new HeaderRow(L.Suggestions, IsFirst: rows.Count == 0));
         foreach (var entry in suggestions) rows.Add(new EntryRow(entry, EntryRole.Result));
         return rows;
+    }
+
+    private async Task VerifyUpdatePillAsync(string outputDir)
+    {
+        UseStudioBackdrop();
+        _suppressDeactivateDismiss = true;
+        for (var i = 0; i < 40 && !_core.Index.IsLoaded; i++) await Task.Delay(100);
+
+        ResolveAnchor();
+        var scale = _anchor?.Scale ?? 1.0;
+        var panelPxW = (int)Math.Round(PaletteTheme.Size.PanelWidth * scale);
+        var panelPxH = (int)Math.Round(PaletteTheme.Size.PanelHeight * scale);
+        var sampleManifest = new Core.Updates.UpdateReleaseManifest(
+            Version: new Core.Updates.AppVersion(1, 3, 0),
+            TagName: "v1.3.0",
+            Name: "Winstinct v1.3.0",
+            ReleaseNotes: "Inline Liquid Glass UpdatePill and native file search.",
+            HtmlUrl: "https://github.com/get1024/Winstinct/releases/tag/v1.3.0",
+            PublishedAtUtc: DateTimeOffset.UtcNow,
+            IsPreRelease: false,
+            IsDraft: false,
+            ArchitectureRid: Features.Updates.UpdateService.GetCurrentRid(),
+            InstallerAsset: new Core.Updates.UpdateAsset(
+                "Winstinct-v1.3.0-win-x64-Setup.exe",
+                "https://github.com/get1024/Winstinct/releases/download/v1.3.0/Winstinct-v1.3.0-win-x64-Setup.exe",
+                50_541_312),
+            PortableAsset: null,
+            ChecksumsAsset: new Core.Updates.UpdateAsset(
+                "SHA256SUMS.txt",
+                "https://github.com/get1024/Winstinct/releases/download/v1.3.0/SHA256SUMS.txt",
+                512));
+
+        var originalWindowMode = _core.Settings.WindowMode;
+        var originalAnimations = _core.Settings.AnimationsEnabled;
+        _core.Settings.WindowMode = Core.Settings.WindowMode.Compact;
+        _core.Settings.AnimationsEnabled = false;
+        FooterUpdatePill.SetAnimationsEnabled(false);
+        HeaderUpdatePill.SetAnimationsEnabled(false);
+        try
+        {
+            _isVisible = true;
+            SearchBox.Text = "";
+            NoticePill.IsVisible = false;
+            ShowActivated = false;
+            Show();
+
+            async Task CaptureAsync(string fileName, bool isDark, bool expanded, Core.Updates.UpdateBannerSnapshot snapshot)
+            {
+                RequestedThemeVariant = isDark ? ThemeVariant.Dark : ThemeVariant.Light;
+                _behindCapture.SetProceduralBackdrop(panelPxW, panelPxH, isDark, scale);
+                PopToRoot();
+                _forceExpanded = expanded;
+                ApplyTheme();
+                _core.Updates.SetPreviewSnapshot(snapshot);
+                ApplyFrame();
+                SyncUpdatePillPlacement();
+                await Task.Delay(260);
+                _dissolve.Refresh();
+                InvalidateGlassOverlays();
+                await Task.Delay(120);
+                await SaveWindowPngAsync(Path.Combine(outputDir, fileName), isDark);
+            }
+
+            await CaptureAsync("update-pill-dark-expanded-available.png", isDark: true, expanded: true,
+                new Core.Updates.UpdateBannerSnapshot(Core.Updates.UpdateBannerStage.Available, sampleManifest));
+            await CaptureAsync("update-pill-dark-expanded-downloading.png", isDark: true, expanded: true,
+                new Core.Updates.UpdateBannerSnapshot(Core.Updates.UpdateBannerStage.Downloading, sampleManifest, BytesReceived: 32_346_440, TotalBytes: 50_541_312));
+            await CaptureAsync("update-pill-dark-expanded-verifying.png", isDark: true, expanded: true,
+                new Core.Updates.UpdateBannerSnapshot(Core.Updates.UpdateBannerStage.Verifying, sampleManifest));
+            await CaptureAsync("update-pill-dark-expanded-ready.png", isDark: true, expanded: true,
+                new Core.Updates.UpdateBannerSnapshot(Core.Updates.UpdateBannerStage.ReadyToRestart, sampleManifest));
+            await CaptureAsync("update-pill-dark-expanded-failed.png", isDark: true, expanded: true,
+                new Core.Updates.UpdateBannerSnapshot(Core.Updates.UpdateBannerStage.Failed, sampleManifest, ErrorMessage: "SHA-256 verification failed."));
+            await CaptureAsync("update-pill-dark-compact-available.png", isDark: true, expanded: false,
+                new Core.Updates.UpdateBannerSnapshot(Core.Updates.UpdateBannerStage.Available, sampleManifest));
+
+            await CaptureAsync("update-pill-light-expanded-available.png", isDark: false, expanded: true,
+                new Core.Updates.UpdateBannerSnapshot(Core.Updates.UpdateBannerStage.Available, sampleManifest));
+            await CaptureAsync("update-pill-light-expanded-ready.png", isDark: false, expanded: true,
+                new Core.Updates.UpdateBannerSnapshot(Core.Updates.UpdateBannerStage.ReadyToRestart, sampleManifest));
+            await CaptureAsync("update-pill-light-compact-available.png", isDark: false, expanded: false,
+                new Core.Updates.UpdateBannerSnapshot(Core.Updates.UpdateBannerStage.Available, sampleManifest));
+        }
+        finally
+        {
+            _core.Updates.SetPreviewSnapshot(Core.Updates.UpdateBannerSnapshot.Empty);
+            _core.Settings.WindowMode = originalWindowMode;
+            _core.Settings.AnimationsEnabled = originalAnimations;
+            RequestedThemeVariant = ThemeVariant.Default;
+        }
     }
 
     private void CapturePanelBackdrop(int x, int y, int width, int height, double scale)

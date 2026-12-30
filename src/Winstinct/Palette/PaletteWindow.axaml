@@ -3,6 +3,7 @@
     xmlns="https://github.com/avaloniaui"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:lg="using:Winstinct.UI.LiquidGlass"
+    xmlns:upd="using:Winstinct.Features.Updates"
     Title="Winstinct"
     Width="806"
     Height="531"
@@ -235,6 +236,10 @@
                                 <StackPanel x:Name="TabHintCaps" Orientation="Horizontal" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
+                        <upd:UpdatePillControl
+                            x:Name="HeaderUpdatePill"
+                            Margin="2,0,-6,0"
+                            VerticalAlignment="Center" />
                     </StackPanel>
                 </Grid>
 
@@ -261,59 +266,65 @@
                         </Button>
                     </lg:LiquidGlassSurface>
 
-                    <lg:LiquidGlassSurface
-                        x:Name="NoticePill"
-                        Grid.Column="1"
-                        GlassVariant="Hud"
-                        Height="36"
-                        HorizontalAlignment="Left"
-                        VerticalAlignment="Center"
-                        GlassCornerRadius="18"
-                        IsVisible="False">
-                        <Grid ColumnDefinitions="Auto,*,Auto,Auto" Margin="12,0,13,0" VerticalAlignment="Center">
-                            <TextBlock
-                                x:Name="NoticeGlyph"
-                                Grid.Column="0"
-                                FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                FontSize="12.5"
-                                VerticalAlignment="Center" />
-                            <TextBlock
-                                x:Name="NoticeText"
-                                Grid.Column="1"
-                                Margin="7,0,0,0"
-                                FontSize="12.5"
-                                FontWeight="Medium"
-                                VerticalAlignment="Center"
-                                TextTrimming="CharacterEllipsis" />
-                            <Border
-                                x:Name="NoticeVolumeTrack"
-                                Grid.Column="2"
-                                Width="56"
-                                Height="6"
-                                Margin="8,0,0,0"
-                                CornerRadius="3"
-                                ClipToBounds="True"
-                                VerticalAlignment="Center"
-                                IsVisible="False">
-                                <Border
-                                    x:Name="NoticeVolumeFill"
-                                    Height="6"
-                                    CornerRadius="3"
-                                    HorizontalAlignment="Left"
+                    <Grid Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center">
+                        <upd:UpdatePillControl
+                            x:Name="FooterUpdatePill"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Center" />
+
+                        <lg:LiquidGlassSurface
+                            x:Name="NoticePill"
+                            GlassVariant="Hud"
+                            Height="36"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Center"
+                            GlassCornerRadius="18"
+                            IsVisible="False">
+                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" Margin="12,0,13,0" VerticalAlignment="Center">
+                                <TextBlock
+                                    x:Name="NoticeGlyph"
+                                    Grid.Column="0"
+                                    FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                    FontSize="12.5"
                                     VerticalAlignment="Center" />
-                            </Border>
-                            <TextBlock
-                                x:Name="NoticeSubtitle"
-                                Grid.Column="3"
-                                FontSize="11.5"
-                                MaxWidth="200"
-                                Margin="7,0.5,0,0"
-                                TextAlignment="Right"
-                                VerticalAlignment="Center"
-                                TextTrimming="CharacterEllipsis"
-                                IsVisible="False" />
-                        </Grid>
-                    </lg:LiquidGlassSurface>
+                                <TextBlock
+                                    x:Name="NoticeText"
+                                    Grid.Column="1"
+                                    Margin="7,0,0,0"
+                                    FontSize="12.5"
+                                    FontWeight="Medium"
+                                    VerticalAlignment="Center"
+                                    TextTrimming="CharacterEllipsis" />
+                                <Border
+                                    x:Name="NoticeVolumeTrack"
+                                    Grid.Column="2"
+                                    Width="56"
+                                    Height="6"
+                                    Margin="8,0,0,0"
+                                    CornerRadius="3"
+                                    ClipToBounds="True"
+                                    VerticalAlignment="Center"
+                                    IsVisible="False">
+                                    <Border
+                                        x:Name="NoticeVolumeFill"
+                                        Height="6"
+                                        CornerRadius="3"
+                                        HorizontalAlignment="Left"
+                                        VerticalAlignment="Center" />
+                                </Border>
+                                <TextBlock
+                                    x:Name="NoticeSubtitle"
+                                    Grid.Column="3"
+                                    FontSize="11.5"
+                                    MaxWidth="200"
+                                    Margin="7,0.5,0,0"
+                                    TextAlignment="Right"
+                                    VerticalAlignment="Center"
+                                    TextTrimming="CharacterEllipsis"
+                                    IsVisible="False" />
+                            </Grid>
+                        </lg:LiquidGlassSurface>
+                    </Grid>
 
                     <!-- Tinycast actionGroup: concentric 36px capsule with 4px inset holding 28px BarButtons (no divider) -->
                     <lg:LiquidGlassSurface

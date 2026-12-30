@@ -114,6 +114,8 @@ public sealed class LiquidGlassSurface : ContentControl
     private bool _syncingTheme;
     private bool _hasExplicitIsDark;
     private bool _hasCustomCornerRadius;
+    private bool _hasCustomTintColor;
+    private bool _hasCustomTintAlpha;
     private bool _useLiveOverlay;
 
     /// <summary>Draw directly over a system-blurred panel without sampling its partially repainted surface.</summary>
@@ -280,6 +282,16 @@ public sealed class LiquidGlassSurface : ContentControl
             _hasCustomCornerRadius = true;
             return;
         }
+        if (change.Property == TintColorProperty && !_applyingPreset)
+        {
+            _hasCustomTintColor = true;
+            return;
+        }
+        if (change.Property == TintAlphaProperty && !_applyingPreset)
+        {
+            _hasCustomTintAlpha = true;
+            return;
+        }
         if (change.Property == IsDarkProperty)
         {
             if (!_syncingTheme) _hasExplicitIsDark = true;
@@ -289,6 +301,8 @@ public sealed class LiquidGlassSurface : ContentControl
         if (change.Property == GlassVariantProperty)
         {
             _hasCustomCornerRadius = false;
+            _hasCustomTintColor = false;
+            _hasCustomTintAlpha = false;
             ApplyPreset();
         }
     }
@@ -304,8 +318,8 @@ public sealed class LiquidGlassSurface : ContentControl
             SetCurrentValue(RefractionProperty, preset.Refraction);
             SetCurrentValue(DispersionProperty, preset.Dispersion);
             SetCurrentValue(BevelWidthProperty, preset.BevelWidth);
-            SetCurrentValue(TintColorProperty, preset.TintColor);
-            SetCurrentValue(TintAlphaProperty, preset.TintAlpha);
+            if (!_hasCustomTintColor) SetCurrentValue(TintColorProperty, preset.TintColor);
+            if (!_hasCustomTintAlpha) SetCurrentValue(TintAlphaProperty, preset.TintAlpha);
             SetCurrentValue(SharpMixProperty, preset.SharpMix);
             SetCurrentValue(RimBoostProperty, preset.RimBoost);
             SetCurrentValue(ShadowElevationProperty, preset.ShadowElevation);

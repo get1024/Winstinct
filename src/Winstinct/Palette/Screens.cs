@@ -1,5 +1,9 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
 using Winstinct.Core.CustomCommands;
 using Winstinct.Core.DeepLinks;
 using Winstinct.Core.Files;
@@ -10,6 +14,7 @@ using Winstinct.Features.Quicklinks;
 using Winstinct.Features.Snippets;
 using Winstinct.Launcher;
 using Winstinct.Services;
+using Winstinct.Services.FileIndexing;
 using Winstinct.UI;
 using Windows.System;
 
@@ -173,7 +178,7 @@ public sealed class RowActions(AppCore core, IPaletteHost host)
     public void OpenFile(FileSearchResult file)
     {
         AppLauncher.Open(file.Path);
-        core.Everything.RecordRun(file.Path);
+        core.Files.RecordRun(file.Path);
         host.Dismiss();
     }
 
@@ -472,7 +477,7 @@ public sealed class LauncherScreen(AppCore core, IPaletteHost host) : IPaletteSc
         if (trimmed == _filesQuery) return;
         var outcome = await core.Files.SearchAsync(trimmed, FileSearchFilter.All, FileSearchQuery.LauncherLimit);
         if (outcome is null || _query.Trim() != trimmed) return;
-        _files = outcome.Status == EverythingStatus.Ready ? outcome.Results : [];
+        _files = outcome.Status.CanServeResults ? outcome.Results : [];
         _filesQuery = trimmed;
         Rows = Build();
         RowsChanged?.Invoke();
@@ -538,7 +543,8 @@ public sealed class LauncherScreen(AppCore core, IPaletteHost host) : IPaletteSc
             rows.Add(new EntryRow(CommandCatalog.QuickAIFallback(trimmed), EntryRole.Fallback));
         }
         rows.Add(new EntryRow(CommandCatalog.SearchFilesFallback(trimmed), EntryRole.Fallback));
-        if (core.EverythingInstallation is not null)
+        if (core.Settings.FileSearch.Backend != FileSearchBackend.Native
+            && (core.FileIndexStatus.Engine == FileIndexEngineKind.Everything || core.EverythingInstallation is not null))
         {
             rows.Add(new EntryRow(CommandCatalog.OpenInEverythingFallback(trimmed), EntryRole.Fallback));
         }
@@ -678,17 +684,25 @@ public sealed class LauncherScreen(AppCore core, IPaletteHost host) : IPaletteSc
     }
 }
 
-/// <summary>Search Files: Everything's hits in a list beside a preview of the selection.</summary>
+/// <summary>Search Files: hybrid native/Everything file hits in a split list beside a live preview.</summary>
 public sealed class FileSearchScreen(AppCore core, IPaletteHost host) : IPaletteScreen
 {
+    private static bool _upgradeBannerDismissed;
+
     private readonly RowActions _actions = new(core, host);
     private string _query = "";
     private bool _hasOutcome;
+    private bool _subscribed;
+    private bool _upgradingService;
+    private long _lastLiveRefreshTick;
+    private FileIndexStatus _lastStatus = core.FileIndexStatus;
+    private Control? _topBanner;
 
     public FileSearchFilter Filter { get; set; } = FileSearchFilter.All;
     public string Placeholder => L.SearchFilesPlaceholder;
     public bool UsesSplitPane => true;
     public string? EmptyMessage => L.NoFilesFound;
+    public Control? TopBanner => _topBanner;
     public string? FilterButtonTitle => FilterTitle(Filter);
     public string? FilterButtonGlyph => FilterGlyph(Filter);
     public double? FilterMenuWidth => PaletteTheme.Size.FileSearchFilterMenuWidth;
@@ -728,14 +742,55 @@ public sealed class FileSearchScreen(AppCore core, IPaletteHost host) : IPalette
 
     public void Update(string query)
     {
+        EnsureSubscribed();
         _query = query;
+        _topBanner = BuildTopBanner(host.CurrentTheme);
         Search();
     }
+
+    public void OnThemeChanged(PaletteTheme theme) => _topBanner = BuildTopBanner(theme);
 
     public string PrimaryTitle(Row row) => _actions.PrimaryTitle(row);
     public void Activate(Row row) => _actions.Activate(row, _query);
     public IReadOnlyList<MenuItem> Actions(Row row) => _actions.Actions(row, _query);
-    public void Deactivate() => core.Files.Cancel();
+
+    public void Deactivate()
+    {
+        core.Files.Cancel();
+        if (_subscribed)
+        {
+            core.FileIndexStatusChanged -= OnIndexStatusChanged;
+            _subscribed = false;
+        }
+    }
+
+    private void EnsureSubscribed()
+    {
+        if (_subscribed) return;
+        core.FileIndexStatusChanged += OnIndexStatusChanged;
+        _subscribed = true;
+    }
+
+    private void OnIndexStatusChanged(FileIndexStatus nextStatus)
+    {
+        var previous = _lastStatus;
+        _lastStatus = nextStatus;
+
+        var now = Environment.TickCount64;
+        var stateTransition = previous.State != nextStatus.State || previous.Engine != nextStatus.Engine;
+        if (!stateTransition && now - _lastLiveRefreshTick < 500)
+        {
+            return;
+        }
+        _lastLiveRefreshTick = now;
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!_subscribed) return;
+            _topBanner = BuildTopBanner(host.CurrentTheme);
+            Search();
+        });
+    }
 
     private async void Search()
     {
@@ -744,32 +799,194 @@ public sealed class FileSearchScreen(AppCore core, IPaletteHost host) : IPalette
         var outcome = await core.Files.SearchAsync(query, filter, FileSearchQuery.ScreenLimit);
         if (outcome is null || query != _query || filter != Filter) return;
         _hasOutcome = true;
+        _lastStatus = outcome.Status;
+        _topBanner = BuildTopBanner(host.CurrentTheme);
         Rows = Build(outcome);
         RowsChanged?.Invoke();
     }
 
     private List<Row> Build(FileSearchOutcome outcome)
     {
-        switch (outcome.Status)
+        var status = outcome.Status;
+        if (!status.CanServeResults)
         {
-            case EverythingStatus.NotRunning:
+            if (status.Engine == FileIndexEngineKind.Everything)
+            {
                 var installed = core.EverythingInstallation;
                 return installed is not null
-                    ? [new MessageRow(L.EverythingNotRunning, L.StartEverything, () => core.StartEverything(installed))]
-                    : [new MessageRow(L.EverythingNotRunning, L.DownloadEverything, () => AppLauncher.Open("https://www.voidtools.com/downloads/"))];
-            case EverythingStatus.Indexing:
-                return [new MessageRow(L.EverythingIndexing, null, null)];
-            case EverythingStatus.Failed:
-                return [new MessageRow(L.EverythingFailed, null, null)];
+                    ?
+                    [
+                        new MessageRow(L.EverythingNotRunning, L.StartEverything, () => core.StartEverything(installed)),
+                        new MessageRow(L.OpenFileSearchSettings, L.OpenFileSearchSettings, () => host.OpenSettings("file-search")),
+                    ]
+                    :
+                    [
+                        new MessageRow(L.EverythingNotRunning, L.DownloadEverything, () => AppLauncher.Open("https://www.voidtools.com/downloads/")),
+                        new MessageRow(L.OpenFileSearchSettings, L.OpenFileSearchSettings, () => host.OpenSettings("file-search")),
+                    ];
+            }
+
+            return [new MessageRow(status.Message ?? L.FileSearchUnavailable, L.RebuildIndex, () => _ = core.RebuildFileIndexAsync())];
         }
+
         var isRecent = FileSearchQuery.Terms(outcome.Query).Count == 0;
         if (outcome.Results.Count == 0)
         {
+            if (status.State == FileIndexState.Indexing)
+            {
+                return [new MessageRow(L.FileIndexingInProgress(status.IndexedCount), null, null)];
+            }
             return [new MessageRow(isRecent ? L.TypeToSearchFiles : L.NoFilesFound, null, null)];
         }
+
         var rows = new List<Row> { new HeaderRow(isRecent ? L.Recent : L.Results, true) };
         rows.AddRange(outcome.Results.Select(r => new FileRow(r, ShowsLocation: false)));
         return rows;
+    }
+
+    private Control? BuildTopBanner(PaletteTheme theme)
+    {
+        var status = _lastStatus;
+
+        if (status.State == FileIndexState.Indexing)
+        {
+            var indexingRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            indexingRow.Children.Add(new TextBlock
+            {
+                Text = "\uE895",
+                FontFamily = PaletteTheme.GlyphFont,
+                FontSize = 11.5,
+                Foreground = theme.Accent,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            indexingRow.Children.Add(new TextBlock
+            {
+                Text = L.FileIndexingInProgress(status.IndexedCount),
+                FontSize = 11.5,
+                Foreground = theme.TextSecondary,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+
+            return new Border
+            {
+                Background = theme.CardFill,
+                BorderBrush = theme.CardStroke,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(PaletteTheme.Radius.Row),
+                Padding = new Thickness(9, 6),
+                Child = indexingRow,
+            };
+        }
+
+        if (status.Engine == FileIndexEngineKind.UserSpace
+            && !status.IsServiceInstalled
+            && !_upgradeBannerDismissed
+            && core.Settings.FileSearch.Backend != FileSearchBackend.Everything)
+        {
+            var grid = new Grid { ColumnSpacing = 6 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var textStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+            textStack.Children.Add(new TextBlock
+            {
+                Text = L.UpgradeNtfsBannerTitle,
+                FontSize = 11.5,
+                FontWeight = FontWeight.SemiBold,
+                Foreground = theme.TextPrimary,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            textStack.Children.Add(new TextBlock
+            {
+                Text = L.UpgradeNtfsBannerSubtitle,
+                FontSize = 10.5,
+                Foreground = theme.TextSecondary,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            grid.Children.Add(textStack);
+
+            var enableBtn = new Button
+            {
+                Content = L.UpgradeNtfsAction,
+                FontSize = 11,
+                FontWeight = FontWeight.SemiBold,
+                Height = 24,
+                MinHeight = 24,
+                Padding = new Thickness(9, 0),
+                CornerRadius = new CornerRadius(12),
+                VerticalAlignment = VerticalAlignment.Center,
+                IsEnabled = !_upgradingService,
+            };
+            enableBtn.Classes.Add("glass-accent");
+            enableBtn.Click += async (_, _) =>
+            {
+                if (_upgradingService) return;
+                _upgradingService = true;
+                enableBtn.IsEnabled = false;
+                try
+                {
+                    var result = await core.EnableNtfsServiceAsync();
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        var isErr = result.Outcome is ServiceOperationOutcome.Failed or ServiceOperationOutcome.BinaryNotFound;
+                        if (!string.IsNullOrWhiteSpace(result.Message))
+                        {
+                            host.ShowNotice(result.Message, isError: isErr);
+                        }
+                        _lastStatus = core.FileIndexStatus;
+                        _topBanner = BuildTopBanner(host.CurrentTheme);
+                        Search();
+                    });
+                }
+                finally
+                {
+                    _upgradingService = false;
+                }
+            };
+            Grid.SetColumn(enableBtn, 1);
+            grid.Children.Add(enableBtn);
+
+            var dismissBtn = new Button
+            {
+                Content = "×",
+                FontSize = 11,
+                Width = 20,
+                Height = 20,
+                MinHeight = 20,
+                Padding = new Thickness(0),
+                CornerRadius = new CornerRadius(10),
+                Foreground = theme.TextTertiary,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            dismissBtn.Classes.Add("bar-button");
+            dismissBtn.Click += (_, _) =>
+            {
+                _upgradeBannerDismissed = true;
+                _topBanner = null;
+                host.RequestCustomBodyRefresh();
+            };
+            Grid.SetColumn(dismissBtn, 2);
+            grid.Children.Add(dismissBtn);
+
+            return new Border
+            {
+                Background = theme.CardFill,
+                BorderBrush = theme.CardStroke,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(PaletteTheme.Radius.Row),
+                Padding = new Thickness(9, 6),
+                Child = grid,
+            };
+        }
+
+        return null;
     }
 
     /// <summary>The first in-flight query says nothing, so the rows it replaces never flash a message.</summary>

@@ -6,6 +6,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Winstinct.Core.CloudSync;
+using Winstinct.Core.Files;
 using Winstinct.Core.Settings;
 using Winstinct.Core.Updates;
 using Winstinct.Features.CloudSync;
@@ -24,9 +25,24 @@ internal static class SystemPanes
         var isElevated = IsProcessElevated();
         var hotkeyValid = HotKeyChord.Parse(core.Settings.Hotkey) is not null;
 
-        var evPill = core.EverythingInstallation is not null
-            ? SettingsUiKit.StatusPill(L.T("Installed", "已安装"), SettingsUiKit.SuccessBrush(theme), theme)
-            : SettingsUiKit.StatusPill(L.T("Not Found", "未安装"), SettingsUiKit.WarningBrush(theme), theme);
+        var fileStatus = core.FileIndexStatus;
+        var fileEngineName = fileStatus.Engine switch
+        {
+            FileIndexEngineKind.NtfsService => L.EngineNtfsService,
+            FileIndexEngineKind.UserSpace => L.EngineUserSpace,
+            FileIndexEngineKind.Everything => L.EngineEverything,
+            _ => L.EngineNone,
+        };
+        var fileSubtitle = fileStatus.IndexedCount > 0
+            ? $"{fileEngineName} · {L.FileIndexingCount(fileStatus.IndexedCount)}"
+            : $"{fileEngineName} · {L.T("Built-in native file search works out of the box (no external install required).", "内置原生文件搜索开箱即用，无需安装第三方软件。")}";
+        var filePill = fileStatus.State switch
+        {
+            FileIndexState.Ready => SettingsUiKit.StatusPill(L.T("Ready", "就绪"), SettingsUiKit.SuccessBrush(theme), theme),
+            FileIndexState.Indexing => SettingsUiKit.StatusPill(L.T("Indexing…", "索引中…"), SettingsUiKit.AccentBrush(theme), theme),
+            FileIndexState.Degraded => SettingsUiKit.StatusPill(L.T("Degraded", "降级"), SettingsUiKit.WarningBrush(theme), theme),
+            _ => SettingsUiKit.StatusPill(L.T("Unavailable", "不可用"), SettingsUiKit.WarningBrush(theme), theme),
+        };
 
         return
         [
@@ -55,9 +71,9 @@ internal static class SystemPanes
                             theme),
                         theme),
                     SettingsUiKit.Row(
-                        L.T("Everything File Indexer", "Everything 文件索引"),
-                        core.EverythingInstallation ?? L.T("Install voidtools Everything for sub-millisecond NTFS file search.", "安装 voidtools Everything 以获得毫秒级 NTFS 文件检索。"),
-                        evPill,
+                        L.T("File Search Indexer", "文件搜索索引引擎"),
+                        fileSubtitle,
+                        filePill,
                         theme),
                     SettingsUiKit.Row(
                         L.T("Clipboard Format Listener", "剪贴板监听服务"),
@@ -548,7 +564,11 @@ internal static class SystemPanes
 
         var currentVersion = UpdateService.GetCurrentVersion();
         var installMode = AuthenticodeVerifier.DetectCurrentInstallMode();
-        var pendingUpdate = UpdateService.LatestAvailable;
+        var updates = core.Updates;
+        var stagedUpdate = updates.StagedPackage;
+        var pendingUpdate = updates.AvailableRelease;
+        var isCheckingUpdates = updates.IsChecking;
+        var lastCheckedUtc = updates.LastCheckedUtc;
 
         var titleStack = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
         titleStack.Children.Add(new TextBlock
@@ -594,47 +614,72 @@ internal static class SystemPanes
             _ => L.T("Portable build · Download signed installer or portable .zip from GitHub Releases.", "便携版运行 · 可一键下载安装版升级或从 GitHub Releases 获取最新便携包。"),
         };
 
-        var updateActionButton = pendingUpdate is not null
+        var checkStatusText = isCheckingUpdates
+            ? L.T("Checking for updates…", "正在检查更新…")
+            : lastCheckedUtc is { } lastChecked
+                ? FormatLastChecked(lastChecked)
+                : L.T("Not checked yet", "尚未检查更新");
+        var updateRowSubtitle = $"{modeSubtitle}\n{checkStatusText}";
+
+        var updateActionButton = stagedUpdate is not null
             ? SettingsUiKit.PillButton(
-                L.T($"Update to v{pendingUpdate.Version}", $"立即更新至 v{pendingUpdate.Version}"),
-                () => UpdateWindow.ShowOrFocus(core, pendingUpdate, currentVersion),
+                L.T($"Restart to v{stagedUpdate.Manifest.Version}", $"重启更新至 v{stagedUpdate.Manifest.Version}"),
+                () => updates.RestartToApplyUpdate(),
                 theme,
                 accent: true)
-            : SettingsUiKit.PillButton(
-                L.T("Check for Updates", "检查更新"),
-                () =>
-                {
-                    pane.ShowToast(L.T("Checking for updates…", "正在检查更新…"), false);
-                    _ = Task.Run(async () =>
+            : pendingUpdate is not null
+                ? SettingsUiKit.PillButton(
+                    L.T($"Update to v{pendingUpdate.Version}", $"立即更新至 v{pendingUpdate.Version}"),
+                    () => UpdateWindow.ShowOrFocus(core, pendingUpdate, currentVersion, preverifiedPackage: stagedUpdate),
+                    theme,
+                    accent: true)
+                : SettingsUiKit.PillButton(
+                    L.T("Check for Updates", "检查更新"),
+                    () =>
                     {
-                        try
+                        pane.ShowToast(L.T("Checking for updates…", "正在检查更新…"), false);
+                        _ = Task.Run(async () =>
                         {
-                            var outcome = await UpdateService.CheckForUpdatesAsync(core, manual: true);
-                            Dispatcher.UIThread.Post(() =>
+                            try
                             {
-                                pane.Refresh();
-                                if (!outcome.Succeeded)
+                                var outcome = await updates.CheckForUpdatesAsync(manual: true, showPaletteOnUpdate: false);
+                                Dispatcher.UIThread.Post(() =>
                                 {
-                                    pane.ShowToast(
-                                        L.T($"Update check failed ({outcome.Error ?? "offline"})", $"检查更新失败（{outcome.Error ?? "网络不可用"}）"),
-                                        true);
-                                }
-                                else if (!outcome.UpdateAvailable)
-                                {
-                                    pane.ShowToast(
-                                        L.T($"Winstinct is up to date (v{outcome.CurrentVersion})", $"Winstinct 已是最新版本（v{outcome.CurrentVersion}）"),
-                                        false);
-                                }
-                            });
-                        }
-                        catch (Exception ex)
-                        {
-                            Dispatcher.UIThread.Post(() => pane.ShowToast(ex.Message, true));
-                        }
-                    });
-                },
-                theme,
-                accent: true);
+                                    pane.Refresh();
+                                    if (!outcome.Succeeded)
+                                    {
+                                        pane.ShowToast(
+                                            L.T($"Update check failed ({outcome.Error ?? "offline"})", $"检查更新失败（{outcome.Error ?? "网络不可用"}）"),
+                                            true);
+                                    }
+                                    else if (outcome.UpdateAvailable && outcome.LatestRelease is { } rel)
+                                    {
+                                        pane.ShowToast(
+                                            L.T($"Winstinct v{rel.Version} is available", $"发现新版本 Winstinct v{rel.Version}"),
+                                            false);
+                                    }
+                                    else
+                                    {
+                                        pane.ShowToast(
+                                            L.T($"Winstinct is up to date (v{outcome.CurrentVersion})", $"Winstinct 已是最新版本（v{outcome.CurrentVersion}）"),
+                                            false);
+                                    }
+                                });
+                            }
+                            catch (Exception ex)
+                            {
+                                Dispatcher.UIThread.Post(() => pane.ShowToast(ex.Message, true));
+                            }
+                        });
+                    },
+                    theme,
+                    accent: true);
+
+        var updateRowTitle = stagedUpdate is not null
+            ? L.T($"Update Ready: v{stagedUpdate.Manifest.Version}", $"更新就绪：v{stagedUpdate.Manifest.Version}")
+            : pendingUpdate is not null
+                ? L.T($"Update Available: v{pendingUpdate.Version}", $"发现新版本：v{pendingUpdate.Version}")
+                : L.T($"Current Version: v{currentVersion}", $"当前版本：v{currentVersion}");
 
         return
         [
@@ -646,10 +691,8 @@ internal static class SystemPanes
                     "应用内静默更新会自动校验 SHA-256 与 Windows Authenticode 签名，覆盖安装后约 2 秒内自动重启。"),
                 [
                     SettingsUiKit.Row(
-                        pendingUpdate is not null
-                            ? L.T($"Update Available: v{pendingUpdate.Version}", $"发现新版本：v{pendingUpdate.Version}")
-                            : L.T($"Current Version: v{currentVersion}", $"当前版本：v{currentVersion}"),
-                        modeSubtitle,
+                        updateRowTitle,
+                        updateRowSubtitle,
                         updateActionButton,
                         theme),
                 ],
@@ -696,6 +739,27 @@ internal static class SystemPanes
                 ],
                 theme),
         ];
+    }
+
+    private static string FormatLastChecked(DateTimeOffset lastCheckedUtc)
+    {
+        var age = DateTimeOffset.UtcNow - lastCheckedUtc;
+        if (age < TimeSpan.FromMinutes(1))
+        {
+            return L.T("Last checked: just now", "上次检查：刚刚");
+        }
+        if (age < TimeSpan.FromHours(1))
+        {
+            var mins = Math.Max(1, (int)age.TotalMinutes);
+            return L.T($"Last checked: {mins}m ago", $"上次检查：{mins} 分钟前");
+        }
+        if (age < TimeSpan.FromDays(1))
+        {
+            var hrs = Math.Max(1, (int)age.TotalHours);
+            return L.T($"Last checked: {hrs}h ago", $"上次检查：{hrs} 小时前");
+        }
+        var local = lastCheckedUtc.ToLocalTime();
+        return L.T($"Last checked: {local:yyyy-MM-dd HH:mm}", $"上次检查：{local:yyyy-MM-dd HH:mm}");
     }
 
     private static bool IsProcessElevated()

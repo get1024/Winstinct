@@ -5,9 +5,11 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Winstinct.Core.Dictionary;
 using Winstinct.Core.Emoji;
+using Winstinct.Core.Files;
 using Winstinct.Core.Settings;
 using Winstinct.Launcher;
 using Winstinct.Services;
+using Winstinct.Services.FileIndexing;
 
 namespace Winstinct.Features.Settings;
 
@@ -486,70 +488,273 @@ internal static class TextAndSearchPanes
         var fs = core.Settings.FileSearch;
         var theme = pane.Theme;
 
-        // Live Everything IPC status widget.
-        var statusBadgeHost = new ContentControl
+        var initialStatus = core.FileIndexStatus;
+        var ntfsProbe = core.NtfsService.QueryStatus();
+
+        static string EngineTitle(FileIndexEngineKind engine) => engine switch
         {
-            Content = SettingsUiKit.StatusPill(L.T("Checking…", "检测中…"), theme.TextSecondary, theme),
-            VerticalAlignment = VerticalAlignment.Center,
+            FileIndexEngineKind.NtfsService => L.EngineNtfsService,
+            FileIndexEngineKind.UserSpace => L.EngineUserSpace,
+            FileIndexEngineKind.Everything => L.EngineEverything,
+            _ => L.EngineNone,
+        };
+
+        Border BuildStatusPill(FileIndexStatus s) => s.State switch
+        {
+            FileIndexState.Ready => SettingsUiKit.StatusPill(L.T("Ready", "就绪"), SettingsUiKit.SuccessBrush(theme), theme),
+            FileIndexState.Indexing => SettingsUiKit.StatusPill(L.T("Indexing…", "索引中…"), SettingsUiKit.AccentBrush(theme), theme),
+            FileIndexState.Degraded => SettingsUiKit.StatusPill(L.T("Degraded", "降级"), SettingsUiKit.WarningBrush(theme), theme),
+            _ => SettingsUiKit.StatusPill(L.T("Unavailable", "不可用"), theme.Destructive, theme),
+        };
+
+        static string BuildStatusSubtitle(FileIndexStatus s)
+        {
+            var parts = new List<string>();
+            if (s.IndexedCount > 0)
+            {
+                parts.Add(L.FileIndexingCount(s.IndexedCount));
+            }
+            if (s.VolumeCount > 0)
+            {
+                parts.Add(L.T($"{s.VolumeCount} root(s)", $"{s.VolumeCount} 个索引根"));
+            }
+            if (s.LastUpdatedUtc is { } updated)
+            {
+                parts.Add(L.T($"Updated {updated.ToLocalTime():HH:mm:ss}", $"更新于 {updated.ToLocalTime():HH:mm:ss}"));
+            }
+            if (parts.Count == 0 && !string.IsNullOrWhiteSpace(s.Message))
+            {
+                return s.Message!;
+            }
+            return parts.Count > 0
+                ? string.Join(" · ", parts)
+                : L.T("Works out of the box with zero external dependencies.", "内置本地文件索引，开箱即用无需额外软件。");
+        }
+
+        var engineTitleBlock = new TextBlock
+        {
+            Text = EngineTitle(initialStatus.Engine),
+            FontSize = 13.5,
+            FontWeight = FontWeight.Medium,
+            Foreground = theme.TextPrimary,
         };
         var statusDetail = new TextBlock
         {
-            Text = core.EverythingInstallation is { } path
-                ? L.T($"Installed at {path}", $"已安装：{path}")
-                : L.T("Everything.exe not detected yet", "未检测到 Everything.exe"),
+            Text = BuildStatusSubtitle(initialStatus),
             FontSize = 12,
             Foreground = theme.TextSecondary,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
-
-        void ProbeEverything()
+        var statusBadgeHost = new ContentControl
         {
-            statusBadgeHost.Content = SettingsUiKit.StatusPill(L.T("Checking…", "检测中…"), theme.TextSecondary, theme);
+            Content = BuildStatusPill(initialStatus),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        void ApplyStatusUi(FileIndexStatus s)
+        {
+            engineTitleBlock.Text = EngineTitle(s.Engine);
+            statusDetail.Text = BuildStatusSubtitle(s);
+            statusBadgeHost.Content = BuildStatusPill(s);
+        }
+
+        void RefreshStatusAsync()
+        {
             _ = Task.Run(async () =>
             {
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                EverythingStatus status;
                 try
                 {
-                    var ans = await core.Everything.SearchAsync("", 1, newestFirst: false, cts.Token);
-                    status = ans.Status;
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                    var refreshed = await core.RefreshFileIndexStatusAsync(cts.Token).ConfigureAwait(false);
+                    Dispatcher.UIThread.Post(() => ApplyStatusUi(refreshed));
                 }
                 catch
                 {
-                    status = EverythingStatus.Failed;
+                    // Keep last known status.
                 }
-                Dispatcher.UIThread.Post(() =>
-                {
-                    statusBadgeHost.Content = status switch
-                    {
-                        EverythingStatus.Ready => SettingsUiKit.StatusPill(L.T("Connected · Ready", "已连接 · 就绪"), SettingsUiKit.SuccessBrush(theme), theme),
-                        EverythingStatus.Indexing => SettingsUiKit.StatusPill(L.T("Indexing…", "索引构建中…"), SettingsUiKit.WarningBrush(theme), theme),
-                        EverythingStatus.NotRunning => SettingsUiKit.StatusPill(L.T("Not Running", "未运行"), SettingsUiKit.WarningBrush(theme), theme),
-                        _ => SettingsUiKit.StatusPill(L.T("Unavailable", "不可用"), theme.Destructive, theme),
-                    };
-                });
             });
         }
 
-        ProbeEverything();
+        RefreshStatusAsync();
 
-        var evButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        evButtons.Children.Add(statusBadgeHost);
-        if (core.EverythingInstallation is { } evPath)
+        var engineButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        engineButtons.Children.Add(statusBadgeHost);
+        engineButtons.Children.Add(SettingsUiKit.PillButton(L.RebuildIndex, () =>
         {
-            evButtons.Children.Add(SettingsUiKit.PillButton(L.T("Start Everything", "启动 Everything"), () =>
+            pane.ShowToast(L.FileIndexingRefreshing, false);
+            _ = Task.Run(async () =>
             {
-                core.StartEverything(evPath);
-                pane.ShowToast(L.T("Starting Everything…", "正在启动 Everything…"), false);
-                DispatcherTimer.RunOnce(ProbeEverything, TimeSpan.FromSeconds(1.5));
-            }, theme));
+                try
+                {
+                    await core.RebuildFileIndexAsync().ConfigureAwait(false);
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        ApplyStatusUi(core.FileIndexStatus);
+                        pane.ShowToast(L.T("File index rebuilt", "文件索引已重建"), false);
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Dispatcher.UIThread.Post(() => pane.ShowToast(ex.Message, true));
+                }
+            });
+        }, theme));
+        engineButtons.Children.Add(SettingsUiKit.PillButton(L.T("Refresh", "刷新"), RefreshStatusAsync, theme));
+
+        if (fs.Backend == FileSearchBackend.Everything)
+        {
+            if (core.EverythingInstallation is { } evPath)
+            {
+                engineButtons.Children.Add(SettingsUiKit.PillButton(L.StartEverything, () =>
+                {
+                    core.StartEverything(evPath);
+                    pane.ShowToast(L.T("Starting Everything…", "正在启动 Everything…"), false);
+                    DispatcherTimer.RunOnce(RefreshStatusAsync, TimeSpan.FromSeconds(1.5));
+                }, theme));
+            }
+            else
+            {
+                engineButtons.Children.Add(SettingsUiKit.PillButton(L.DownloadEverything, () =>
+                    AppLauncher.Open("https://www.voidtools.com/downloads/"), theme, accent: true));
+            }
+        }
+
+        var engineInfoRow = new Grid { Margin = new Thickness(14, 11), ColumnSpacing = 12 };
+        engineInfoRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        engineInfoRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var engineLeft = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        engineLeft.Children.Add(engineTitleBlock);
+        engineLeft.Children.Add(statusDetail);
+        engineInfoRow.Children.Add(engineLeft);
+        Grid.SetColumn(engineButtons, 1);
+        engineInfoRow.Children.Add(engineButtons);
+
+        // Full-Disk Native NTFS Service upgrade/uninstall row.
+        var ntfsActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        var ntfsPill = ntfsProbe.IsRunning
+            ? SettingsUiKit.StatusPill(L.T("Running", "运行中"), SettingsUiKit.SuccessBrush(theme), theme)
+            : ntfsProbe.IsInstalled
+                ? SettingsUiKit.StatusPill(L.T("Installed · Stopped", "已安装 · 未运行"), SettingsUiKit.WarningBrush(theme), theme)
+                : SettingsUiKit.StatusPill(L.T("Zero-UAC Mode", "免提权模式"), theme.TextSecondary, theme);
+        ntfsActions.Children.Add(ntfsPill);
+
+        if (ntfsProbe.IsInstalled && ntfsProbe.IsRunning)
+        {
+            Button? disableBtn = null;
+            disableBtn = SettingsUiKit.PillButton(L.DisableFullDiskSearch, () =>
+            {
+                if (disableBtn is not null) disableBtn.IsEnabled = false;
+                _ = Task.Run(async () =>
+                {
+                    var result = await core.DisableNtfsServiceAsync().ConfigureAwait(false);
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        var isErr = result.Outcome is ServiceOperationOutcome.Failed or ServiceOperationOutcome.BinaryNotFound;
+                        if (!string.IsNullOrWhiteSpace(result.Message))
+                        {
+                            pane.ShowToast(result.Message, isErr);
+                        }
+                        pane.Refresh();
+                    });
+                });
+            }, theme, destructive: true);
+            ntfsActions.Children.Add(disableBtn);
         }
         else
         {
-            evButtons.Children.Add(SettingsUiKit.PillButton(L.T("Download Everything", "下载 Everything"), () =>
-                AppLauncher.Open("https://www.voidtools.com/downloads/"), theme, accent: true));
+            Button? enableBtn = null;
+            enableBtn = SettingsUiKit.PillButton(L.EnableFullDiskSearch, () =>
+            {
+                if (enableBtn is not null) enableBtn.IsEnabled = false;
+                _ = Task.Run(async () =>
+                {
+                    var result = await core.EnableNtfsServiceAsync().ConfigureAwait(false);
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        var isErr = result.Outcome is ServiceOperationOutcome.Failed or ServiceOperationOutcome.BinaryNotFound;
+                        if (!string.IsNullOrWhiteSpace(result.Message))
+                        {
+                            pane.ShowToast(result.Message, isErr);
+                        }
+                        pane.Refresh();
+                    });
+                });
+            }, theme, accent: true);
+            ntfsActions.Children.Add(enableBtn);
+
+            if (ntfsProbe.IsInstalled)
+            {
+                ntfsActions.Children.Add(SettingsUiKit.PillButton(L.T("Uninstall", "卸载"), () =>
+                {
+                    _ = Task.Run(async () =>
+                    {
+                        var result = await core.DisableNtfsServiceAsync().ConfigureAwait(false);
+                        Dispatcher.UIThread.Post(() =>
+                        {
+                            var isErr = result.Outcome is ServiceOperationOutcome.Failed or ServiceOperationOutcome.BinaryNotFound;
+                            if (!string.IsNullOrWhiteSpace(result.Message))
+                            {
+                                pane.ShowToast(result.Message, isErr);
+                            }
+                            pane.Refresh();
+                        });
+                    });
+                }, theme, destructive: true));
+            }
         }
-        evButtons.Children.Add(SettingsUiKit.PillButton(L.T("Re-check", "重新检测"), ProbeEverything, theme));
+
+        var ntfsRow = SettingsUiKit.Row(
+            L.T("Full-Disk Native NTFS Service", "全盘原生 NTFS 索引服务"),
+            ntfsProbe.IsRunning
+                ? L.T("Real-time MFT/USN journal service covers every NTFS drive automatically while routine app updates stay UAC-free.",
+                      "通过 MFT/USN 日志实时追踪所有 NTFS 磁盘，常规应用更新仍保持免 UAC 静默完成。")
+                : L.T("One-click UAC upgrade for instant whole-PC NTFS indexing. Without it, Winstinct uses its zero-UAC built-in indexer.",
+                      "一键授权即可开启全盘 NTFS 极速索引；不开启时默认使用零权限内置索引覆盖用户目录与常用文件夹。"),
+            ntfsActions,
+            theme);
+
+        var backendOptions = new (FileSearchBackend Value, string Label)[]
+        {
+            (FileSearchBackend.Auto, L.T("Auto (NTFS → Everything → Built-in)", "自动（NTFS 服务 → Everything → 内置索引）")),
+            (FileSearchBackend.Native, L.T("Native Built-in Only (NTFS / User-Space)", "仅内置原生引擎（NTFS / 用户态）")),
+            (FileSearchBackend.Everything, L.T("External Everything Only", "仅使用外部 Everything")),
+        };
+
+        // Extra indexed folders chips + add box.
+        var folderChips = pane.BuildRemovableChips(
+            fs.IndexedFolders,
+            captured => pane.Mutate(next => next.FileSearch.IndexedFolders.RemoveAll(f => string.Equals(f, captured, StringComparison.OrdinalIgnoreCase)), null),
+            theme);
+
+        var addFolderBox = SettingsUiKit.CreateTextInput(
+            placeholder: L.T(@"Folder path (e.g. D:\Projects)", @"目录路径（如 D:\Projects）"),
+            width: 240,
+            fontSize: 12.5);
+        var addFolderPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        addFolderPanel.Children.Add(addFolderBox);
+        addFolderPanel.Children.Add(SettingsUiKit.PillButton(L.T("Add Folder", "添加目录"), () =>
+        {
+            var raw = addFolderBox.Text?.Trim().Trim('"');
+            if (string.IsNullOrWhiteSpace(raw)) return;
+            var expanded = Environment.ExpandEnvironmentVariables(raw);
+            if (FileSearchQuery.ExpandLocalPath(expanded, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)) is { } local)
+            {
+                expanded = local;
+            }
+            if (!Directory.Exists(expanded))
+            {
+                pane.ShowToast(L.T($"Folder not found: {expanded}", $"目录不存在：{expanded}"), true);
+                return;
+            }
+            pane.Mutate(next =>
+            {
+                if (!next.FileSearch.IndexedFolders.Any(f => string.Equals(f, expanded, StringComparison.OrdinalIgnoreCase)))
+                {
+                    next.FileSearch.IndexedFolders.Add(expanded);
+                }
+            }, L.T($"Added {expanded}", $"已添加索引目录：{expanded}"));
+            pane.Refresh();
+        }, theme, accent: true));
 
         // Ignore patterns chips + add + restore defaults.
         var chips = pane.BuildRemovableChips(
@@ -577,25 +782,21 @@ internal static class TextAndSearchPanes
             pane.Refresh();
         }, theme));
 
-        var evInfoRow = new Grid { Margin = new Thickness(14, 11), ColumnSpacing = 12 };
-        evInfoRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        evInfoRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var evLeft = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        evLeft.Children.Add(new TextBlock
+        var indexedFolderRows = new List<Control>();
+        if (fs.IndexedFolders.Count > 0)
         {
-            Text = L.T("voidtools Everything IPC Service", "voidtools Everything IPC 索引服务"),
-            FontSize = 13.5,
-            FontWeight = FontWeight.Medium,
-            Foreground = theme.TextPrimary,
-        });
-        evLeft.Children.Add(statusDetail);
-        evInfoRow.Children.Add(evLeft);
-        Grid.SetColumn(evButtons, 1);
-        evInfoRow.Children.Add(evButtons);
+            indexedFolderRows.Add(folderChips);
+        }
+        indexedFolderRows.Add(SettingsUiKit.Row(L.T("Add Indexed Folder", "添加额外索引目录"), null, addFolderPanel, theme));
 
         return
         [
-            SettingsUiKit.Section(L.T("Everything Service", "Everything 服务状态"), null, [evInfoRow], theme),
+            SettingsUiKit.Section(
+                L.T("File Search Engine", "文件搜索引擎"),
+                L.T("Built-in native search works immediately on launch; optionally enable the Full-Disk NTFS Service or use Everything.",
+                    "内置原生搜索开箱即用，也可按需开启全盘 NTFS 服务或兼容已运行的 Everything。"),
+                [engineInfoRow, ntfsRow],
+                theme),
             pane.Commands.BuildFeatureCommandsSection(
                 L.T("Commands & Shortcuts", "命令与快捷键"),
                 L.T("Assign an alias or global hotkey to jump straight into Search Files (or press Tab in root search).", "为「搜索文件」配置别名或全局直达快捷键（主搜索中也可直接按 Tab 切换）。"),
@@ -611,6 +812,18 @@ internal static class TextAndSearchPanes
                         fs.Enabled,
                         val => pane.Mutate(next => next.FileSearch.Enabled = val, null),
                         theme),
+                    SettingsUiKit.ComboRow(
+                        L.T("Search Backend", "搜索引擎策略"),
+                        L.T("Choose automatic fallback, built-in native indexers only, or external Everything only.", "选择自动优选、仅使用内置原生引擎或仅使用外部 Everything。"),
+                        backendOptions,
+                        fs.Backend,
+                        val =>
+                        {
+                            pane.Mutate(next => next.FileSearch.Backend = val, null);
+                            pane.Refresh();
+                        },
+                        theme,
+                        width: 270),
                     SettingsUiKit.ToggleRow(
                         L.T("Include File Hits in Launcher", "在主搜索中混排文件"),
                         L.T("Show top file matches below app results once 3+ characters are typed.", "输入 3 个及以上字符时在应用结果下方混排文件命中。"),
@@ -624,6 +837,12 @@ internal static class TextAndSearchPanes
                         val => pane.Mutate(next => next.FileSearch.IncludeHidden = val, null),
                         theme),
                 ],
+                theme),
+            SettingsUiKit.Section(
+                L.T("Extra Indexed Folders", "额外索引目录"),
+                L.T("User-Space mode automatically indexes your profile and non-NTFS drives. Add extra roots (e.g. D:\\Projects or network/removable folders) here.",
+                    "用户态模式默认索引用户主目录与非 NTFS 磁盘，可在此添加额外文件夹（如 D:\\Projects 或自定义路径）。"),
+                indexedFolderRows,
                 theme),
             SettingsUiKit.Section(
                 L.T("Noise Ignore Patterns", "忽略目录与模式"),

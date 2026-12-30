@@ -74,6 +74,19 @@ public static class FileSearchQuery
         return null;
     }
 
+    private static readonly byte[][] DocumentExtensionsUtf8 = EncodeAscii(DocumentExtensions);
+    private static readonly byte[][] ImageExtensionsUtf8 = EncodeAscii(ImageExtensions);
+    private static readonly byte[][] AudioExtensionsUtf8 = EncodeAscii(AudioExtensions);
+    private static readonly byte[][] VideoExtensionsUtf8 = EncodeAscii(VideoExtensions);
+    private static readonly byte[][] ArchiveExtensionsUtf8 = EncodeAscii(ArchiveExtensions);
+
+    private static byte[][] EncodeAscii(string[] values)
+    {
+        var result = new byte[values.Length][];
+        for (var i = 0; i < values.Length; i++) result[i] = Encoding.UTF8.GetBytes(values[i]);
+        return result;
+    }
+
     public static bool FilterAdmits(FileSearchFilter filter, string path, bool isFolder)
     {
         if (filter == FileSearchFilter.All) return true;
@@ -83,12 +96,240 @@ public static class FileSearchQuery
         return ExtensionsFor(filter)?.Contains(ext) ?? true;
     }
 
+    /// <summary>Allocation-free extension filter check against a filename span.</summary>
+    public static bool FilterAdmitsName(FileSearchFilter filter, ReadOnlySpan<char> name, bool isFolder)
+    {
+        if (filter == FileSearchFilter.All) return true;
+        if (filter == FileSearchFilter.Folders) return isFolder;
+        if (isFolder) return false;
+        var dot = name.LastIndexOf('.');
+        if (dot < 0 || dot == name.Length - 1) return false;
+        var ext = name[(dot + 1)..];
+        var allowed = ExtensionsFor(filter);
+        if (allowed is null) return true;
+        foreach (var candidate in allowed)
+        {
+            if (ext.Equals(candidate.AsSpan(), StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Allocation-free extension filter check against a folded UTF-8 filename span.</summary>
+    public static bool FilterAdmitsUtf8Name(FileSearchFilter filter, ReadOnlySpan<byte> foldedUtf8Name, bool isFolder)
+    {
+        if (filter == FileSearchFilter.All) return true;
+        if (filter == FileSearchFilter.Folders) return isFolder;
+        if (isFolder) return false;
+        var dot = foldedUtf8Name.LastIndexOf((byte)'.');
+        if (dot < 0 || dot == foldedUtf8Name.Length - 1) return false;
+        var ext = foldedUtf8Name[(dot + 1)..];
+        var allowed = Utf8ExtensionsFor(filter);
+        if (allowed is null) return true;
+        foreach (var candidate in allowed)
+        {
+            if (ext.SequenceEqual(candidate)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>True when any path segment starts with a dot (e.g. <c>.git</c>, <c>.env</c>).</summary>
+    public static bool IsHiddenPath(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return false;
+        var span = path.AsSpan();
+        var start = 0;
+        while (start < span.Length)
+        {
+            var sep = span[start..].IndexOfAny('\\', '/');
+            var seg = sep < 0 ? span[start..] : span.Slice(start, sep);
+            if (seg.Length > 1 && seg[0] == '.' && !seg.SequenceEqual(".."))
+            {
+                return true;
+            }
+            if (sep < 0) break;
+            start += sep + 1;
+        }
+        return false;
+    }
+
+    /// <summary>True when any query term explicitly starts with a dot (e.g. <c>.env</c>, <c>.gitignore</c>).</summary>
+    public static bool QueryTargetsHidden(IReadOnlyList<string> terms)
+    {
+        foreach (var term in terms)
+        {
+            if (term.Length > 1 && term[0] == '.') return true;
+        }
+        return false;
+    }
+
+    /// <summary>True when the user's query explicitly mentions an ignored segment or wildcard stem.</summary>
+    public static bool QueryExplicitlyTargets(IReadOnlyList<string> terms, string pattern)
+    {
+        var normalized = NormalizePattern(pattern);
+        if (normalized.Length == 0 || terms.Count == 0) return false;
+        var folded = SearchNormalization.Fold(normalized.Trim('*'));
+        if (folded.Length == 0) return false;
+        foreach (var term in terms)
+        {
+            if (term.Contains(folded, StringComparison.Ordinal) || folded.Contains(term, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Checks whether <paramref name="path"/> matches a single user ignore pattern (segment, subpath, or glob).</summary>
+    public static bool MatchesIgnorePattern(string path, string pattern)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var normalized = NormalizePattern(pattern);
+        if (normalized.Length == 0) return false;
+
+        var hasWildcard = normalized.IndexOfAny(['*', '?']) >= 0;
+        var hasSeparator = normalized.Contains('\\');
+
+        if (hasWildcard)
+        {
+            if (hasSeparator)
+            {
+                return MatchesGlob(path.Replace('/', '\\').AsSpan(), normalized.AsSpan());
+            }
+
+            // Match wildcard against each path segment (including filename).
+            var span = path.AsSpan();
+            var start = 0;
+            while (start < span.Length)
+            {
+                var sep = span[start..].IndexOfAny('\\', '/');
+                var seg = sep < 0 ? span[start..] : span.Slice(start, sep);
+                if (seg.Length > 0 && MatchesGlob(seg, normalized.AsSpan())) return true;
+                if (sep < 0) break;
+                start += sep + 1;
+            }
+            return false;
+        }
+
+        if (hasSeparator)
+        {
+            var normalizedPath = path.Replace('/', '\\');
+            var needle = "\\" + normalized;
+            var idx = normalizedPath.IndexOf(needle, StringComparison.OrdinalIgnoreCase);
+            while (idx >= 0)
+            {
+                var end = idx + needle.Length;
+                if (end == normalizedPath.Length || normalizedPath[end] == '\\') return true;
+                idx = normalizedPath.IndexOf(needle, idx + 1, StringComparison.OrdinalIgnoreCase);
+            }
+            return false;
+        }
+
+        // Plain segment match (e.g., "node_modules", ".git", "bin", "obj", "dist").
+        var pathSpan = path.AsSpan();
+        var patSpan = normalized.AsSpan();
+        var pos = 0;
+        while (pos < pathSpan.Length)
+        {
+            var sep = pathSpan[pos..].IndexOfAny('\\', '/');
+            var seg = sep < 0 ? pathSpan[pos..] : pathSpan.Slice(pos, sep);
+            if (seg.Equals(patSpan, StringComparison.OrdinalIgnoreCase)) return true;
+            if (sep < 0) break;
+            pos += sep + 1;
+        }
+        return false;
+    }
+
+    /// <summary>True when <paramref name="path"/> matches any configured ignore pattern.</summary>
+    public static bool IsIgnoredPath(string path, IReadOnlyList<string>? ignorePatterns)
+    {
+        if (ignorePatterns is null || ignorePatterns.Count == 0) return false;
+        for (var i = 0; i < ignorePatterns.Count; i++)
+        {
+            if (MatchesIgnorePattern(path, ignorePatterns[i])) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Enforces per-user privacy scoping on multi-user Windows machines:
+    /// when <paramref name="userHomePath"/> is under <c>C:\Users\&lt;user&gt;</c>, sibling user profiles
+    /// (other than <c>Public</c> and <c>Default</c>) are hidden while non-profile paths remain visible.
+    /// </summary>
+    public static bool IsAllowedForUser(string fullPath, string? userHomePath)
+    {
+        if (string.IsNullOrWhiteSpace(userHomePath) || string.IsNullOrWhiteSpace(fullPath)) return true;
+        var trimmedHome = userHomePath.TrimEnd('\\', '/');
+        var usersRoot = System.IO.Path.GetDirectoryName(trimmedHome);
+        var currentProfile = System.IO.Path.GetFileName(trimmedHome);
+        if (string.IsNullOrEmpty(usersRoot) || string.IsNullOrEmpty(currentProfile)) return true;
+
+        var rootPrefix = usersRoot.TrimEnd('\\', '/') + "\\";
+        if (!fullPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) return true;
+        if (fullPath.Length == rootPrefix.Length) return true;
+
+        var remainder = fullPath.AsSpan(rootPrefix.Length);
+        var sep = remainder.IndexOfAny('\\', '/');
+        var targetProfile = sep < 0 ? remainder : remainder[..sep];
+        if (targetProfile.Length == 0) return true;
+
+        return targetProfile.Equals(currentProfile.AsSpan(), StringComparison.OrdinalIgnoreCase)
+            || targetProfile.Equals("Public".AsSpan(), StringComparison.OrdinalIgnoreCase)
+            || targetProfile.Equals("Default".AsSpan(), StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Each term is quoted so Everything never reads it as an operator.</summary>
     public static string EverythingSearch(string raw, FileSearchFilter filter, bool excludeNoise = false)
     {
         var builder = new StringBuilder(TypeClause(filter));
         if (excludeNoise) AppendClause(builder, NoiseExclusions);
         foreach (var term in Terms(raw))
+        {
+            AppendClause(builder, $"\"{Sanitize(term)}\"");
+        }
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// Builds an Everything search string honoring dynamic <paramref name="includeHidden"/> and
+    /// <paramref name="ignorePatterns"/> settings alongside standard noise exclusions.
+    /// </summary>
+    public static string EverythingSearch(
+        string raw,
+        FileSearchFilter filter,
+        bool excludeNoise,
+        bool includeHidden,
+        IReadOnlyList<string>? ignorePatterns)
+    {
+        var terms = Terms(raw);
+        var builder = new StringBuilder(TypeClause(filter));
+        if (!includeHidden && !QueryTargetsHidden(terms))
+        {
+            // Avoid !attrib:H because Everything 1.4 defaults to index_attributes=0,
+            // which would force synchronous disk GetFileAttributesW calls across millions of matches.
+            AppendClause(builder, "!\"\\.\"");
+        }
+        if (excludeNoise)
+        {
+            AppendClause(builder, NoiseExclusions);
+            if (ignorePatterns is { Count: > 0 })
+            {
+                foreach (var pattern in ignorePatterns)
+                {
+                    var norm = NormalizePattern(pattern);
+                    if (norm.Length == 0 || QueryExplicitlyTargets(terms, norm)) continue;
+                    var sanitized = Sanitize(norm);
+                    if (sanitized.IndexOfAny(['*', '?']) >= 0)
+                    {
+                        AppendClause(builder, $"!\"{sanitized}\"");
+                    }
+                    else
+                    {
+                        AppendClause(builder, $"!\"\\{sanitized}\\\"");
+                    }
+                }
+            }
+        }
+        foreach (var term in terms)
         {
             AppendClause(builder, $"\"{Sanitize(term)}\"");
         }
@@ -134,6 +375,52 @@ public static class FileSearchQuery
         _ => null,
     };
 
+    private static byte[][]? Utf8ExtensionsFor(FileSearchFilter filter) => filter switch
+    {
+        FileSearchFilter.Documents => DocumentExtensionsUtf8,
+        FileSearchFilter.Images => ImageExtensionsUtf8,
+        FileSearchFilter.Audio => AudioExtensionsUtf8,
+        FileSearchFilter.Videos => VideoExtensionsUtf8,
+        FileSearchFilter.Archives => ArchiveExtensionsUtf8,
+        _ => null,
+    };
+
+    private static string NormalizePattern(string pattern)
+    {
+        if (string.IsNullOrWhiteSpace(pattern)) return string.Empty;
+        return pattern.Trim().Replace('/', '\\').Trim('\\');
+    }
+
+    /// <summary>Case-insensitive glob matcher supporting <c>*</c> and <c>?</c> without regex allocation.</summary>
+    internal static bool MatchesGlob(ReadOnlySpan<char> text, ReadOnlySpan<char> pattern)
+    {
+        int ti = 0, pi = 0, starIdx = -1, matchIdx = 0;
+        while (ti < text.Length)
+        {
+            if (pi < pattern.Length && (pattern[pi] == '?' || char.ToLowerInvariant(pattern[pi]) == char.ToLowerInvariant(text[ti])))
+            {
+                ti++;
+                pi++;
+            }
+            else if (pi < pattern.Length && pattern[pi] == '*')
+            {
+                starIdx = pi++;
+                matchIdx = ti;
+            }
+            else if (starIdx >= 0)
+            {
+                pi = starIdx + 1;
+                ti = ++matchIdx;
+            }
+            else
+            {
+                return false;
+            }
+        }
+        while (pi < pattern.Length && pattern[pi] == '*') pi++;
+        return pi == pattern.Length;
+    }
+
     private static void AppendClause(StringBuilder builder, string clause)
     {
         if (clause.Length == 0) return;
@@ -147,7 +434,13 @@ public static class FileSearchQuery
     /// 2 under home and on data drives, 1 for hidden paths and installed programs, 0 for the system,
     /// AppData, caches and shell metadata. Set per path, so a file inherits its folder's.
     /// </summary>
-    public static int Prior(string path, FileSearchEnvironment environment)
+    public static int Prior(string path, FileSearchEnvironment environment) =>
+        Prior(path, environment, ignorePatterns: null);
+
+    /// <summary>
+    /// Computes path prior while also demoting any path matching dynamic <paramref name="ignorePatterns"/>.
+    /// </summary>
+    public static int Prior(string path, FileSearchEnvironment environment, IReadOnlyList<string>? ignorePatterns)
     {
         if (environment.SystemRoots.Any(root => IsUnder(path, root))) return 0;
         if (path.Contains("\\AppData\\", StringComparison.OrdinalIgnoreCase)
@@ -155,6 +448,10 @@ public static class FileSearchQuery
             || path.Contains("\\node_modules\\", StringComparison.OrdinalIgnoreCase)
             || path.Contains("\\.git\\", StringComparison.OrdinalIgnoreCase)
             || path.Contains("\\obj\\", StringComparison.OrdinalIgnoreCase))
+        {
+            return 0;
+        }
+        if (ignorePatterns is { Count: > 0 } && IsIgnoredPath(path, ignorePatterns))
         {
             return 0;
         }
@@ -174,11 +471,23 @@ public static class FileSearchQuery
     /// Exact name +4000, name starts with the first term +2000, first term on a word boundary +1000,
     /// terms in order +1500, first term ending a word +500, the prior × 1500, minus 4 per name byte.
     /// </summary>
-    public static int Score(FileSearchResult result, IReadOnlyList<string> terms, FileSearchEnvironment environment)
+    public static int Score(FileSearchResult result, IReadOnlyList<string> terms, FileSearchEnvironment environment) =>
+        Score(result, terms, environment, ignorePatterns: null, runCount: 0);
+
+    /// <summary>
+    /// Scores a candidate with optional dynamic <paramref name="ignorePatterns"/> and frecency <paramref name="runCount"/> boost.
+    /// </summary>
+    public static int Score(
+        FileSearchResult result,
+        IReadOnlyList<string> terms,
+        FileSearchEnvironment environment,
+        IReadOnlyList<string>? ignorePatterns,
+        int runCount = 0)
     {
         var rawName = result.Name;
         var name = SearchNormalization.Fold(rawName);
-        var score = Prior(result.Path, environment) * 1500 - 4 * Encoding.UTF8.GetByteCount(rawName);
+        var score = Prior(result.Path, environment, ignorePatterns) * 1500 - 4 * Encoding.UTF8.GetByteCount(rawName);
+        if (runCount > 0) score += Math.Min(runCount, 20) * 150;
         if (terms.Count == 0) return score;
         if (name == string.Join(' ', terms)) score += 4000;
         var first = terms[0];
@@ -196,11 +505,22 @@ public static class FileSearchQuery
 
     /// <summary>Highest score first; ties go to the shorter path.</summary>
     public static List<FileSearchResult> Ranked(
-        IEnumerable<FileSearchResult> results, string raw, FileSearchEnvironment environment, int limit)
+        IEnumerable<FileSearchResult> results, string raw, FileSearchEnvironment environment, int limit) =>
+        Ranked(results, raw, environment, limit, ignorePatterns: null, runCountLookup: null);
+
+    /// <summary>Highest score first using dynamic ignore patterns and optional run-count lookup.</summary>
+    public static List<FileSearchResult> Ranked(
+        IEnumerable<FileSearchResult> results,
+        string raw,
+        FileSearchEnvironment environment,
+        int limit,
+        IReadOnlyList<string>? ignorePatterns,
+        Func<string, int>? runCountLookup = null)
     {
+        if (limit <= 0) return [];
         var terms = Terms(raw);
         return results
-            .Select(r => (Result: r, Score: Score(r, terms, environment)))
+            .Select(r => (Result: r, Score: Score(r, terms, environment, ignorePatterns, runCountLookup?.Invoke(r.Path) ?? 0)))
             .OrderByDescending(x => x.Score)
             .ThenBy(x => x.Result.Path.Length)
             .ThenBy(x => x.Result.Path, StringComparer.OrdinalIgnoreCase)

@@ -12,6 +12,7 @@ using Winstinct.Core.Dictation;
 using Winstinct.Core.Dictionary;
 using Winstinct.Core.Emoji;
 using Winstinct.Core.Extensions;
+using Winstinct.Core.Files;
 using Winstinct.Core.Launcher;
 using Winstinct.Core.MCP;
 using Winstinct.Core.Notes;
@@ -50,6 +51,7 @@ using Winstinct.Features.WindowManagement;
 using Winstinct.Launcher;
 using Winstinct.Palette;
 using Winstinct.Services;
+using Winstinct.Services.FileIndexing;
 using Winstinct.UI;
 
 namespace Winstinct;
@@ -88,6 +90,8 @@ public sealed class AppCore
     public CustomCommandStore CustomCommands { get; }
     public DeepLinkConsentStore DeepLinkConsents { get; }
     public OnboardingStore Onboarding { get; }
+    public UpdateCheckCacheStore UpdateCache { get; }
+    public UpdateCoordinator Updates { get; }
 
     public AIChatStore AIChats { get; }
     public MCPTrustStore MCPTrust { get; }
@@ -100,8 +104,11 @@ public sealed class AppCore
 
     public AppIndex Index { get; }
     public IconCache Icons { get; }
-    public EverythingClient Everything { get; } = new();
+    public EverythingClient Everything { get; }
+    public NtfsServiceManager NtfsService { get; }
+    public HybridFileSearchProvider FileIndex { get; }
     public FileSearchService Files { get; }
+    public FileIndexStatus FileIndexStatus => FileIndex.Status;
     public PaletteWindow Palette { get; private set; } = null!;
 
     public string SnippetsDirectory =>
@@ -115,6 +122,9 @@ public sealed class AppCore
 
     /// <summary>Raised whenever settings are applied from Settings UI or hot-reloaded from settings.json.</summary>
     public event Action<SettingsDiff>? SettingsChanged;
+
+    /// <summary>Raised whenever the active file search backend status or indexed count updates.</summary>
+    public event Action<FileIndexStatus>? FileIndexStatusChanged;
 
     /// <summary>Hook invoked to open the native Settings window (optionally selecting a tab id).</summary>
     public Action<string?>? SettingsOpener { get; set; }
@@ -247,6 +257,8 @@ public sealed class AppCore
 
         DeepLinkConsents = new DeepLinkConsentStore(AppPaths.DeepLinkConsents, UtcNow);
         Onboarding = new OnboardingStore(AppPaths.Onboarding);
+        UpdateCache = new UpdateCheckCacheStore(Path.Combine(AppPaths.Root, "update-check.json"));
+        Updates = new UpdateCoordinator(this, UpdateCache);
 
         Directory.CreateDirectory(AppPaths.ExtensionsDir);
         AIChats = new AIChatStore(AppPaths.AIChatsDb, UtcNow);
@@ -260,7 +272,21 @@ public sealed class AppCore
 
         Index = new AppIndex(Ranking, Favorites, Settings, Customization);
         Icons = new IconCache();
-        Files = new FileSearchService(Everything);
+
+        var fileEnvironment = FileSearchEnvironmentFactory.CreateDefault();
+        Everything = new EverythingClient(fileEnvironment);
+        NtfsService = new NtfsServiceManager();
+        var ntfsClient = new NtfsPipeClient(environment: fileEnvironment, serviceProbe: NtfsService.QueryStatus);
+        var userSpaceIndexer = new UserSpaceFileIndexer(Path.Combine(AppPaths.Root, "user-index.bin"), fileEnvironment);
+        FileIndex = new HybridFileSearchProvider(
+            ntfsClient,
+            Everything,
+            userSpaceIndexer,
+            NtfsService.QueryStatus,
+            Settings.FileSearch,
+            fileEnvironment);
+        FileIndex.StatusChanged += status => FileIndexStatusChanged?.Invoke(status);
+        Files = new FileSearchService(FileIndex, () => Settings.FileSearch, fileEnvironment);
     }
 
     public void Start()
@@ -307,6 +333,7 @@ public sealed class AppCore
         CommandHandler = new FeatureCommands(this).TryExecute;
 
         _ = Index.RefreshAsync();
+        _ = FileIndex.StartAsync();
     }
 
     public void RegisterDisposable(IDisposable disposable)
@@ -352,6 +379,11 @@ public sealed class AppCore
 
         Index.UpdateSettings(Settings, rebuildLocale: languageChanged);
 
+        if (diff.Affects(SettingsSection.FileSearch))
+        {
+            _ = FileIndex.UpdateSettingsAsync(Settings.FileSearch);
+        }
+
         if (diff.HasChanges)
         {
             SettingsChanged?.Invoke(diff);
@@ -365,6 +397,58 @@ public sealed class AppCore
     {
         var fresh = SettingsStore.Load();
         return ApplySettings(fresh, save: false);
+    }
+
+    /// <summary>Re-probes file search engines and updates active backend status.</summary>
+    public Task<FileIndexStatus> RefreshFileIndexStatusAsync(CancellationToken cancellationToken = default) =>
+        FileIndex.RefreshStatusAsync(cancellationToken);
+
+    /// <summary>Triggers a full rebuild of the active file search index.</summary>
+    public Task RebuildFileIndexAsync(CancellationToken cancellationToken = default) =>
+        FileIndex.RebuildAsync(cancellationToken);
+
+    /// <summary>Installs and starts the elevated full-disk native NTFS indexing service (one-time UAC).</summary>
+    public async Task<ServiceOperationResult> EnableNtfsServiceAsync(CancellationToken cancellationToken = default)
+    {
+        var result = await NtfsService.InstallServiceAsync(cancellationToken).ConfigureAwait(false);
+        if (result.Outcome == ServiceOperationOutcome.Succeeded)
+        {
+            var next = Settings.Clone();
+            next.FileSearch.EnableNtfsService = true;
+            if (next.FileSearch.Backend == FileSearchBackend.Everything)
+            {
+                next.FileSearch.Backend = FileSearchBackend.Auto;
+            }
+            ApplySettingsSafely(next);
+            await FileIndex.RefreshStatusAsync(cancellationToken).ConfigureAwait(false);
+        }
+        return result;
+    }
+
+    /// <summary>Stops and removes the elevated full-disk native NTFS indexing service, falling back to zero-UAC search.</summary>
+    public async Task<ServiceOperationResult> DisableNtfsServiceAsync(CancellationToken cancellationToken = default)
+    {
+        var result = await NtfsService.UninstallServiceAsync(cancellationToken).ConfigureAwait(false);
+        if (result.Outcome == ServiceOperationOutcome.Succeeded)
+        {
+            var next = Settings.Clone();
+            next.FileSearch.EnableNtfsService = false;
+            ApplySettingsSafely(next);
+            await FileIndex.RefreshStatusAsync(cancellationToken).ConfigureAwait(false);
+        }
+        return result;
+    }
+
+    private void ApplySettingsSafely(WinstinctSettings updated)
+    {
+        if (Avalonia.Application.Current is not null && !Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+        {
+            Avalonia.Threading.Dispatcher.UIThread.Invoke(() => ApplySettings(updated, save: true));
+        }
+        else
+        {
+            ApplySettings(updated, save: true);
+        }
     }
 
     /// <summary>The installed or running Everything.exe, found once.</summary>
@@ -439,6 +523,7 @@ public sealed class AppCore
         }
         _disposables.Clear();
 
+        TryDispose(FileIndex);
         TryDispose(Clipboard);
         TryDispose(Dictionary);
         TryDispose(AIChats);

@@ -67,6 +67,9 @@ jobs:
       - name: Run desktop service and headless optical tests
         run: dotnet test --project tests/Winstinct.Desktop.Tests -c Debug -p:Platform=x64
 
+      - name: Run NTFS index service unit and IPC tests
+        run: dotnet test --project tests/Winstinct.IndexService.Tests -c Release -p:Platform=x64
+
   build:
     name: Build (${{ matrix.rid }})
     needs: test
@@ -107,6 +110,22 @@ jobs:
             -o $outDir
           Copy-Item LICENSE, NOTICE.md, README.md -Destination $outDir
 
+      - name: Publish Winstinct.IndexService (${{ matrix.rid }})
+        shell: pwsh
+        run: |
+          $svcOutDir = "dist/Winstinct/IndexService"
+          dotnet publish src/Winstinct.IndexService/Winstinct.IndexService.csproj `
+            -c Release `
+            -r ${{ matrix.rid }} `
+            -p:Platform=${{ matrix.platform }} `
+            --self-contained true `
+            -p:Version=${{ needs.test.outputs.semver }} `
+            -p:AssemblyVersion=${{ needs.test.outputs.numeric }}.0 `
+            -p:FileVersion=${{ needs.test.outputs.numeric }}.0 `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -o $svcOutDir
+
       - name: Upload full publish directory
         uses: actions/upload-artifact@v4
         with:
@@ -121,7 +140,13 @@ jobs:
         run: |
           $stage = "sign-stage/${{ matrix.rid }}"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item "dist/Winstinct/Winstinct.exe", "dist/Winstinct/Winstinct.dll", "dist/Winstinct/Winstinct.Core.dll" -Destination $stage
+          Copy-Item `
+            "dist/Winstinct/Winstinct.exe", `
+            "dist/Winstinct/Winstinct.dll", `
+            "dist/Winstinct/Winstinct.Core.dll", `
+            "dist/Winstinct/IndexService/Winstinct.IndexService.exe", `
+            "dist/Winstinct/IndexService/Winstinct.IndexService.dll" `
+            -Destination $stage
 
       - name: Upload staged binaries (${{ matrix.rid }})
         uses: actions/upload-artifact@v4
@@ -214,12 +239,19 @@ jobs:
       - name: Install and verify signed app binaries before packaging
         shell: pwsh
         run: |
-          foreach ($name in 'Winstinct.exe', 'Winstinct.dll', 'Winstinct.Core.dll') {
-            $path = "dist/Winstinct/$name"
-            Copy-Item -LiteralPath "signed-binaries/${{ matrix.rid }}/$name" -Destination $path -Force -ErrorAction Stop
-            $sig = Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop
+          $targets = @(
+            @{ Signed = 'Winstinct.exe'; Dest = 'dist/Winstinct/Winstinct.exe' },
+            @{ Signed = 'Winstinct.dll'; Dest = 'dist/Winstinct/Winstinct.dll' },
+            @{ Signed = 'Winstinct.Core.dll'; Dest = 'dist/Winstinct/Winstinct.Core.dll' },
+            @{ Signed = 'Winstinct.IndexService.exe'; Dest = 'dist/Winstinct/IndexService/Winstinct.IndexService.exe' },
+            @{ Signed = 'Winstinct.IndexService.dll'; Dest = 'dist/Winstinct/IndexService/Winstinct.IndexService.dll' },
+            @{ Signed = 'Winstinct.Core.dll'; Dest = 'dist/Winstinct/IndexService/Winstinct.Core.dll' }
+          )
+          foreach ($t in $targets) {
+            Copy-Item -LiteralPath "signed-binaries/${{ matrix.rid }}/$($t.Signed)" -Destination $t.Dest -Force -ErrorAction Stop
+            $sig = Get-AuthenticodeSignature -LiteralPath $t.Dest -ErrorAction Stop
             if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'SignPath Foundation') {
-              throw "Untrusted binary $path ($($sig.Status), $($sig.SignerCertificate.Subject))"
+              throw "Untrusted binary $($t.Dest) ($($sig.Status), $($sig.SignerCertificate.Subject))"
             }
           }
 

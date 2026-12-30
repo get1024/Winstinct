@@ -469,8 +469,11 @@ public static class SyncSettingScope
 
         // ==================== FileSearch ====================
         ["fileSearch.enabled"] = SettingSyncScope.Syncable,
+        ["fileSearch.backend"] = SettingSyncScope.Syncable,
         ["fileSearch.includeHidden"] = SettingSyncScope.Syncable,
         ["fileSearch.ignorePatterns"] = SettingSyncScope.Syncable,
+        ["fileSearch.indexedFolders"] = SettingSyncScope.DeviceLocalOnly,
+        ["fileSearch.enableNtfsService"] = SettingSyncScope.DeviceLocalOnly,
 
         // ==================== WindowManagement ====================
         ["windowManagement.enabled"] = SettingSyncScope.Syncable,

@@ -30,6 +30,9 @@ jobs:
       - name: Run desktop service and headless optical tests
         run: dotnet test --project tests/Winstinct.Desktop.Tests -c Debug -p:Platform=x64
 
+      - name: Run NTFS index service unit and IPC tests
+        run: dotnet test --project tests/Winstinct.IndexService.Tests -c Release -p:Platform=x64
+
   build:
     name: Build (${{ matrix.platform }})
     runs-on: windows-latest
@@ -48,3 +51,6 @@ jobs:
 
       - name: Build Winstinct (${{ matrix.platform }})
         run: dotnet build src/Winstinct/Winstinct.csproj -c Release -p:Platform=${{ matrix.platform }}
+
+      - name: Build Winstinct.IndexService (${{ matrix.platform }})
+        run: dotnet build src/Winstinct.IndexService/Winstinct.IndexService.csproj -c Release -p:Platform=${{ matrix.platform }}

@@ -56,7 +56,6 @@ public static class UpdateService
     private const int DownloadBufferSize = 64 * 1024;
     private const long ProgressReportIntervalMs = 80;
 
-    private static readonly UpdateSchedule DefaultSchedule = new();
     private static readonly HttpClient ApiHttp = CreateApiHttpClient();
     private static readonly HttpClient DownloadHttp = CreateDownloadHttpClient();
 
@@ -64,6 +63,8 @@ public static class UpdateService
 
     /// <summary>The newest eligible release detected in this session, if newer than the running version.</summary>
     public static UpdateReleaseManifest? LatestAvailable => _latestAvailable;
+
+    internal static void SetLatestAvailable(UpdateReleaseManifest? manifest) => _latestAvailable = manifest;
 
     /// <summary>Returns the current running Winstinct <see cref="AppVersion"/> from assembly informational metadata.</summary>
     public static AppVersion GetCurrentVersion()
@@ -115,29 +116,29 @@ public static class UpdateService
     }
 
     /// <summary>
-    /// Checks GitHub Releases for a newer version of Winstinct.
-    /// Background checks (<paramref name="manual"/> = false) obey the 12-hour cadence and fail silently offline.
-    /// Manual checks query immediately and open <see cref="UpdateWindow"/> for one-click in-app updates when newer.
+    /// Checks GitHub Releases for a newer version of Winstinct via <see cref="AppCore.Updates"/>.
+    /// Background checks (<paramref name="manual"/> = false) obey the persisted 12h/2h cadence and
+    /// offer updates silently via the palette pill; manual checks query immediately.
     /// </summary>
-    public static async Task<UpdateCheckOutcome> CheckForUpdatesAsync(
+    public static Task<UpdateCheckOutcome> CheckForUpdatesAsync(
         AppCore core,
         bool manual,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(core);
+        return core.Updates.CheckForUpdatesAsync(manual, showPaletteOnUpdate: manual, ct);
+    }
 
-        var current = GetCurrentVersion();
-        var now = DateTimeOffset.UtcNow;
-
-        if (!manual && !DefaultSchedule.IsCheckDue(core.Onboarding.LastUpdateCheckUtc, now))
-        {
-            return new UpdateCheckOutcome(Succeeded: true, UpdateAvailable: _latestAvailable is not null, CurrentVersion: current, LatestRelease: _latestAvailable);
-        }
-
-        if (manual)
-        {
-            Notify(core, "\uE895", L.T("Checking for updates…", "正在检查更新…"), null, isError: false);
-        }
+    /// <summary>
+    /// Executes a single HTTP GET against GitHub Releases latest endpoint and parses the manifest
+    /// for <paramref name="architectureRid"/> without mutating UI or persistence stores.
+    /// </summary>
+    internal static async Task<UpdateCheckOutcome> FetchLatestReleaseAsync(
+        AppVersion current,
+        string architectureRid,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(current);
 
         try
         {
@@ -149,60 +150,18 @@ public static class UpdateService
             {
                 var statusErr = $"HTTP {(int)response.StatusCode}";
                 Log.Write($"Update check returned {statusErr}");
-                if (manual)
-                {
-                    Notify(core, "\uE7BA", L.CheckForUpdates,
-                        L.T($"Could not reach GitHub Releases ({statusErr}).", $"无法连接更新服务器（{statusErr}）。"),
-                        isError: true);
-                }
                 return new UpdateCheckOutcome(Succeeded: false, UpdateAvailable: false, CurrentVersion: current, Error: statusErr);
             }
 
             var json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            var manifest = GitHubReleaseParser.Parse(json, GetCurrentRid());
-            core.Onboarding.RecordUpdateCheck(DateTimeOffset.UtcNow);
-
-            var eligible = !manifest.IsDraft && (!manifest.IsPreRelease || current.IsPreRelease);
-            var isNewer = eligible && manifest.Version > current;
-
-            if (isNewer)
-            {
-                _latestAvailable = manifest;
-                if (manual)
-                {
-                    Dispatcher.UIThread.Post(() => UpdateWindow.ShowOrFocus(core, manifest, current));
-                }
-                else if (!core.Onboarding.IsUpdateDismissed(manifest.Version))
-                {
-                    Notify(core, "\uE896",
-                        L.T($"Winstinct v{manifest.Version} Available", $"发现新版本 Winstinct v{manifest.Version}"),
-                        L.T("Run Check for Updates or use the tray menu to update", "运行“检查更新”或从托盘一键更新"),
-                        isError: false);
-                }
-            }
-            else
-            {
-                _latestAvailable = null;
-                if (manual)
-                {
-                    Notify(core, "\uE73E",
-                        L.T("Winstinct is up to date", "Winstinct 已是最新版本"),
-                        $"v{current}",
-                        isError: false);
-                }
-            }
+            var manifest = GitHubReleaseParser.Parse(json, architectureRid);
+            var isNewer = UpdateCheckCacheStore.IsReleaseEligible(manifest, current, architectureRid);
 
             return new UpdateCheckOutcome(Succeeded: true, UpdateAvailable: isNewer, CurrentVersion: current, LatestRelease: manifest);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or OperationCanceledException or FormatException)
         {
             Log.Write($"Update check failed: {ex.Message}");
-            if (manual && !ct.IsCancellationRequested)
-            {
-                Notify(core, "\uE7BA", L.CheckForUpdates,
-                    L.T("Could not check for updates while offline.", "当前离线或网络超时，暂时无法检查更新。"),
-                    isError: true);
-            }
             return new UpdateCheckOutcome(Succeeded: false, UpdateAvailable: false, CurrentVersion: current, Error: ex.Message);
         }
     }
@@ -557,16 +516,5 @@ public static class UpdateService
         var client = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(10) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("Winstinct");
         return client;
-    }
-
-    private static void Notify(AppCore core, string glyph, string title, string? subtitle, bool isError)
-    {
-        Dispatcher.UIThread.Post(() =>
-        {
-            if (core.Palette is { IsShown: true } palette)
-            {
-                palette.ShowStatusNotice(glyph, title, subtitle, isError);
-            }
-        });
     }
 }
